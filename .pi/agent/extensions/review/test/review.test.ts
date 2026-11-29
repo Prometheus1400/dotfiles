@@ -1,0 +1,352 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
+import { test, type TestContext } from 'node:test';
+import { getOsc8LinkAtColumn, stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui';
+import review from '../index.ts';
+import { startReviewServer, type Delivery } from '../server.ts';
+import { discover, documents, renderBlocks, snapshot } from '../sources.ts';
+
+const signal = new AbortController().signal;
+async function fixture(t: TestContext) {
+  const dir = await mkdtemp(join(tmpdir(), 'pi-review-test-'));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const root = join(dir, 'repo');
+  await mkdir(root);
+  const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], {encoding:'utf8'});
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'Review Test'); git('config', 'user.email', 'review@example.invalid');
+  await writeFile(join(root, 'retry file.ts'), Array.from({length:40}, (_,i) => `line ${i+1}`).join('\n') + '\n');
+  await writeFile(join(root, 'README.md'), '# Header\n\nKeep **this text** here.\n\n## More\n\nNice.\n');
+  await writeFile(join(root, 'binary'), Buffer.from([0, 1]));
+  git('add', '.'); git('commit', '-qm', 'base');
+  return { root, dir, git };
+}
+function client(url: string) {
+  const base = new URL(url), authorization = `Bearer ${base.hash.slice(1)}`;
+  const request = (path: string, body?: unknown, headers: Record<string, string> = {}) => fetch(`${base.origin}${path}`, {
+    method: body === undefined ? 'GET' : 'POST', headers: { authorization, ...(body === undefined ? {} : {'Content-Type':'application/json'}), ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let connecting: Promise<string> | undefined;
+  const epoch = () => connecting ??= request('/api/session').then(async response => {
+    assert.ok(response.ok);
+    return (await response.json()).epoch;
+  });
+  const raw = async (path: string, body?: unknown, headers: Record<string, string> = {}) =>
+    request(path, body, path.startsWith('/api/') && path !== '/api/session' ? {'X-Pi-Session': await epoch(), ...headers} : headers);
+  const api = async (name: string, body?: unknown) => {
+    const r = await raw(`/api/${name}`, body);
+    const value = await r.json();
+    assert.ok(r.ok, JSON.stringify(value));
+    return value;
+  };
+  return { base, raw, api, epoch };
+}
+
+test('discovers linked worktrees and sibling repositories; distinguishes staged and unstaged edits', async t => {
+  const {root, dir, git} = await fixture(t);
+  const linked = join(dir, 'feature'), other = join(dir, 'other');
+  git('worktree', 'add', '-qb', 'feature', linked);
+  await mkdir(other); execFileSync('git', ['-C', other, 'init', '-q']);
+  const workspaces = await discover(dir, signal);
+  assert.deepEqual(new Set(workspaces.filter(w=>w.git).map(w=>w.name)), new Set(['repo','feature','other']));
+  assert.equal((await discover(linked, signal))[0]?.branch, 'feature');
+  const main = workspaces.find(w=>w.branch === 'main')!;
+  const path = join(root, 'retry file.ts');
+  await writeFile(path, Array.from({length:40}, (_,i)=>i===1?'staged':`line ${i+1}`).join('\n')+'\n');
+  git('add', '--', 'retry file.ts');
+  await writeFile(path, Array.from({length:40}, (_,i)=>i===1?'working':i===37?'second hunk':`line ${i+1}`).join('\n')+'\n');
+  await writeFile(join(root, 'binary'), Buffer.from([0, 2]));
+  await writeFile(join(root, 'line\nbreak.md'), 'new file with no newline');
+  const current = await snapshot(main, {mode:'code', source:'unstaged', ref:''}, signal);
+  if (current.mode !== 'code') assert.fail();
+  const changed = current.files.find(f=>f.path==='retry file.ts')!;
+  assert.equal(changed.hunks.length, 2);
+  assert.ok(changed.hunks[0]?.rows.some(r=>r.old===2 && r.kind==='del' && r.text==='staged'));
+  assert.ok(changed.hunks[0]?.rows.some(r=>r.new===2 && r.kind==='add' && r.text==='working'));
+  assert.match(current.files.find(f=>f.path==='binary')?.notice ?? '', /No text diff/);
+  assert.equal(current.files.find(f=>f.path==='line\nbreak.md')?.hunks[0]?.rows[0]?.new, 1);
+  assert.deepEqual(await documents(main, signal), ['README.md','line\nbreak.md']);
+  const commit = await snapshot(main, {mode:'code', source:'commit', ref:'HEAD'}, signal);
+  assert.equal(commit.mode, 'code');
+  assert.match(commit.description, /empty tree/);
+  assert.ok(commit.files.some(f=>f.status==='A' && f.path==='README.md'));
+  assert.ok(commit.files.every(f=>f.status==='A'));
+});
+
+test('highlights diff rows by file language and keeps multiline spans within each row', async t => {
+  const { root, git } = await fixture(t);
+  const path = join(root, 'demo.ts');
+  await writeFile(path, "/* opening\n * before <tag>\n */\nconst value = 'before';\n");
+  git('add', 'demo.ts'); git('commit', '-qm', 'seed TypeScript');
+  await writeFile(path, "/* opening\n * after <tag>\n */\nconst value: string = 'after';\n");
+  await writeFile(join(root, 'init.lua'), "local value = 'lua' -- comment\n");
+  await writeFile(join(root, 'settings.toml'), '[demo]\nvalue = "toml"\n');
+  await writeFile(join(root, 'plain.unknown'), '<tag>\n');
+  const [workspace] = await discover(root, signal);
+  const review = await snapshot(workspace!, { mode:'code', source:'unstaged', ref:'' }, signal);
+  if (review.mode !== 'code') assert.fail();
+  const rows = (path: string) => review.files.find(file => file.path === path)!.hunks.flatMap(hunk => hunk.rows);
+  const ts = rows('demo.ts');
+  assert.equal(ts.find(row => row.kind === 'del' && row.old === 2)?.html, '<span class="hljs-comment"> * before &lt;tag&gt;</span>');
+  const changed = ts.find(row => row.kind === 'add' && row.new === 2);
+  assert.equal(changed?.html, '<span class="hljs-comment"> * after &lt;tag&gt;</span>');
+  assert.equal(changed?.text, ' * after <tag>');
+  assert.match(ts.find(row => row.new === 4)?.html ?? '', /hljs-built_in.*string.*hljs-string.*after/);
+  assert.match(rows('init.lua')[0]?.html ?? '', /hljs-keyword.*local.*hljs-string.*lua.*hljs-comment/);
+  assert.match(rows('settings.toml')[1]?.html ?? '', /hljs-attr.*value.*hljs-string.*toml/);
+  assert.equal(rows('plain.unknown')[0]?.html, undefined);
+});
+
+test('keeps regular diffs available alongside unmerged files and type changes', async t => {
+  const {root, git} = await fixture(t);
+  await symlink('README.md', join(root,'link'));
+  git('add','link'); git('commit','-qm','Add link');
+  git('switch','-qc','feature');
+  await writeFile(join(root,'README.md'),'Feature edit\n'); git('commit','-qam','Feature');
+  git('switch','-q','main');
+  await writeFile(join(root,'README.md'),'Main edit\n'); git('commit','-qam','Main');
+  try { git('merge','feature'); assert.fail('Git should report a conflict'); }
+  catch (e) { assert.equal((e as {status?: number}).status, 1); }
+  const w = (await discover(root,signal))[0]!;
+  const changes = () => snapshot(w,{mode:'code',source:'unstaged',ref:''},signal);
+  const conflictOnly = await changes();
+  if (conflictOnly.mode !== 'code') assert.fail();
+  assert.match(conflictOnly.files[0]?.notice ?? '', /Unmerged file/);
+  await rm(join(root,'link'));
+  await writeFile(join(root,'link'),'Contents\n');
+  const mixed = await changes();
+  if (mixed.mode !== 'code') assert.fail();
+  assert.equal(mixed.files.find(f=>f.path==='README.md')?.status,'U');
+  assert.equal(mixed.files.find(f=>f.path==='link')?.hunks.length,2);
+});
+
+test('renders Markdown with line ranges and safe markup', () => {
+  const blocks = renderBlocks('# Heading\n\nAn **important** `note`.\n\n- [x] task\n\n[link](https://example.invalid) [unsafe](javascript:alert%281%29)\n\n<img src="https://example.invalid/icon" onerror="alert(1)"><script>alert(1)</script>\n');
+  assert.deepEqual(blocks.slice(0, 3).map(b=>[b.start,b.end]), [[1,1],[3,3],[5,5]]);
+  assert.match(blocks[1]!.html, /<strong>important<\/strong> <code>note<\/code>/);
+  assert.match(blocks[2]!.html, /disabled/);
+  const html = blocks.map(b=>b.html).join(' ');
+  assert.match(html, /href="https:\/\/example.invalid"/);
+  assert.doesNotMatch(html, /javascript|onerror|<img|<script|alert\(1\)/);
+});
+
+test('highlights known fenced languages while preserving Markdown anchors and escaping code', () => {
+  const blocks = renderBlocks('## Heading\n\n```TS title=example\nconst html = "<script>";\n```\n\n> ```py\n> def test():\n>     return 1\n> ```\n\n```mystery\n<img onerror="alert(1)">\n```\n');
+  assert.deepEqual(blocks.map(({start,end}) => [start,end]), [[1,1],[3,5],[7,10],[12,14]]);
+  assert.match(blocks[1]!.html, /class="hljs-keyword">const<\/span>/);
+  assert.match(blocks[1]!.html, /&lt;script&gt;/);
+  assert.doesNotMatch(blocks[1]!.html, /<script>/);
+  assert.match(blocks[2]!.html, /class="hljs-keyword">def<\/span>/);
+  assert.match(blocks[3]!.html, /<code class="language-mystery">&lt;img/);
+  assert.doesNotMatch(blocks[3]!.html, /<img|hljs-/);
+  assert.doesNotMatch(renderBlocks(`\`\`\`js\nconst big = '${'x'.repeat(34 * 1024)}';\n\`\`\`\n`)[0]!.html, /hljs-/);
+});
+
+test('loads a paginated PR snapshot through gh and rejects a moving head', async t => {
+  const {root, dir} = await fixture(t);
+  const bin = join(dir, 'bin'); await mkdir(bin);
+  const originalPath = process.env.PATH;
+  t.after(() => { process.env.PATH = originalPath; });
+  process.env.PATH = `${bin}:${originalPath}`;
+  await writeFile(join(bin, 'gh'), `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === 'repo') console.log(JSON.stringify({nameWithOwner:'octo/relay',url:'https://github.com/octo/relay'}));
+else if (args.includes('--paginate')) console.log(JSON.stringify([[{filename:'new name.ts',previous_filename:'old name.ts',status:'renamed',patch:'@@ -8 +8 @@\\n-old\\n+new'}],[{filename:'asset',status:'added'}]]));
+else { const fs = require('fs'); const file = ${JSON.stringify(join(dir,'gh-called'))};
+const moving = args.at(-1).endsWith('/43'); const moved = moving && fs.existsSync(file); if (moving) fs.writeFileSync(file,'');
+console.log(JSON.stringify({title:'Update',base:{sha:'base'},head:{sha:moved?'changed':'head'},changed_files:2})); }
+`, {mode:0o755});
+  const w = (await discover(root,signal))[0]!;
+  const result = await snapshot(w, {mode:'code',source:'pr',ref:'42'}, signal);
+  if (result.mode !== 'code') assert.fail();
+  assert.equal(result.title, 'PR #42 · Update');
+  assert.equal(result.files[0]?.oldPath, 'old name.ts');
+  assert.equal(result.files[0]?.hunks[0]?.rows[1]?.new, 8);
+  assert.match(result.files[1]?.notice ?? '', /did not provide/);
+  await assert.rejects(snapshot(w, {mode:'code',source:'pr',ref:'43'}, signal), /changed while loading/);
+});
+
+test('protects review APIs, scopes files, and persists drafts until session shutdown', async t => {
+  const {root, dir} = await fixture(t);
+  await writeFile(join(dir,'outside.md'), 'outside the worktree');
+  await symlink(join(dir,'outside.md'),join(root,'outside.md'));
+  const delivered: Delivery[] = [];
+  const server = await startReviewServer(root, message=>delivered.push(message));
+  t.after(server.close);
+  const {base,raw,api} = client(server.url);
+  assert.equal((await raw('/')).status, 200);
+  assert.equal((await raw('/api/workspaces', undefined, {authorization:'Bearer bad'})).status, 401);
+  assert.equal((await raw('/api/workspaces', undefined, {Origin:'https://different.example'})).status, 403);
+  const badHost = await new Promise<number | undefined>(resolve => request(new URL('/api/workspaces', base), {headers:{Host:'elsewhere.invalid'}}, r=>{r.resume(); resolve(r.statusCode);}).end());
+  assert.equal(badHost, 403);
+  const [w] = await api('workspaces');
+  const load = (path: string) => ({workspace:w.id, target:{mode:'markdown',path}});
+  assert.equal((await raw('/api/snapshot',load('../outside.md'))).status, 422);
+  assert.equal((await raw('/api/snapshot',load('outside.md'))).status, 422);
+  const initial = await api('snapshot',load('README.md'));
+  const s = initial.data.id, version = initial.version;
+  const anchor = {kind:'markdown',path:'README.md',start:3,end:3,selection:'this text'};
+  const draft = {id:'4aa29d20-0000-1111-2222-33334444ffff',anchor,snapshot:s,body:'Clarify this wording.',quote:'Keep **this text** here.'};
+  const saved = await api('drafts',{snapshot:s,version,drafts:[draft]});
+  assert.equal((await raw('/api/drafts',{snapshot:s,version,drafts:[]})).status, 409);
+  assert.deepEqual((await api('snapshot',load('README.md'))).drafts,[draft]);
+  assert.equal((await raw('/api/send',{snapshot:s,kind:'ask',anchor:{...anchor,end:99},note:'What?' })).status, 409);
+  const {message} = await api('send',{snapshot:s,version:saved.version,kind:'review',note:'Focus on clarity.'});
+  assert.equal(message.state, 'queued');
+  assert.match(delivered[0]?.prompt ?? '', /Clarify this wording/);
+  assert.match(delivered[0]?.prompt ?? '', /Keep \*\*this text\*\* here/);
+  assert.equal((await api('snapshot',load('README.md'))).drafts.length, 0);
+  server.update(message.id,{state:'failed',reply:'Interrupted.'});
+  assert.deepEqual((await api('snapshot',load('README.md'))).drafts,[draft]);
+  await server.close();
+  await assert.rejects(raw('/api/workspaces'));
+});
+
+test('accepts forwarded loopback authorities while enforcing origin and authorization', async t => {
+  const {root} = await fixture(t);
+  const server = await startReviewServer(root, () => {});
+  t.after(server.close);
+  const base = new URL(server.url);
+  const port = base.port === '12345' ? '12346' : '12345';
+  const host = `localhost:${port}`;
+  const authorization = `Bearer ${base.hash.slice(1)}`;
+  const sessionHeader = {'X-Pi-Session': await client(server.url).epoch()};
+  const forwarded = (path: string, headers: Record<string, string> = {}, body?: string) =>
+    new Promise<number | undefined>((resolve, reject) => {
+      request(new URL(path, base), {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: { Host: host, ...sessionHeader, ...(body === undefined ? {} : {'Content-Type':'application/json'}), ...headers },
+      }, r => { r.resume(); resolve(r.statusCode); }).on('error', reject).end(body);
+    });
+  assert.equal(await forwarded('/'), 200);
+  assert.equal(await forwarded('/review.js', {'Sec-Fetch-Site':'same-origin'}), 200);
+  assert.equal(await forwarded('/api/workspaces'), 401);
+  assert.equal(await forwarded('/api/rescan', {authorization, Origin:`http://${host}`, 'Sec-Fetch-Site':'same-origin'}, '{}'), 200);
+  for (const alias of [`127.0.0.1:${port}`, `[::1]:${port}`]) {
+    assert.equal(await forwarded('/api/workspaces', {authorization, Host:alias}), 200);
+  }
+  assert.equal(await forwarded('/api/workspaces', {authorization, Origin:base.origin}), 403);
+  assert.equal(await forwarded('/api/workspaces', {authorization, 'Sec-Fetch-Site':'cross-site'}), 403);
+  assert.equal(await forwarded('/', {Host:`localhost.example:${port}`}), 403);
+  assert.equal(await forwarded('/', {Host:'localhost:65536'}), 403);
+});
+
+test('dashboard and review share a listener, keep review delivery, and revoke the URL on stop', async t => {
+  const {root} = await fixture(t);
+  const handlers = new Map<string, (...args: any[]) => any>();
+  const sends: string[] = [];
+  const theme = {fg:(_color:string,text:string)=>text};
+  let status: string | undefined, widget: string[] | undefined;
+  const notifications: string[] = [];
+  let idle = false;
+  const ctx = {cwd:root, hasUI:true, mode:'tui', model:{id:'test'}, isIdle:()=>idle, ui:{theme,
+    notify:(text:string)=>notifications.push(text),
+    setStatus:(key:string,text?:string)=>{assert.equal(key,'pi-dashboard'); status=text;},
+    setWidget:(_key:string,content?:string[])=>{widget=content;},
+  }};
+  review({getSettings:()=>({review:{theme:'mocha',markdownTheme:'paper',ignored:'not sent'}}), registerCommand:(name:string, {handler}: {handler:(...args: any[])=>any})=>handlers.set(name,handler), on:(name:string,fn:(...args: any[])=>any)=>handlers.set(name,fn), sendUserMessage:(text:string)=>sends.push(text)} as unknown as Parameters<typeof review>[0]);
+  const run = handlers.get('review')!, dashboard = handlers.get('dashboard')!;
+  t.after(() => dashboard('stop',ctx));
+  await dashboard('',ctx);
+  const ready = status;
+  assert.ok(ready);
+  assert.equal(stripTerminalSequences(ready), 'dashboard · ● Ready · Open ↗');
+  const url = getOsc8LinkAtColumn(ready, visibleWidth(ready) - 1);
+  assert.ok(url);
+  assert.equal(widget, undefined);
+  assert.equal(new URL(url).pathname, '/context');
+  await dashboard('url',ctx);
+  assert.equal(notifications.at(-1),url);
+  await run('',{...ctx,mode:'rpc'});
+  const reviewUrl = new URL('/', url);
+  reviewUrl.hash = new URL(url).hash;
+  assert.deepEqual(widget, ['Dashboard · Ready', reviewUrl.href]);
+  await run('',ctx);
+  assert.equal(getOsc8LinkAtColumn(status!, visibleWidth(status!) - 1), reviewUrl.href);
+  const {api,raw} = client(url);
+  assert.deepEqual(await api('appearance'), {theme:'mocha',markdownTheme:'paper'});
+  assert.equal((await raw('/api/appearance', undefined, {authorization:'Bearer bad'})).status, 401);
+  const [w] = await api('workspaces');
+  const {data} = await api('snapshot',{workspace:w.id,target:{mode:'markdown',path:'README.md'}});
+  const {message} = await api('send',{snapshot:data.id,kind:'ask',note:'What does this mean?',anchor:{kind:'file',path:'README.md'}});
+  await setImmediate();
+  assert.equal(sends.length,0);
+  assert.match(status ?? '', /Question queued/);
+  idle = true;
+  handlers.get('agent_settled')!({aborted:false},ctx);
+  await setImmediate();
+  assert.equal(sends.length,1);
+  assert.match(sends[0]!, /Do not edit files/);
+  const end = handlers.get('message_end')!;
+  end({message:{role:'user',content:sends[0]}},ctx);
+  end({message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:'This is a guide.'}]}},ctx);
+  handlers.get('agent_settled')!({aborted:false},ctx);
+  assert.deepEqual((await api('messages'))[0],{...message,state:'answered',reply:'This is a guide.'});
+  assert.match(status ?? '', /Question sent/);
+  await dashboard('stop',ctx);
+  assert.equal(status,undefined);
+  await assert.rejects(raw('/'));
+});
+
+test('fresh sessions keep the URL but isolate drafts, inspection grants, and delivery', async t => {
+  const {root} = await fixture(t);
+  function runtime(file: string) {
+    const handlers = new Map<string, (...args: any[]) => any>();
+    const sends: string[] = [];
+    let status: string | undefined;
+    const ctx = {cwd:root, hasUI:true, mode:'tui', model:{id:'test'}, isIdle:()=>false,
+      sessionManager:{getSessionFile:()=>file},
+      ui:{theme:{fg:(_color:string,text:string)=>text}, setStatus:(_key:string,text?:string)=>{status=text;}},
+    };
+    review({getSettings:()=>({}), registerCommand:(name:string, {handler}: {handler:(...args: any[])=>any})=>handlers.set(name,handler),
+      on:(name:string,fn:(...args: any[])=>any)=>handlers.set(name,fn), sendUserMessage:(text:string)=>sends.push(text),
+    } as unknown as Parameters<typeof review>[0]);
+    const start = () => handlers.get('session_start')!({reason:'new'},ctx);
+    const shutdown = (reason: string, targetSessionFile?: string) => handlers.get('session_shutdown')!({reason,targetSessionFile},ctx);
+    t.after(() => shutdown('quit'));
+    return {start, shutdown, sends, run:()=>handlers.get('review')!('',ctx),
+      url:()=>status && getOsc8LinkAtColumn(status, visibleWidth(status) - 1)};
+  }
+  const old = runtime('old.jsonl');
+  await old.run();
+  const url = old.url();
+  assert.ok(url);
+  const prior = client(url);
+  const [workspace] = await prior.api('workspaces');
+  const target = {workspace:workspace.id,target:{mode:'markdown',path:'README.md'}};
+  const {data, version} = await prior.api('snapshot',target);
+  const anchor = {kind:'file',path:'README.md'};
+  const ask = {snapshot:data.id,kind:'ask',note:'Check this draft',anchor};
+  await prior.api('drafts',{snapshot:data.id,version,drafts:[{id:'4aa29d20-0000-1111-2222-33334444ffff',snapshot:data.id,body:'Old draft',anchor,quote:''}]});
+  const {grant} = await prior.api('context/inspection',{enabled:true});
+  await prior.api('send',ask);
+  await old.shutdown('new','fresh.jsonl');
+  assert.equal(old.url(),undefined);
+  assert.equal((await prior.raw('/')).status,200);
+  assert.equal((await prior.raw('/api/send',ask)).status,503);
+
+  const fresh = runtime('fresh.jsonl');
+  fresh.start();
+  assert.equal(fresh.url(),url);
+  const next = client(url);
+  assert.notEqual(await next.epoch(),await prior.epoch());
+  assert.deepEqual(await next.api('messages'),[]);
+  assert.deepEqual((await next.api('snapshot',target)).drafts,[]);
+  assert.equal((await next.raw('/api/context/content',undefined,{'X-Pi-Inspection':grant})).status,403);
+  for (const [path, body] of [['/api/messages',undefined],['/api/send',ask]] as const) {
+    const stale = await prior.raw(path,body);
+    assert.equal(stale.status,409);
+    assert.equal(stale.headers.get('x-pi-session-changed'),'1');
+  }
+  assert.deepEqual(await next.api('messages'),[]);
+  assert.deepEqual(old.sends,[]);
+  assert.deepEqual(fresh.sends,[]);
+  await fresh.shutdown('quit');
+  await assert.rejects(next.raw('/'));
+});

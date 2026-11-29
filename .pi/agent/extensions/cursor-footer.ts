@@ -1,14 +1,31 @@
-// Cursor-CLI-style footer: one muted row, no backgrounds or glyphs.
+// Optional stash and review activity, followed by the session status row.
 //   <model> <window> <thinking> · <ctx %>          <extension statuses>  <cwd> · <branch>
 // When a router model (e.g. the gateway's "auto") answers with a different model, the head reads
 // `Auto → Opus 5.5 (O3 H2)`: the latest routed model, plus the per-prompt mix when it is not uniform.
 // The cwd gives way first when the row is tight: its leading directories shrink to `…/`, then it
 // is dropped and only the branch stays.
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { getOsc8LinkAtColumn, hyperlink, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+
+const stashKey = "prompt-stash";
+const dashboardKey = "pi-dashboard";
+
+function activityRows(statuses: ReadonlyMap<string, string>, width: number, theme: ExtensionContext["ui"]["theme"]): string[] {
+  const stash = statuses.get(stashKey);
+  const review = statuses.get(dashboardKey);
+  if (!review) return stash ? [truncateToWidth(stash, width)] : [];
+  const reviewWidth = visibleWidth(review);
+  if (stash && width - reviewWidth - 3 >= Math.min(28, visibleWidth(stash))) {
+    const left = truncateToWidth(stash, width - reviewWidth - 3);
+    return [left + " ".repeat(width - visibleWidth(left) - reviewWidth) + review];
+  }
+  const url = reviewWidth > width ? getOsc8LinkAtColumn(review, reviewWidth - 1) : undefined;
+  const reviewRow = url ? hyperlink(theme.fg("accent", truncateToWidth("Open dashboard ↗", width)), url) : truncateToWidth(review, width);
+  return stash ? [truncateToWidth(stash, width), reviewRow] : [reviewRow];
+}
 
 const tilde = (p: string): string => {
   const home = homedir();
@@ -68,6 +85,13 @@ const noRouting: Routing = { last: undefined, mix: new Map() };
 export default function (pi: ExtensionAPI) {
   let routing = noRouting;
   let rerender = (): void => {};
+  let readVimMode = (): string => "";
+  pi.events.on("dim-composer:vim-mode-reader", (reader) => {
+    readVimMode = () => {
+      const label = typeof reader === "function" ? reader() : undefined;
+      return typeof label === "string" ? label.trim() : "";
+    };
+  });
 
   const resetRouting = (): void => {
     routing = noRouting;
@@ -161,29 +185,37 @@ export default function (pi: ExtensionAPI) {
           const head = [modelLabel(), win ? window$(win) : "", level === "off" ? "" : cap(level)]
             .filter(Boolean)
             .join(" ");
-          const left = dim(head) + (pct ? dim(" · ") + theme.fg(pctColor(usage?.percent), pct) : "");
-
-          const allStatuses = [mcpStatus(), ...footerData.getExtensionStatuses().values()]
-            .filter((s) => s.trim())
-            .join("  ");
+          const mode = readVimMode();
+          const modeColor = mode === "INSERT" ? "muted" : /^NORMAL\b/.test(mode) ? "mdLink" : "accent";
+          const modePrefix = mode ? theme.fg(modeColor, mode) + dim(" · ") : "";
+          const left = modePrefix + dim(head) + (pct ? dim(" · ") + theme.fg(pctColor(usage?.percent), pct) : "");
           const branch = footerData.getGitBranch();
+          const gap = 3;
+
+          const extensionStatuses = footerData.getExtensionStatuses();
+          const otherStatuses = [...extensionStatuses]
+            .filter(([key, status]) => key !== stashKey && key !== dashboardKey && status.trim())
+            .map(([key, status]) => key === "usage" ? dim(status) : status);
+          const allStatuses = [mcpStatus(), ...otherStatuses].filter(Boolean).join("  ");
 
           // Room left for the location once the model and statuses have their share.
-          const gap = 3;
           // Statuses yield to the location when the row cannot hold both.
           const MIN_WHERE = 14;
+          const separator = dim(" · ");
+          const separatorWidth = visibleWidth(separator);
           const statuses =
-            allStatuses && width - visibleWidth(left) - visibleWidth(allStatuses) - 2 - gap >= MIN_WHERE ? allStatuses : "";
-          const taken = visibleWidth(left) + (statuses ? visibleWidth(statuses) + 2 : 0) + gap;
+            allStatuses && width - visibleWidth(left) - visibleWidth(allStatuses) - separatorWidth - gap >= MIN_WHERE ? allStatuses : "";
+          const taken = visibleWidth(left) + (statuses ? visibleWidth(statuses) + separatorWidth : 0) + gap;
           const room = Math.max(0, width - taken);
           const branchPart = branch ?? "";
           const pathRoom = room - (branchPart ? visibleWidth(branchPart) + 3 : 0);
           const path = pathRoom > 0 ? fitPath(tilde(ctx.cwd), pathRoom) : "";
           const where = dim([path, branchPart].filter(Boolean).join(" · "));
 
-          const right = [statuses, where].filter(Boolean).join("  ");
+          const right = [statuses, where].filter(Boolean).join(separator);
           const space = width - visibleWidth(left) - visibleWidth(right);
-          return [truncateToWidth(space >= 1 ? left + " ".repeat(space) + right : left, width)];
+          const sessionRow = truncateToWidth(space >= 1 ? left + " ".repeat(space) + right : left, width);
+          return [...activityRows(extensionStatuses, width, theme), sessionRow];
         },
       };
     });

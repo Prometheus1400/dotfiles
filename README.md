@@ -2,6 +2,15 @@
 
 Clone this repository in `~/dotfiles` and use Stow for the configuration files.
 
+## Pi workflow
+
+Reserve the `todo` tool for complex tasks where tracking dependencies or progress helps. For routine work, including small edits and their verification, just do the work. A turn having several steps is not enough reason to start a task list.
+
+Use `/toast [message]` to preview a transient Pi notification. Local extensions
+can call `pi.events.emit("toast:show", "Message")` for non-urgent confirmations
+that are safe to miss. Toasts never enter the transcript; use normal notifications
+for errors, warnings, and anything that needs action.
+
 ## tmux picker
 
 The picker is maintained in [Prometheus1400/tmux-picker](https://github.com/Prometheus1400/tmux-picker)
