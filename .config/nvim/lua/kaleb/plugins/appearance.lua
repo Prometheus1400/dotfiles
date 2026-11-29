@@ -39,6 +39,10 @@ return {
             -- NormalNC = { bg = colors.crust },
             -- WinBarNC = { bg = colors.crust },
             DropBarModified = { fg = colors.peach },
+            TreesitterContext = { bg = colors.mantle },
+            TreesitterContextLineNumber = { bg = colors.mantle, fg = colors.peach },
+            TreesitterContextBottom = { underline = true, sp = colors.overlay1 },
+            TreesitterContextLineNumberBottom = { underline = true, sp = colors.overlay1 },
           }
         end,
         styles = { -- Handles the styles of general hi groups (see `:h highlight-args`):
@@ -75,18 +79,4 @@ return {
       vim.cmd("colorscheme " .. COLORSCHEME)
     end,
   },
-  {
-    "folke/tokyonight.nvim",
-    lazy = false,
-    priority = 1000,
-    enabled = COLORSCHEME:find("tokyonight"),
-    config = function()
-      require("tokyonight").setup({
-        style = "storm",
-        transparent = false,
-        dim_inactive = true, -- dims inactive windows
-      })
-      vim.cmd("colorscheme " .. COLORSCHEME)
-    end,
-  }
 }

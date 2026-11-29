@@ -19,3 +19,6 @@ background-opacity-cells = true
 background-blur = false
 background-blur-radius = 4
 background = black
+
+# Receive stable releases only.
+auto-update-channel = stable

@@ -55,16 +55,7 @@ return {
     "williamboman/mason.nvim",
     lazy = false,
     opts = {
-      registries = { "github:mason-org/mason-registry", "github:nvim-java/mason-registry" },
-    },
-  },
-  {
-    "williamboman/mason-lspconfig.nvim",
-    lazy = false,
-    dependencies = { "williamboman/mason.nvim", "neovim/nvim-lspconfig" },
-    opts = {
-      -- ensure_installed = lsps,
-      automatic_enable = false,
+      registries = { "github:mason-org/mason-registry" },
     },
   },
   {

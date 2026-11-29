@@ -11,13 +11,11 @@ return {
   ---@module "snacks"
   ---@type snacks.Config
   opts = {
-    explorer = { enabled = true, replace_netrw = false },
     picker = {
       enabled = true,
       sources = {
         files = { hidden = true },
         grep = { hidden = true },
-        explorer = { auto_close = true, hidden = true },
       },
     },
   },
@@ -26,7 +24,6 @@ return {
     --
     -- picker -- 
     -- super powerful general purpose finder
-    { "<leader>e", function() Snacks.explorer() end, desc = "File Explorer" },
     -- { "<leader><space>", function() Snacks.picker.smart({ cwd = vim.fn.getcwd() }) end, desc = "Smart Find Files" },
 
     -- finders - with the intent of finding/going somewhere

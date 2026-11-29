@@ -79,7 +79,8 @@ alt-shift-equal = 'resize smart +50'
 alt-r = 'mode resize'
 
 # app keybinds
-alt-g = ["exec-and-forget open -a 'Ghostty'"]
+# alt-g = ["exec-and-forget open -a 'Ghostty'"]
+alt-g = ["exec-and-forget open -a 'Rex'"]
 # alt-w = ["exec-and-forget open -a 'WezTerm'"]
 alt-m = ["exec-and-forget open -a 'Gmail'"]
 alt-c = ["exec-and-forget open -a 'Google Calendar'"]

@@ -1,4 +1,3 @@
--- COLORSCHEME = "tokyonight"
 COLORSCHEME = "catppuccin-mocha"
 
 vim.g.loaded_netrw = 1
