@@ -3,35 +3,42 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
+import { truncateToWidth } from '@earendil-works/pi-tui';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { renderPrRow, type Metadata } from './view.ts';
 
 const TYPE = 'session-prs.receipt.v1';
 const urlPattern = /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9][0-9]*$/;
-const clean = (s: unknown) => typeof s === 'string' ? s.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').slice(0, 160) : '';
+const widgetKey = 'session-prs';
+const maxRows = 10;
 
-type Metadata = { title?: string; state?: string; isDraft?: boolean; statusCheckRollup?: any[] };
 export default function sessionPrs(pi: ExtensionAPI) {
   let dir = '', watcher: FSWatcher | undefined, ctx: ExtensionContext | undefined;
   let urls: string[] = [], meta = new Map<string, Metadata>(), queue = Promise.resolve(), generation = 0;
   let previous: Record<string, string | undefined> = {};
   const names = ['PI_SESSION_PRS_DIR', 'PI_SESSION_PRS_BIN', 'PI_SESSION_PRS_PID'];
+  let requestRender: (() => void) | undefined;
   const draw = () => {
     if (!ctx?.hasUI) return;
-    const lines = urls.map(url => {
-      const parts = new URL(url).pathname.split('/');
-      const label = `${parts[1]}/${parts[2]}#${parts[4]}`;
-      const m = meta.get(url), state = clean(m?.state).toLowerCase();
-      let ci = '';
-      if (Array.isArray(m?.statusCheckRollup) && m.statusCheckRollup.length) {
-        const checks = m.statusCheckRollup;
-        const bad = checks.some(c => ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED'].includes(c?.conclusion || c?.state));
-        const allPassed = checks.every(c => ['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(c?.conclusion || c?.state));
-        ci = bad ? 'CI failed' : allPassed ? 'CI passed' : 'CI pending';
-      }
-      const suffix = [clean(m?.title), m?.isDraft ? 'draft' : state, ci].filter(Boolean).join(' · ');
-      return `\x1b]8;;${url}\x07${label}\x1b]8;;\x07${suffix ? `  ${suffix}` : ''}`;
-    });
-    ctx.ui.setWidget('session-prs', lines.length ? lines : undefined);
+    if (!urls.length) return ctx.ui.setWidget(widgetKey, undefined);
+    if (ctx.mode !== 'tui') {
+      ctx.ui.setWidget(widgetKey, urls.map(url => renderPrRow(url, meta.get(url))));
+      return;
+    }
+    if (requestRender) return requestRender();
+    ctx.ui.setWidget(widgetKey, (tui, theme) => {
+      requestRender = () => tui.requestRender();
+      return {
+        render(width) {
+          if (width < 1) return [];
+          const lines = urls.slice(0, maxRows).map(url => renderPrRow(url, meta.get(url), width, theme));
+          if (urls.length > maxRows) lines.push(theme.fg('dim', truncateToWidth(`+${urls.length - maxRows} more`, width, '…')));
+          return lines;
+        },
+        invalidate() {},
+        dispose() { requestRender = undefined; },
+      };
+    }, { placement: 'aboveEditor' });
   };
   const refresh = (url: string) => new Promise<void>(resolve => {
     const host = new URL(url).hostname, current = generation;
@@ -93,6 +100,7 @@ export default function sessionPrs(pi: ExtensionAPI) {
     watcher?.close();
     await queue;
     scan();
+    requestRender = undefined;
     for (const name of names) {
       if (previous[name] === undefined) delete process.env[name]; else process.env[name] = previous[name];
     }

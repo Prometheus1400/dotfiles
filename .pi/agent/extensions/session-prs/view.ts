@@ -1,0 +1,60 @@
+import { hyperlink, truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
+import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
+
+type Color = Parameters<ExtensionContext['ui']['theme']['fg']>[0];
+type Field = readonly [color: Color, text: string];
+export type Metadata = {
+  title?: string;
+  state?: string;
+  isDraft?: boolean;
+  statusCheckRollup?: { conclusion?: string; state?: string }[];
+};
+
+const clean = (value: unknown) => typeof value === 'string'
+  ? value.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim()
+  : '';
+const separator = ' · ';
+
+const ciField = (checks: Metadata['statusCheckRollup']): Field | undefined => {
+  if (!Array.isArray(checks) || !checks.length) return;
+  const results = checks.map(check => check?.conclusion || check?.state || '');
+  if (results.some(result => ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'STALE'].includes(result))) {
+    return ['error', 'CI failed'];
+  }
+  if (results.every(result => ['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(result))) return ['success', 'CI passed'];
+  return ['dim', 'CI pending'];
+};
+
+export function renderPrRow(url: string, metadata?: Metadata, width = Infinity, theme?: Pick<ExtensionContext['ui']['theme'], 'fg'>): string {
+  if (width < 1) return '';
+  const fg = (color: Color, text: string) => theme?.fg(color, text) ?? text;
+  const [, owner, repo, , pr] = new URL(url).pathname.split('/');
+  const number = `#${pr}`;
+  const label = [`${owner}/${repo}${number}`, `${repo}${number}`, number]
+    .map(value => `${value} ↗`)
+    .find(value => visibleWidth(`PR${separator}${value}`) <= width);
+  const link = (text: string) => hyperlink(fg('accent', text), url);
+  if (!label) return link(truncateToWidth(number, width, '…'));
+  const sep = fg('dim', separator);
+  let row = fg('dim', 'PR') + sep + link(label);
+  let room = width - visibleWidth(row);
+  const state = metadata?.isDraft && metadata.state === 'OPEN' ? 'draft' : clean(metadata?.state).toLowerCase();
+  const ci = ciField(metadata?.statusCheckRollup);
+  const fields: Field[] = [];
+  if (state) fields.push([state === 'merged' ? 'success' : 'muted', state]);
+  if (ci) fields.push(ci);
+  const cost = ([, text]: Field) => visibleWidth(separator + text);
+  // Keep a failure visible when there is only room for one status field.
+  const fitting = ci?.[0] === 'error' && cost(ci) <= room && fields.reduce((sum, field) => sum + cost(field), 0) > room
+    ? [ci] : fields;
+  for (const field of fitting) {
+    if (cost(field) > room) continue;
+    row += sep + fg(...field);
+    room -= cost(field);
+  }
+  const title = clean(metadata?.title);
+  if (title && room > visibleWidth(separator) + 1) {
+    row += sep + fg('muted', truncateToWidth(title, Math.min(160, room - visibleWidth(separator)), '…'));
+  }
+  return row;
+}

@@ -1,6 +1,6 @@
 # Session PR receipts (v1)
 
-A quiet widget for confirmed `gh pr create`, comment, title/body edit, and merge invocations executed in this Pi session, including PRs created elsewhere. Each row links to the PR with OSC 8; title, state/draft and checks are fetched on touch and session start/tree navigation, never on a timer. The only persisted receipt data is the resulting PR URL. `/tree` follows the active branch; `/reload` and resume rebuild it.
+A quiet widget for confirmed `gh pr create`, comment, title/body edit, and merge invocations executed in this Pi session, including PRs created elsewhere. Rows look like `PR · owner/repo#42 ↗ · open · CI passed · Title`. On narrow terminals the title and secondary details give way to the clickable PR number. Title, state/draft and checks are fetched on touch and session start/tree navigation, never on a timer. The only persisted receipt data is the resulting PR URL. `/tree` follows the active branch; `/reload` and resume rebuild it.
 
 ## Activation
 
@@ -15,4 +15,4 @@ This installation uses the symlink `~/.pi/agent/extensions/session-prs` and the 
 * Only a confirmed PR URL is written to a private temporary session directory; command lines, bodies, tokens, and captured output are not persisted. Edit snapshots and requested values exist only in memory. Failed verification skips the receipt; failed display-metadata lookup leaves a link-only receipt. Neither affects the shell command result. Session entries persist under Pi's normal rules: a brand-new session containing only shell commands is not flushed to disk by Pi until a user or assistant conversation message exists.
 * A hard crash or session transition while a command is still running can lose an unconsumed receipt; this is intentionally best effort and does not change the command result. Simultaneous touches completed in the same millisecond have unspecified relative order.
 
-Tests: `node --test .pi/tests/session-prs*.test.mjs` from the dotfiles root. Tests use a fake `gh`; no GitHub mutations are performed.
+Tests: run `node --test .pi/tests/session-prs*.test.mjs` from the dotfiles root with `@earendil-works/pi-tui` available to Node (use the version matching your Pi installation). Tests use a fake `gh`; no GitHub mutations are performed.

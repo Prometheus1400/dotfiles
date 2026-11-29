@@ -53,7 +53,7 @@ test('full-config Pi !/!!, guard, session persistence and resume', { timeout: 60
     assert.equal(result.data.exitCode, 1); assert.equal(result.data.output, url);
     await p.waitFor(e => e.type === 'entry_appended' && e.entry.customType === 'session-prs.receipt.v1');
     const widget = await p.waitFor(e => e.type === 'extension_ui_request' && e.widgetKey === 'session-prs' && e.widgetLines?.[0]?.includes('RPC title'));
-    assert.match(widget.widgetLines[0], /\x1b\]8;;https:\/\/github.com\/acme\/example\/pull\/9\x07/);
+    assert.match(widget.widgetLines[0], /^PR · \x1b\]8;;https:\/\/github.com\/acme\/example\/pull\/9\x1b\\acme\/example#9 ↗/);
     await p.bash('create-private', 'gh pr create --fill', true);
     await p.waitFor(() => p.events.filter(e => e.type === 'entry_appended' && e.entry.customType === 'session-prs.receipt.v1').length === 2);
     await p.bash('external', 'gh pr comment 10 -R acme/external --body hello', true);
