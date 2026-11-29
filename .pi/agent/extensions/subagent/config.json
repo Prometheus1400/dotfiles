@@ -1,3 +1,19 @@
 {
-  "enableSlashCommands": false
+  "enableSlashCommands": false,
+  "disabledFeatures": [
+    "agent-management",
+    "panes",
+    "missions",
+    "lane-management",
+    "lane-metadata",
+    "gates",
+    "external-machines",
+    "session-sharing"
+  ],
+  "scheduledRuns": {
+    "enabled": false
+  },
+  "missions": {
+    "enabled": false
+  }
 }
