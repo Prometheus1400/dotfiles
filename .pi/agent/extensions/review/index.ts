@@ -1,11 +1,11 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { hyperlink } from '@earendil-works/pi-tui';
+import { basename } from 'node:path';
 import { startReviewServer, type Delivery, type Message, type ReviewServer } from './server.ts';
 import { createContextView } from './context.ts';
 
 const activityKey = 'pi-dashboard';
-type Page = 'review' | 'dashboard';
-type Handoff = { server: ReviewServer; page: Page; target?: string; timer: ReturnType<typeof setTimeout> };
+type Handoff = { server: ReviewServer; target?: string; timer: ReturnType<typeof setTimeout> };
 // Pi reloads extension modules on /new. Park only the detached listener in process memory.
 const handoffKey = Symbol.for('pi-dashboard.handoff');
 const processState = globalThis as typeof globalThis & { [handoffKey]?: Handoff };
@@ -28,16 +28,16 @@ export default function (pi: ExtensionAPI) {
   let launchTimer: ReturnType<typeof setTimeout> | undefined;
   let label = 'Ready';
   let shuttingDown = false;
-  let landing: Page = 'dashboard';
   const context = createContextView();
-  const linkFor = (page: typeof landing) => live && (page === 'dashboard' ? live.url.replace('/#', '/context#') : live.url);
+  // The link opens Review; Context is one click away in the page header.
+  const linkFor = (cwd: string) => live?.url.replace('/#', `/?${encodeURIComponent(basename(cwd) || cwd)}#`);
   pi.on('context_with_system', event => { if (live) context.observe(event.messages); });
   pi.on('session_tree', () => { context.reset(); });
   pi.on('session_compact', () => { context.clearObservation(); });
 
   function paint(ctx: ExtensionContext) {
     if (!ctx.hasUI) return;
-    const url = linkFor(landing);
+    const url = linkFor(ctx.cwd);
     if (ctx.mode !== 'tui') {
       ctx.ui.setWidget(activityKey, url ? [`Dashboard · ${label}`, url] : undefined);
       return;
@@ -110,7 +110,6 @@ export default function (pi: ExtensionAPI) {
     handoff.server.attach(...binding(ctx));
     delete processState[handoffKey];
     clearTimeout(handoff.timer);
-    landing = handoff.page;
     live = handoff.server;
     paint(ctx);
   });
@@ -122,10 +121,9 @@ export default function (pi: ExtensionAPI) {
       if (!ctx.hasUI) return;
       const action = args.trim();
       if (action === 'stop') { await (await release(ctx))?.close(); return; }
-      if (action === 'url') { ctx.ui.notify(linkFor(page) ?? `Run /${page} to start the dashboard.`, 'info'); return; }
+      if (action === 'url') { ctx.ui.notify(linkFor(ctx.cwd) ?? `Run /${page} to start the dashboard.`, 'info'); return; }
       if (action) { ctx.ui.notify(`Usage: /${page}, /${page} url, or /${page} stop`, 'warning'); return; }
       if (shuttingDown) return;
-      landing = page;
       if (live) { paint(ctx); return; }
       const starting = opening ??= startReviewServer(...binding(ctx));
       try {
@@ -176,6 +174,6 @@ export default function (pi: ExtensionAPI) {
       void server.close();
     }, 30_000);
     timer.unref();
-    processState[handoffKey] = { server, page: landing, target: event.targetSessionFile, timer };
+    processState[handoffKey] = { server, target: event.targetSessionFile, timer };
   });
 }

@@ -1,9 +1,33 @@
 // Pin each page to its first session. A replacement reloads the page rather than
 // retrying an old action with new session credentials.
-export function createSessionFetch(capability) {
+export const requestTimeoutMs = 15_000;
+
+export class TimeoutError extends Error {}
+
+// Every request gets a deadline, so a connection that stalls (for example in a port forwarder)
+// surfaces as an error instead of a page stuck loading. Read-only requests are retried once.
+export function createSessionFetch(capability, { timeoutMs = requestTimeoutMs } = {}) {
   const authorization = { Authorization: `Bearer ${capability}` };
   let epoch, reloading = false;
-  const connect = () => epoch ??= fetch('/api/session', { headers: authorization })
+  const timed = async (url, { signal, retry, ...options }) => {
+    const deadline = AbortSignal.timeout(timeoutMs);
+    try {
+      const response = await fetch(url, { ...options, signal: signal ? AbortSignal.any([signal, deadline]) : deadline });
+      // Read the body under the same deadline, then hand back a settled response.
+      const text = await response.text();
+      return new Response(text, { status: response.status, statusText: response.statusText, headers: response.headers });
+    } catch (error) {
+      if (deadline.aborted && !signal?.aborted) throw new TimeoutError(`Pi did not answer within ${Math.round(timeoutMs / 1000)}s. Try again.`);
+      throw error;
+    }
+  };
+  const retrying = async (url, options) => {
+    try { return await timed(url, options); } catch (error) {
+      if (!options.retry || options.signal?.aborted || !(error instanceof TimeoutError || error instanceof TypeError)) throw error;
+      return timed(url, options);
+    }
+  };
+  const connect = () => epoch ??= retrying('/api/session', { headers: authorization, retry: true })
     .then(async response => {
       const value = await response.json();
       if (!response.ok) throw new Error(value.error ?? 'Could not connect to Pi.');
@@ -11,9 +35,10 @@ export function createSessionFetch(capability) {
     })
     .catch(error => { epoch = undefined; throw error; });
 
-  return async (path, { headers, ...options } = {}) => {
-    const response = await fetch(`/api/${path}`, {
-      ...options, headers: { ...headers, ...authorization, 'X-Pi-Session': await connect() },
+  return async (path, { headers, retry, ...options } = {}) => {
+    const response = await retrying(`/api/${path}`, {
+      ...options, retry: retry ?? (options.method ?? 'GET') === 'GET',
+      headers: { ...headers, ...authorization, 'X-Pi-Session': await connect() },
     });
     if (response.headers.has('X-Pi-Session-Changed') && !reloading) {
       reloading = true;

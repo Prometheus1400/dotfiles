@@ -134,7 +134,31 @@ function createReviewSession(...[cwd, deliver, defaults = {}, context]: SessionB
   const submitted = new Map<string, {key: string; list: Draft[]}>();
   let workspaces: Workspace[] | undefined, discovering: Promise<Workspace[]> | undefined;
   let pendingReads = 0;
-  const scan = () => discovering ??= discover(cwd, abort.signal).then(list => (workspaces = list)).finally(() => { discovering = undefined; });
+  // Document lists are cached per workspace; Refresh asks for a fresh one and Rescan drops them all.
+  const docs = new Map<string, Promise<string[]>>();
+  function listDocuments(workspace: Workspace, fresh = false) {
+    const cached = fresh ? undefined : docs.get(workspace.id);
+    if (cached) return cached;
+    const listing = documents(workspace, abort.signal);
+    docs.set(workspace.id, listing);
+    listing.catch(() => { if (docs.get(workspace.id) === listing) docs.delete(workspace.id); });
+    return listing;
+  }
+  // Warm one workspace at a time so a large worktree does not compete with the page's own requests.
+  async function warm(list: Workspace[]) {
+    for (const workspace of list) {
+      if (abort.signal.aborted || workspaces !== list) return;
+      await listDocuments(workspace).catch(() => {});
+    }
+  }
+  const scan = () => discovering ??= discover(cwd, abort.signal).then(list => {
+    workspaces = list;
+    docs.clear();
+    void warm(list);
+    return list;
+  }).finally(() => { discovering = undefined; });
+  // Discover as soon as the session binds, so the first page load finds the worktrees ready.
+  scan().catch(() => {});
   async function getWorkspace(value: unknown) {
     const workspaceId = id(value);
     const list = workspaces ?? await scan();
@@ -176,7 +200,7 @@ function createReviewSession(...[cwd, deliver, defaults = {}, context]: SessionB
     if (req.url === '/api/rescan') return reply(res, 200, await scan());
     if (req.url === '/api/documents') {
       const workspace = await getWorkspace(body.workspace);
-      return reply(res, 200, await bounded(() => documents(workspace, abort.signal)));
+      return reply(res, 200, await bounded(() => listDocuments(workspace, body.fresh === true)));
     }
     if (req.url === '/api/snapshot') {
       const workspace = await getWorkspace(body.workspace), target = parseTarget(body.target);
@@ -265,6 +289,9 @@ export async function startReviewServer(...binding: SessionBinding): Promise<Rev
     session = undefined;
   }
   async function handle(req: IncomingMessage, res: ServerResponse) {
+    // One request per connection: port forwarders (such as Rex) pool upstream sockets and don't notice when
+    // an idle keep-alive socket is closed, so a request sent on it hangs.
+    res.setHeader('Connection', 'close');
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -272,12 +299,14 @@ export async function startReviewServer(...binding: SessionBinding): Promise<Rev
     const { host, origin } = req.headers;
     // Port forwarders can present a different loopback address to the browser.
     const authority = host?.match(loopbackAuthority);
-    if (!authority || Number(authority[1] ?? 80) > 65535 || (origin !== undefined && origin !== `http://${host}`) || req.headers['sec-fetch-site'] === 'cross-site' && req.url !== '/' && req.url !== '/context') {
+    // Page URLs carry the working directory name as a query so tabs are distinguishable.
+    const page = req.url?.split('?')[0];
+    if (!authority || Number(authority[1] ?? 80) > 65535 || (origin !== undefined && origin !== `http://${host}`) || req.headers['sec-fetch-site'] === 'cross-site' && page !== '/' && page !== '/context') {
       throw new HttpError(403, 'Open the local URL shown in Pi.');
     }
-    if (req.method === 'GET' && req.url && Object.hasOwn(assets, req.url)) {
-      const index = Object.keys(assets).indexOf(req.url);
-      res.writeHead(200, { 'Content-Type': assets[req.url as keyof typeof assets][1] }).end(assetData[index]);
+    if (req.method === 'GET' && page && Object.hasOwn(assets, page)) {
+      const index = Object.keys(assets).indexOf(page);
+      res.writeHead(200, { 'Content-Type': assets[page as keyof typeof assets][1] }).end(assetData[index]);
       return;
     }
     const header = Buffer.from(req.headers.authorization ?? '');
@@ -294,7 +323,6 @@ export async function startReviewServer(...binding: SessionBinding): Promise<Rev
     });
   });
   server.maxConnections = 24;
-  server.keepAliveTimeout = 2000;
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen({ host: '127.0.0.1', port: 0 }, () => { server.off('error', reject); resolve(); });
