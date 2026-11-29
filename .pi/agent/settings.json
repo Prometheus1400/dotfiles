@@ -1,39 +1,62 @@
 {
-  "lastChangelogVersion": "1.5.2",
+  "lastChangelogVersion": "1.6.1",
   "markdown": {
     "mermaid": "streaming"
   },
   "theme": "catppuccin-mocha",
   "packages": [
-    "npm:pi-subagents",
+    {
+      "source": "npm:pi-subagents",
+      "prompts": []
+    },
     "npm:@juicesharp/rpiv-todo",
     "npm:@narumitw/pi-plan-mode",
     "npm:pi-vim",
+    "./extensions/dim-composer.ts",
+    "./extensions/prompt-recall.ts",
+    "./extensions/quiet-tools.ts",
     "npm:@aliou/pi-processes",
-    "npm:@juicesharp/rpiv-ask-user-question"
+    "npm:@juicesharp/rpiv-ask-user-question",
+    "npm:pi-web-search",
+    "npm:billion-context-pi",
+    "npm:@narumitw/pi-tool",
+    "npm:@narumitw/pi-btw",
+    "npm:@narumitw/pi-usage",
+    "npm:@xynogen/pix-themes"
   ],
   "extensionChangelogVersions": {
-    "{\"source\":\"npm:pi-subagents\",\"scope\":\"user\"}": "0.89.1",
-    "{\"source\":\"npm:@narumitw/pi-plan-mode\",\"scope\":\"user\"}": "0.60.3",
-    "{\"source\":\"npm:@aliou/pi-processes\",\"scope\":\"user\"}": "0.13.7"
+    "{\"source\":\"npm:pi-subagents\",\"scope\":\"user\"}": "0.90.0",
+    "{\"source\":\"npm:@narumitw/pi-plan-mode\",\"scope\":\"user\"}": "0.62.0",
+    "{\"source\":\"npm:@aliou/pi-processes\",\"scope\":\"user\"}": "0.13.9",
+    "{\"source\":\"npm:@narumitw/pi-stamp\",\"scope\":\"user\"}": "0.54.3",
+    "{\"source\":\"npm:@narumitw/pi-tool\",\"scope\":\"user\"}": "0.4.4",
+    "{\"source\":\"npm:@narumitw/pi-btw\",\"scope\":\"user\"}": "0.63.9",
+    "{\"source\":\"npm:@narumitw/pi-usage\",\"scope\":\"user\"}": "0.70.0"
   },
   "editorPaddingX": 1,
   "outputPad": 1,
   "terminal": {
-    "showTerminalProgress": true
+    "showTerminalProgress": true,
+    "showImages": false
   },
   "hideThinkingBlock": true,
   "tuiMode": "regular",
   "quietStartup": true,
+  "shellCommandPrefix": "if [ -n \"${PI_SESSION_PRS_DIR:-}\" ]; then if [ \"${PI_SESSION_PRS_PID:-}\" = \"$PPID\" ]; then PATH=\"${PI_SESSION_PRS_BIN}:$PATH\"; else PATH=$(printf '%s\\n' \"$PATH\" | /usr/bin/awk -v shim=\"$PI_SESSION_PRS_BIN\" 'BEGIN { FS=OFS=\":\" } { for (i=1;i<=NF;i++) if ($i!=shim) { if (n++) printf OFS; printf \"%s\", $i } }'); unset PI_SESSION_PRS_DIR PI_SESSION_PRS_BIN PI_SESSION_PRS_PID; fi; export PATH; fi",
   "cacheWarming": "idle",
   "enableInstallTelemetry": false,
   "doubleEscapeAction": "tree",
   "quietTools": {
+    "collapsedView": "auto",
     "levels": {
+      "edit": "persistent",
+      "write": "persistent",
       "todo": "hidden",
-      "ask_user_question": "always"
+      "thinking": "inline-until-done",
+      "ask_user_question": "inline",
+      "web_search": "inline-until-done"
     },
-    "diffLines": 10
+    "diffLines": 8
   },
   "codeBlocks": {
     "style": "rail",
@@ -46,5 +69,9 @@
       "visual": "mode",
       "ex": "mode"
     }
+  },
+  "modelThinkingLevels": {
+    "openai-codex/gpt-6.2-sol": "medium",
+    "openai-codex/gpt-6-luna": "high"
   }
 }

@@ -1,0 +1,10 @@
+{
+  "name": "pi-md-viewer",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "highlight.js": "11.11.1",
+    "marked": "18.0.11",
+    "puppeteer-core": "25.19.0"
+  }
+}
