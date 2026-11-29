@@ -97,7 +97,7 @@ export default function promptStash(pi: ExtensionAPI) {
   });
   pi.registerCommand("stash", {
     description: "Restore or clear a stashed prompt draft",
-    getArgumentCompletions: (prefix) => commands.filter((cmd) => cmd.startsWith(prefix)).map((cmd) => ({ value: cmd, label: cmd })),
+    getArgumentCompletions: (prefix) => commands.filter((cmd) => cmd.startsWith(prefix.trimStart())).map((cmd) => ({ value: cmd, label: cmd })),
     handler: async (args, ctx) => {
       const action = args.trim();
       if (action === "pop" || action === "clear") run(ctx, action);

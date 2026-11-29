@@ -18,6 +18,7 @@
 //   inline-until-done folds when the call finishes; persistent keeps its block; native keeps the tool's renderer.
 //   levels.thinking uses the same modes; inline-until-done folds when the assistant message finishes.
 //   levels.bash: "native" also keeps Pi's frame for user shell commands (! and !!).
+//   skillReads: label SKILL.md reads as skill calls (display only; uses the read level)
 //   diffLines, writeLines: preview caps for edit and write blocks
 import type {
   ExtensionAPI,
@@ -39,6 +40,7 @@ import {
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import { homedir } from "node:os";
+import { basename, dirname, resolve } from "node:path";
 import { type CollapsedView, collapsedView, fitSummaryDetails, useGroupedView } from "./quiet-tools/collapsed-view.ts";
 import { compactDelegateNotification } from "./quiet-tools/delegate-notification.ts";
 import { type DockWidget, isDockBlank, orderDockWidgets, spaceDockWidgets } from "./quiet-tools/dock-spacing.ts";
@@ -55,6 +57,7 @@ type Config = {
   readonly collapsedView: CollapsedView;
   readonly lead: Lead;
   readonly levels: Readonly<Record<string, Level>>;
+  readonly skillReads: boolean;
   readonly diffLines: number;
   readonly writeLines: number;
 };
@@ -81,6 +84,7 @@ const readConfig = (raw: unknown): Config => {
     collapsedView: collapsedView(o.collapsedView),
     lead: LEADS.includes(o.lead as Lead) ? (o.lead as Lead) : "icon",
     levels,
+    skillReads: o.skillReads === true,
     diffLines: num(o.diffLines, 20),
     writeLines: num(o.writeLines, 8),
   };
@@ -429,6 +433,7 @@ type ToolStyle = readonly [icon: string, color: Parameters<Theme["fg"]>[0]];
 const TOOL_STYLES: Readonly<Record<string, ToolStyle>> = {
   bash: ["\ue795", "bashMode"],
   read: ["\u{f0219}", "borderAccent"],
+  skill: ["\u{f00ba}", "accent"],
   grep: ["\u{f0349}", "mdLink"],
   find: ["\u{f0349}", "mdLink"],
   ls: ["\u{f024b}", "borderAccent"],
@@ -479,6 +484,14 @@ const shortPath = (p: string, cwd: string): string => {
 };
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
+const skillName = (c: Call): string | undefined => {
+  if (!config.skillReads || c.name !== "read") return;
+  const path = str(c.args.path) ?? str(c.args.file_path);
+  if (!path || basename(path) !== "SKILL.md" || path.endsWith("/")) return;
+  const name = basename(dirname(resolve(c.cwd, path)));
+  return oneLine(stripTerminalSequences(name)) || "SKILL.md";
+};
+const displayKind = (c: Call): string => skillName(c) ? "skill" : kindOf(c.name);
 const readRange = (a: Call["args"]): string =>
   a.offset || a.limit ? `:${a.offset ?? 1}${a.limit ? `+${a.limit}` : ""}` : "";
 
@@ -494,7 +507,7 @@ const summarize = (c: Call): string => {
     case "bash":
       return oneLine(str(a.command) ?? "");
     case "read":
-      return shortPath(path ?? "", c.cwd) + readRange(a);
+      return (skillName(c) ?? shortPath(path ?? "", c.cwd)) + readRange(a);
     case "grep":
     case "find":
       return [str(a.pattern), path && shortPath(path, c.cwd)].filter(Boolean).join("  ");
@@ -587,7 +600,7 @@ const statusColor = (s: Status): "bashMode" | "success" | "error" =>
 
 const leadFor = (th: Theme, c: Call): string => {
   const status = statusColor(c.status);
-  const [icon, color] = styleOf(kindOf(c.name));
+  const [icon, color] = styleOf(displayKind(c));
   switch (config.lead) {
     case "dot":
       return th.fg(status, "⦁");
@@ -600,8 +613,8 @@ const leadFor = (th: Theme, c: Call): string => {
   }
 };
 
-const toolTitle = (th: Theme, c: Call, label = kindOf(c.name)): string =>
-  th.bold(th.fg(c.status === "fail" ? "error" : styleOf(kindOf(c.name))[1], label));
+const toolTitle = (th: Theme, c: Call, label = displayKind(c)): string =>
+  th.bold(th.fg(c.status === "fail" ? "error" : styleOf(displayKind(c))[1], label));
 
 const fit = (d: Draw, line: string): string => truncateToWidth(d.pad + line, d.width, "…");
 
@@ -634,7 +647,7 @@ const styledPath = (th: Theme, path: string, room: number, range = ""): string =
 };
 
 const styledSummary = (th: Theme, c: Call, color: "toolOutput" | "toolDiffContext", room = Infinity): string => {
-  const kind = kindOf(c.name);
+  const kind = displayKind(c);
   const text = summarize(c);
   const path = str(c.args.path) ?? str(c.args.file_path);
   if (kind === "bash" && text) return highlight(text, "bash");
@@ -677,8 +690,9 @@ const callHeader = (d: Draw, c: Call, indent: string): string => {
   const meta = metaOf(c);
   const tail = meta ? th.fg("error", `  · ${meta}`) : "";
   const right = rightOf(th, c);
-  const room = leftRoom(d, right) - visibleWidth(d.pad + title + tail) - 2;
-  const args = summarize(c) ? `  ${styledSummary(th, c, "toolDiffContext", room)}` : "";
+  const separator = displayKind(c) === "skill" ? ": " : "  ";
+  const room = leftRoom(d, right) - visibleWidth(d.pad + title + tail + separator);
+  const args = summarize(c) ? separator + styledSummary(th, c, "toolDiffContext", room) : "";
   return withRight(d, title + args + tail, right);
 };
 
@@ -689,14 +703,16 @@ const summaryCount = (th: Theme, count: number): string => th.fg("dim", ` ${coun
 
 const toolChips = (th: Theme, group: readonly Call[]): string[] => {
   const counts = new Map<string, number>();
+  let firstSkill: string | undefined;
   for (const c of group) {
-    const k = kindOf(c.name);
+    const k = displayKind(c);
     if (k === "edit" || k === "write") continue;
+    if (k === "skill") firstSkill ??= skillName(c);
     counts.set(k, (counts.get(k) ?? 0) + 1);
   }
   return [...counts].map(([k, n]) => {
     const [icon] = styleOf(k);
-    const label = k === "ask_user_question" ? "ask" : k;
+    const label = k === "ask_user_question" ? "ask" : k === "skill" && n === 1 && firstSkill ? `skill: ${firstSkill}` : k;
     return summaryTitle(th, icon, label) + (n > 1 ? summaryCount(th, n) : "");
   });
 };
@@ -770,7 +786,7 @@ const groupedSummary = (d: Draw, group: readonly Call[]): string[] => {
   const byKind = new Map<string, Call[]>();
   for (const c of group) {
     if (levelOf(c.name) === "hidden") continue;
-    const kind = kindOf(c.name);
+    const kind = displayKind(c);
     const row = byKind.get(kind);
     if (row) row.push(c);
     else byKind.set(kind, [c]);
@@ -779,10 +795,11 @@ const groupedSummary = (d: Draw, group: readonly Call[]): string[] => {
   const thinking = thinks ? [fit(d, th.fg("accent", "▸ ") + summaryTitle(th, THINK_ICON, "thinking") + summaryCount(th, thinks))] : [];
   const rows = [...byKind].map(([kind, calls], index) => {
     const [icon] = styleOf(kind);
-    const label = kind === "ask_user_question" ? "ask" : kind;
+    const singleSkill = kind === "skill" && calls.length === 1 ? skillName(calls[0]!) : undefined;
+    const label = singleSkill ? `skill: ${singleSkill}` : kind === "ask_user_question" ? "ask" : kind;
     const title = summaryTitle(th, icon, label);
     const failures = calls.filter((c) => c.status === "fail").length;
-    const tally = summaryCount(th, calls.length);
+    const tally = singleSkill ? "" : summaryCount(th, calls.length);
     const failure = failures ? sep(th) + th.fg("error", `${failures} failed`) : "";
     const lead = index === 0 && !thinks ? th.fg("accent", "▸ ") : "  ";
     const fixedWidth = visibleWidth(d.pad + lead + tally + failure);
@@ -793,7 +810,7 @@ const groupedSummary = (d: Draw, group: readonly Call[]): string[] => {
     const showTime = !!time && fixedWidth + titleWidth + 3 + timeWidth <= d.width;
     const bodyWidth = showTime ? d.width - timeWidth - 3 : d.width;
     const head = lead + truncateToWidth(title, Math.max(0, bodyWidth - fixedWidth), "…") + tally + failure;
-    const details = fitSummaryDetails(groupedDetails(th, kind, calls), bodyWidth - visibleWidth(d.pad + head + sep(th)),
+    const details = fitSummaryDetails(singleSkill ? [] : groupedDetails(th, kind, calls), bodyWidth - visibleWidth(d.pad + head + sep(th)),
       visibleWidth, th.fg("borderMuted", ", "), (count) => th.fg("dim", `+${count}`));
     const body = fit({ ...d, width: bodyWidth }, details ? head + sep(th) + details : head);
     return showTime ? body + " ".repeat(d.width - visibleWidth(body) - timeWidth) + time + d.pad : body;
@@ -911,7 +928,7 @@ const outputBlock = (d: Draw, c: Call, indent: string, full = false): string[] =
   return [
     callHeader(d, c, indent),
     ...(hidden > 0 ? [fit(d, `${indent}${outputRail(th, false)}${th.fg("dim", `… ${hidden} earlier lines`)}`)] : []),
-    ...tail.map((l, i) => fit(d, `${indent}${outputRail(th, i === tail.length - 1)}${th.fg(c.status === "fail" ? "error" : "toolOutput", l)}`)),
+    ...tail.map((l, i) => fit(d, `${indent}${outputRail(th, i === tail.length - 1)}${th.fg(c.status === "fail" ? "error" : "muted", l)}`)),
   ];
 };
 
@@ -1130,7 +1147,9 @@ class Row implements Component {
   expanded = false;
   pad = 1;
 
-  constructor(readonly id: string) {}
+  readonly id: string;
+
+  constructor(id: string) { this.id = id; }
 
   render(width: number): string[] {
     if (!this.theme) return [];
@@ -1221,10 +1240,11 @@ const workingLine = (th: Theme, active: readonly Call[], room: number): string =
   const c = active[0]!;
   const time = elapsed(c);
   const tail = time ? `${sep(th)}${th.fg("dim", time)}` : "";
-  const kind = kindOf(c.name);
+  const kind = displayKind(c);
   const [icon, color] = styleOf(kind);
+  const prefix = kind === "skill" ? th.fg(color, "skill: ") : "";
   const main = [
-    `${th.fg(color, icon)} ${summarize(c) ? styledSummary(th, c, "toolOutput") : th.fg(color, kind)}`,
+    `${th.fg(color, icon)} ${prefix}${summarize(c) ? styledSummary(th, c, "toolOutput") : th.fg(color, kind)}`,
     ...(active.length > 1 ? [th.fg("muted", `+${active.length - 1}`)] : []),
   ].join(sep(th));
   return truncateToWidth(main, Math.max(8, room - visibleWidth(tail)), "…") + tail;

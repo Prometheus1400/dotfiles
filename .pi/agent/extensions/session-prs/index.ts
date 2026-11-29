@@ -8,6 +8,8 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { renderPrRow, type Metadata } from './view.ts';
 
 const TYPE = 'session-prs.receipt.v1';
+const CLEARED = 'session-prs.cleared.v1';
+const refreshIntervalMs = 60_000;
 const urlPattern = /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9][0-9]*$/;
 const widgetKey = 'session-prs';
 const maxRows = 10;
@@ -16,6 +18,8 @@ export default function sessionPrs(pi: ExtensionAPI) {
   let dir = '', watcher: FSWatcher | undefined, ctx: ExtensionContext | undefined;
   let urls: string[] = [], meta = new Map<string, Metadata>(), queue = Promise.resolve(), generation = 0;
   let previous: Record<string, string | undefined> = {};
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const inFlight = new Map<string, Promise<boolean>>();
   const names = ['PI_SESSION_PRS_DIR', 'PI_SESSION_PRS_BIN', 'PI_SESSION_PRS_PID'];
   let requestRender: (() => void) | undefined;
   const draw = () => {
@@ -40,27 +44,43 @@ export default function sessionPrs(pi: ExtensionAPI) {
       };
     }, { placement: 'aboveEditor' });
   };
-  const refresh = (url: string) => new Promise<void>(resolve => {
-    const host = new URL(url).hostname, current = generation;
-    execFile('gh', ['pr', 'view', url, '--json', 'url,title,state,isDraft,statusCheckRollup'], {
-      cwd: ctx?.cwd, env: { ...process.env, GH_HOST: host }, timeout: 8000, maxBuffer: 1024 * 1024,
-    }, (err, stdout) => {
-      if (!err) try {
-        const data = JSON.parse(stdout);
-        if (current === generation && urls.includes(url) && typeof data.url === 'string' && data.url.toLowerCase() === url.toLowerCase()) {
-          meta.set(url, data); draw();
-        }
-      } catch {}
-      resolve();
-    });
-  });
-  const restore = () => {
+  const refresh = (url: string): Promise<boolean> => {
+    const current = generation, key = `${current}:${url}`;
+    const existing = inFlight.get(key);
+    if (existing) return existing;
+    const pending = new Promise<boolean>(resolve => {
+      execFile('gh', ['pr', 'view', url, '--json', 'url,title,state,isDraft,statusCheckRollup'], {
+        cwd: ctx?.cwd, env: { ...process.env, GH_HOST: new URL(url).hostname }, timeout: 8000, maxBuffer: 1024 * 1024,
+      }, (err, stdout) => {
+        if (!err && current === generation && urls.includes(url)) try {
+          const data = JSON.parse(stdout);
+          if (typeof data?.url === 'string' && data.url.toLowerCase() === url.toLowerCase()) {
+            meta.set(url, data);
+            draw();
+            return resolve(true);
+          }
+        } catch {}
+        resolve(false);
+      });
+    }).finally(() => { inFlight.delete(key); });
+    inFlight.set(key, pending);
+    return pending;
+  };
+  const reset = () => {
     generation++;
     urls = [];
     meta.clear();
+  };
+  const restore = () => {
+    reset();
     for (const entry of ctx?.sessionManager.getBranch() || []) {
-      if (entry.type !== 'custom' || entry.customType !== TYPE) continue;
-      const url = (entry.data as any)?.url;
+      if (entry.type !== 'custom') continue;
+      if (entry.customType === CLEARED) {
+        urls = [];
+        continue;
+      }
+      if (entry.customType !== TYPE) continue;
+      const url = (entry.data as { url?: unknown } | undefined)?.url;
       if (typeof url !== 'string' || !urlPattern.test(url)) continue;
       urls = [url, ...urls.filter(x => x.toLowerCase() !== url.toLowerCase())];
     }
@@ -81,6 +101,38 @@ export default function sessionPrs(pi: ExtensionAPI) {
       void refresh(url);
     }
   };
+  pi.registerCommand('prs', {
+    description: '[refresh|clear] — Refresh session PRs or dismiss the widget',
+    getArgumentCompletions: prefix => [
+      { value: 'refresh', label: 'refresh', description: 'Fetch current PR and CI status' },
+      { value: 'clear', label: 'clear', description: 'Dismiss tracked PRs on this session branch' },
+    ].filter(action => action.value.startsWith(prefix.trimStart())),
+    handler: async (args, context) => {
+      const action = args.trim();
+      if (action && action !== 'refresh' && action !== 'clear') {
+        context.ui.notify('Usage: /prs [refresh|clear]', 'warning');
+        return;
+      }
+      scan();
+      if (!urls.length) {
+        context.ui.notify('No PRs tracked on this session branch', 'info');
+        return;
+      }
+      if (action === 'clear') {
+        pi.appendEntry(CLEARED);
+        reset();
+        draw();
+        context.ui.notify('Cleared PRs from this session branch', 'info');
+        return;
+      }
+      const current = generation;
+      const results = await Promise.all(urls.map(refresh));
+      if (current !== generation) return;
+      const count = results.filter(Boolean).length;
+      if (count === results.length) context.ui.notify(`Refreshed ${count} ${count === 1 ? 'PR' : 'PRs'}`, 'info');
+      else context.ui.notify(`Refreshed ${count} of ${results.length} PRs · check gh authentication or connectivity`, 'warning');
+    },
+  });
   pi.on('session_start', async (_event, context) => {
     ctx = context;
     for (const name of names) previous[name] = process.env[name];
@@ -92,14 +144,25 @@ export default function sessionPrs(pi: ExtensionAPI) {
     watcher = watch(dir, () => { queue = queue.then(scan).catch(() => {}); });
     watcher.unref();
     for (const url of urls) void refresh(url);
+    if (context.mode === 'tui') {
+      timer = setInterval(() => {
+        for (const url of urls) {
+          const state = meta.get(url)?.state;
+          if (state !== 'CLOSED' && state !== 'MERGED') void refresh(url);
+        }
+      }, refreshIntervalMs);
+      timer.unref();
+    }
   });
   pi.on('tool_execution_end', () => { scan(); });
   pi.on('session_tree', () => { scan(); restore(); for (const url of urls) void refresh(url); });
   pi.on('session_shutdown', async () => {
-    generation++;
+    clearInterval(timer);
     watcher?.close();
     await queue;
     scan();
+    reset();
+    ctx = undefined;
     requestRender = undefined;
     for (const name of names) {
       if (previous[name] === undefined) delete process.env[name]; else process.env[name] = previous[name];

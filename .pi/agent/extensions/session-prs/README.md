@@ -1,6 +1,11 @@
 # Session PR receipts (v1)
 
-A quiet widget for confirmed `gh pr create`, comment, title/body edit, and merge invocations executed in this Pi session, including PRs created elsewhere. Rows look like `PR · owner/repo#42 ↗ · open · CI passed · Title`. On narrow terminals the title and secondary details give way to the clickable PR number. Title, state/draft and checks are fetched on touch and session start/tree navigation, never on a timer. The only persisted receipt data is the resulting PR URL. `/tree` follows the active branch; `/reload` and resume rebuild it.
+A quiet widget for confirmed `gh pr create`, comment, title/body edit, and merge invocations executed in this Pi session, including PRs created elsewhere. Rows look like `PR · owner/repo#42 ↗ · open · CI passed · Title`. On narrow terminals the title and secondary details give way to the clickable PR number. Status refreshes after a tracked action, on session start, and when navigating `/tree`. In the terminal, open PRs and PRs whose state is not yet known are checked once a minute; merged and closed PRs are not polled. The widget keeps its last known status if GitHub is unreachable.
+
+- `/prs` or `/prs refresh` fetches current status for every tracked PR, including closed or merged ones.
+- `/prs clear` dismisses the widget on the current session branch without touching the conversation or GitHub. The dismissal survives reload and resume. Navigating to an earlier point or another branch can show that branch’s PRs. New tracked actions can bring PRs back.
+
+Type `/prs ` (with a trailing space) or press Tab after completing the command name to see both subcommands. The session stores PR URLs and dismissal markers, not fetched metadata.
 
 ## Activation
 

@@ -102,6 +102,21 @@ export default function (pi: ExtensionAPI) {
 
   pi.registerCommand('md', {
     description: 'Toggle the Markdown viewer; /md <path>, pick, image, text, style, zoom, or close',
+    getArgumentCompletions: prefix => {
+      const arg = prefix.trimStart();
+      const stylePrefix = /^style\s+(.*)$/.exec(arg);
+      if (stylePrefix) return imageStyles
+        .filter(name => name.startsWith(stylePrefix[1].toLowerCase()))
+        .map(name => ({ value: `style ${name}`, label: name }));
+      return [
+        { value: 'pick', description: 'Choose a Markdown file' },
+        { value: 'image', description: 'Use the image renderer' },
+        { value: 'text', description: 'Use the text renderer' },
+        { value: 'style', description: 'Choose an image style' },
+        { value: 'zoom', description: 'Set image zoom (60–200%)' },
+        { value: 'close', description: 'Close the viewer' },
+      ].filter(action => action.value.startsWith(arg)).map(action => ({ ...action, label: action.value }));
+    },
     handler: async (args, ctx) => {
       if (ctx.mode !== 'tui') return;
       const current = ++command;

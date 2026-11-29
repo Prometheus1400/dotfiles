@@ -11,6 +11,10 @@ can call `pi.events.emit("toast:show", "Message")` for non-urgent confirmations
 that are safe to miss. Toasts never enter the transcript; use normal notifications
 for errors, warnings, and anything that needs action.
 
+`quietTools.skillReads` labels reads of `SKILL.md` as `skill` in the transcript.
+Set it to `false` in `.pi/agent/settings.json` to show them as ordinary reads.
+The underlying tool and the `quietTools.levels.read` setting are unchanged.
+
 ## tmux picker
 
 The picker is maintained in [Prometheus1400/tmux-picker](https://github.com/Prometheus1400/tmux-picker)

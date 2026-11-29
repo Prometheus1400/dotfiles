@@ -59,6 +59,9 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_shutdown", () => stop?.());
   pi.registerCommand("stock", {
     description: "Show an intraday market chart: /stock <ticker> or /stock off",
+    getArgumentCompletions: prefix => "off".startsWith(prefix.trimStart().toLowerCase())
+      ? [{ value: "off", label: "off", description: "Hide the stock chart" }]
+      : null,
     handler: async (args, ctx: ExtensionContext) => {
       if (ctx.mode !== "tui") return;
       const ticker = args.trim().toUpperCase();

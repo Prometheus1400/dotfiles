@@ -21,8 +21,7 @@
     "npm:billion-context-pi",
     "npm:@narumitw/pi-tool",
     "npm:@narumitw/pi-btw",
-    "npm:@narumitw/pi-usage",
-    "npm:@xynogen/pix-themes"
+    "npm:@narumitw/pi-usage"
   ],
   "extensionChangelogVersions": {
     "{\"source\":\"npm:pi-subagents\",\"scope\":\"user\"}": "0.90.0",
@@ -48,6 +47,7 @@
   "doubleEscapeAction": "tree",
   "quietTools": {
     "collapsedView": "auto",
+    "skillReads": true,
     "levels": {
       "edit": "persistent",
       "write": "persistent",
@@ -71,7 +71,8 @@
     }
   },
   "modelThinkingLevels": {
-    "openai-codex/gpt-6.2-sol": "medium",
+    "openai-codex/gpt-6.2-sol": "high",
     "openai-codex/gpt-6-luna": "high"
-  }
+  },
+  "defaultProjectTrust": "always"
 }

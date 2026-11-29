@@ -117,7 +117,7 @@ export default function (pi: ExtensionAPI) {
 
   for (const page of ['dashboard', 'review'] as const) pi.registerCommand(page, {
     description: page === 'dashboard' ? 'Start the local Pi dashboard, show its URL, or stop it' : 'Open code and Markdown review in the local dashboard',
-    getArgumentCompletions: prefix => ['url', 'stop'].filter(action => action.startsWith(prefix)).map(action => ({ value: action, label: action })),
+    getArgumentCompletions: prefix => ['url', 'stop'].filter(action => action.startsWith(prefix.trimStart())).map(action => ({ value: action, label: action })),
     handler: async (args, ctx) => {
       if (!ctx.hasUI) return;
       const action = args.trim();

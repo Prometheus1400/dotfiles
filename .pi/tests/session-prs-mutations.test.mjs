@@ -23,7 +23,7 @@ if (action==='comment') console.log(process.env.AMBIG==='1' ? 'done' : '${url}#i
 `, { mode: 0o755 });
   const oldPath = process.env.PATH; process.env.PATH = `${bin}:${oldPath}`; process.env.TEST_STATE = state;
   const handlers = {}, entries = [], widgets = [];
-  const pi = { on: (n, f) => { handlers[n] = f; }, appendEntry: (customType, data) => entries.push({ type: 'custom', customType, data }) };
+  const pi = { on: (n, f) => { handlers[n] = f; }, registerCommand() {}, appendEntry: (customType, data) => entries.push({ type: 'custom', customType, data }) };
   const ctx = { cwd: root, hasUI: true, sessionManager: { getBranch: () => entries }, ui: { setWidget: (_k, v) => widgets.push(v) } };
   extension(pi);
   try {

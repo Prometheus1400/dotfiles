@@ -19,7 +19,7 @@ test('real shell execution, receipts, restoration and non-mutations', async () =
   const oldPath = process.env.PATH; process.env.PATH = `${bin}:${oldPath}`;
   const handlers = {}, entries = [], widgets = [];
   let redraws = 0;
-  const pi = { on: (n, f) => { handlers[n] = f; }, appendEntry: (customType, data) => entries.push({ type: 'custom', customType, data }) };
+  const pi = { on: (n, f) => { handlers[n] = f; }, registerCommand() {}, appendEntry: (customType, data) => entries.push({ type: 'custom', customType, data }) };
   const ctx = { cwd: base, mode: 'tui', hasUI: true, sessionManager: { getBranch: () => entries }, ui: { setWidget: (_key, factory) => {
     widgets.at(-1)?.dispose();
     widgets.push(factory?.({ requestRender: () => redraws++ }, { fg: (_color, text) => text }));
