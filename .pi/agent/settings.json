@@ -36,7 +36,8 @@
   "outputPad": 1,
   "terminal": {
     "showTerminalProgress": true,
-    "showImages": false
+    "showImages": false,
+    "imageWidthCells": 60
   },
   "hideThinkingBlock": true,
   "tuiMode": "regular",

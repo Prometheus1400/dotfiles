@@ -7,8 +7,7 @@
     "lane-management",
     "lane-metadata",
     "gates",
-    "external-machines",
-    "session-sharing"
+    "external-machines"
   ],
   "scheduledRuns": {
     "enabled": false
