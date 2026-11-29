@@ -5,6 +5,10 @@ const $ = id => document.getElementById(id);
 const capability = location.hash.slice(1);
 const sessionFetch = createSessionFetch(capability);
 $('review-link').hash = capability;
+$('review-link').search = location.search;
+// The query starts with the launch folder's name; the review page appends its view after `&`.
+const dir = decodeURIComponent(location.search.slice(1).split('&')[0]);
+if (dir) document.title = `${dir} · ${document.title}`;
 
 const format = new Intl.NumberFormat();
 const tokens = value => value == null ? 'Unknown' : format.format(value);

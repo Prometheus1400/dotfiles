@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, open, readdir, realpath } from 'node:fs/promises';
+import { open, readdir, realpath, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import hljs from 'highlight.js/lib/common';
@@ -16,7 +16,8 @@ const mdPath = /\.(?:md|markdown|mdx)$/i;
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 24);
 const cleanEnv = () => ({ ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined, GIT_COMMON_DIR: undefined, GIT_PREFIX: undefined, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1', GH_PAGER: 'cat', LC_ALL: 'C' });
 
-export type Workspace = { id: string; root: string; name: string; branch: string; git: boolean };
+// `listing` says where Markdown comes from: a worktree's Git files, or every file under a plain or nested folder.
+export type Workspace = { id: string; root: string; name: string; branch: string; git: boolean; listing: 'git' | 'files' };
 export type CodeTarget = { mode: 'code'; source: 'unstaged' | 'commit' | 'pr'; ref: string };
 export type Target = CodeTarget | { mode: 'markdown'; path: string };
 export type Block = { start: number; end: number; source: string; html: string };
@@ -56,43 +57,35 @@ async function walk(root: string, depth: number, visit: (dir: string, entries: A
 }
 const listDirectory = async (dir: string) => readdir(dir, { withFileTypes: true }).catch(() => []);
 
+// A workspace rooted at `root`. Inside a Git work tree (even below its top level) code review is scoped to `root`;
+// below the top level, Markdown is every file in the folder, ignored or not.
+async function describe(root: string, name: string, signal: AbortSignal): Promise<Workspace> {
+  const top = await git(root, ['rev-parse', '--show-toplevel'], signal).then(out => realpath(gitPath(out))).catch(() => undefined);
+  const inside = top !== undefined;
+  const branch = !inside ? '' : await git(root, ['symbolic-ref', '--short', '-q', 'HEAD'], signal).then(gitPath)
+    .catch(() => git(root, ['rev-parse', '--short', 'HEAD'], signal).then(out => `detached ${gitPath(out)}`))
+    .catch(() => 'worktree');
+  return { id: digest(root), root, branch, name, git: inside, listing: top === root ? 'git' : 'files' };
+}
+
+// The launch folder first, then each top-level entry (symlinked or not) that is a Git worktree root.
 export async function discover(cwd: string, signal: AbortSignal): Promise<Workspace[]> {
   cwd = await realpath(cwd);
-  const containing = await git(cwd, ['rev-parse', '--show-toplevel'], signal).then(gitPath).catch(() => undefined);
-  const found = new Set(containing ? [containing] : []);
-  await walk(cwd, 3, (dir, entries) => {
-    if (entries.some(e => e.name === '.git' && (e.isFile() || e.isDirectory()))) {
-      if (found.size < 32) found.add(dir);
-      // Keep looking below the launch folder, but Git enumerates each child repo's linked worktrees.
-      return dir === cwd;
-    }
-    return found.size < 32;
-  }, signal);
   const roots = new Map<string, string>();
-  for (const repo of found) {
-    if (signal.aborted || roots.size >= 80) break;
-    const listing = await git(repo, ['worktree', 'list', '--porcelain', '-z'], signal).catch(() => '');
-    for (const record of listing.split('\0\0')) {
-      const [first, ...attrs] = record.split('\0');
-      if (!first?.startsWith('worktree ') || attrs.includes('bare') || attrs.some(a => a.startsWith('prunable'))) continue;
-      const root = await realpath(first.slice(9)).catch(() => undefined);
-      if (!root || !(await lstat(root).catch(() => undefined))?.isDirectory()) continue;
-      const branch = attrs.find(a => a.startsWith('branch refs/heads/'))?.slice('branch refs/heads/'.length);
-      const head = attrs.find(a => a.startsWith('HEAD '))?.slice(5, 12);
-      roots.set(root, branch ?? (head ? `detached ${head}` : 'worktree'));
-      if (roots.size >= 80) break;
-    }
+  for (const e of (await listDirectory(cwd)).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (signal.aborted || roots.size >= 32) break;
+    if (e.name.startsWith('.') || !(e.isDirectory() || e.isSymbolicLink())) continue;
+    const root = await realpath(join(cwd, e.name)).catch(() => undefined);
+    if (!root || root === cwd || roots.has(root) || !(await stat(root).catch(() => undefined))?.isDirectory()) continue;
+    if (await stat(join(root, '.git')).then(() => true, () => false)) roots.set(root, e.name);
   }
-  // Put the worktree containing Pi first, regardless of Git's linked-worktree ordering.
-  const workspaces: Workspace[] = [...roots].sort(([a],[b]) => Number(b === containing) - Number(a === containing)).map(([root, branch]) => ({ id: digest(root), root, branch, name: basename(root) || root, git: true }));
-  if (!containing) workspaces.push({ id: digest(cwd), root: cwd, branch: '', name: basename(cwd) || cwd, git: false });
-  return workspaces;
+  return Promise.all([[cwd, basename(cwd) || cwd] as const, ...roots].map(([root, name]) => describe(root, name, signal)));
 }
 
 const nulList = (input: string) => input.split('\0').filter(Boolean);
 const fileCountLimit = 600;
 export async function documents(workspace: Workspace, signal: AbortSignal) {
-  if (workspace.git) {
+  if (workspace.listing === 'git') {
     const list = await git(workspace.root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ':(glob,icase)**/*.md', ':(glob,icase)**/*.markdown', ':(glob,icase)**/*.mdx'], signal);
     return [...new Set(nulList(list))].sort();
   }
@@ -106,6 +99,14 @@ export async function documents(workspace: Workspace, signal: AbortSignal) {
     return true;
   }, signal);
   return found.sort();
+}
+
+// Same answer as `documents(workspace).includes(path)`, without listing every document in a large worktree.
+async function isDocument(workspace: Workspace, path: string, signal: AbortSignal) {
+  if (!mdPath.test(path) || path.split('/').some(part => !part || part === '.' || part === '..')) return false;
+  if (workspace.listing === 'files') return (await documents(workspace, signal)).includes(path);
+  const list = await git(workspace.root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', `:(literal)${path}`], signal);
+  return nulList(list).includes(path);
 }
 
 const within = (root: string, path: string) => {
@@ -189,7 +190,7 @@ export function renderBlocks(source: string): Block[] {
 
 async function codeChanges(workspace: Workspace, target: CodeTarget, signal: AbortSignal): Promise<Omit<Extract<Snapshot, {mode:'code'}>, 'id' | 'mode'>> {
   const {root, branch} = workspace;
-  const diffFlags = ['diff', '--raw', '-z', '-p', '--unified=3', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv', '--no-relative', '--submodule=short', '--output-indicator-new=+', '--output-indicator-old=-', '--output-indicator-context= '];
+  const diffFlags = ['diff', '--raw', '-z', '-p', '--unified=3', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv', '--relative', '--submodule=short', '--output-indicator-new=+', '--output-indicator-old=-', '--output-indicator-context= '];
   if (target.source === 'unstaged') {
     const [patch, others] = await Promise.all([
       git(root, [...diffFlags, '--'], signal), git(root, ['ls-files', '--others', '--exclude-standard', '-z'], signal),
@@ -236,15 +237,21 @@ async function codeChanges(workspace: Workspace, target: CodeTarget, signal: Abo
   const pages = JSON.parse(await get('--paginate', '--slurp', `${endpoint}/files?per_page=100`)) as PullFile[][];
   const after = JSON.parse(await get(endpoint)) as Pull;
   if (pr.base.sha !== after.base.sha || pr.head.sha !== after.head.sha) throw new Error('The pull request changed while loading. Refresh to retry.');
-  const files: Change[] = pages.flat().map(f => {
+  // GitHub paths are relative to the repository; keep the ones under this workspace, relative to it.
+  const prefix = gitPath(await git(root, ['rev-parse', '--show-prefix'], signal));
+  const scoped = (path: string) => path.startsWith(prefix) ? path.slice(prefix.length) : undefined;
+  const all = pages.flat();
+  const files: Change[] = all.flatMap(f => {
+    const path = scoped(f.filename);
+    if (path === undefined) return [];
     let hunks = [] as ReturnType<typeof parseHunks>;
     let notice: string | undefined;
     try { if (f.patch) hunks = parseHunks(f.patch); }
     catch { notice = 'GitHub returned an incomplete patch for this file.'; }
     if (!hunks.length && !notice) notice = 'GitHub did not provide a text patch for this file.';
-    return { path: f.filename, oldPath: f.previous_filename, status: f.status, hunks, notice };
+    return [{ path, oldPath: f.previous_filename && (scoped(f.previous_filename) ?? f.previous_filename), status: f.status, hunks, notice }];
   });
-  return { title: `PR #${number} · ${pr.title}`, description: `Pull request changes from ${repo.nameWithOwner}.`, revision: `${pr.base.sha} → ${pr.head.sha}`, files, warning: files.length !== pr.changed_files ? 'GitHub did not return all changed files.' : undefined };
+  return { title: `PR #${number} · ${pr.title}`, description: `Pull request changes from ${repo.nameWithOwner}${prefix ? ` under ${prefix}` : ''}.`, revision: `${pr.base.sha} → ${pr.head.sha}`, files, warning: all.length !== pr.changed_files ? 'GitHub did not return all changed files.' : undefined };
 }
 
 // Highlight.js escapes source text and emits only syntax spans. Balance open spans at each
@@ -298,7 +305,7 @@ export async function snapshot(workspace: Workspace, target: Target, signal: Abo
     highlightDiffs(data.files);
     return { id, mode: 'code', ...data };
   }
-  if (!(await documents(workspace, signal)).includes(target.path)) throw new Error('This document isn’t available in the selected worktree.');
+  if (!(await isDocument(workspace, target.path, signal))) throw new Error('This document isn’t available in the selected worktree.');
   const source = (await readWorkingFile(workspace.root, target.path, 384 * 1024)).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   const blocks = renderBlocks(source);
   const id = digest([workspace.id, target, source]);
