@@ -9,19 +9,10 @@
 //   Esc (abort)               -> queued messages stay in the widget; nothing auto-sends
 // Keys pass through untouched while anything but the editor has focus (a questionnaire, a selector).
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { isKeyRelease, matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
+import { isKeyRelease, matchesKey, truncateToWidth, type TUI } from "@earendil-works/pi-tui";
+import { getComposer } from "./composer/focus.ts";
 
 type Item = { text: string; kind: "queued" | "steer" };
-
-// pi-tui has no focus getter; this is the same structural check pi-subagents uses for its fleet widget.
-const isEditor = (c: unknown): boolean => {
-  const e = c as Record<string, unknown> | undefined;
-  return (
-    !!e &&
-    typeof e === "object" &&
-    ["render", "invalidate", "handleInput", "getText", "setText"].every((k) => typeof e[k] === "function")
-  );
-};
 
 export default function (pi: ExtensionAPI) {
   let ctx: ExtensionContext | undefined;
@@ -29,7 +20,7 @@ export default function (pi: ExtensionAPI) {
   let selected = -1; // -1 = not in queue mode
   let sendAfterSettle: string[] = []; // FIFO; sent as one message once the aborted run settles
   let requestRender: (() => void) | undefined;
-  let tuiRef: { focusedComponent?: unknown } | undefined;
+  let tuiRef: TUI | undefined;
 
   const render = () => {
     if (!ctx) return;
@@ -42,7 +33,7 @@ export default function (pi: ExtensionAPI) {
     }
     ctx.ui.setWidget("steer-queue", (tui, theme) => {
       requestRender = () => tui.requestRender();
-      tuiRef = tui as unknown as { focusedComponent?: unknown };
+      tuiRef = tui;
       return {
         invalidate() {},
         render(width: number): string[] {
@@ -116,7 +107,7 @@ export default function (pi: ExtensionAPI) {
 
     c.ui.onTerminalInput((data) => {
       if (isKeyRelease(data)) return undefined;
-      if (tuiRef && !isEditor(tuiRef.focusedComponent)) {
+      if (tuiRef && !getComposer(tuiRef)) {
         if (selected >= 0) {
           selected = -1;
           render();

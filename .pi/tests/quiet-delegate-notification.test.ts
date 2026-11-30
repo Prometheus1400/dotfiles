@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compactDelegateNotification } from '../agent/extensions/quiet-tools/delegate-notification.ts';
+import { compactDelegateNotification } from '../agent/extensions/quiet-transcript/delegate-notification.ts';
 
 const result = (agent: string) => [
   `[acp_delegate completed] **${agent}** (runId \`del_${agent}\`, exit 0)`,

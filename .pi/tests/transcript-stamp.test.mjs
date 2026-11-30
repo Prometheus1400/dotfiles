@@ -75,10 +75,19 @@ test('/stamp controls clock and latency independently and saves both settings', 
     sessionManager: { getBranch: () => [{ type: 'custom', customType: 'local-transcript-timestamp', data: { timestamp, latencyMs: 500 } }] },
     ui: { theme: { fg: (_color, text) => text }, notify: text => notices.push(text) },
   };
-  handlers.session_start({}, ctx);
   t.after(() => handlers.session_shutdown());
+  // Pi can populate the transcript before session_start after a reload.
+  const chat = {
+    chatContainer: new Container(),
+    getUserMessageText: message => message.content,
+    getMarkdownThemeWithSettings: getMarkdownTheme,
+    getMarkdownTransformers: () => [],
+  };
+  InteractiveMode.prototype.addMessageToChat.call(chat, { role: 'user', timestamp, content: 'Hello' });
   const reply = new AssistantMessageComponent({ role: 'assistant', timestamp, content: [{ type: 'text', text: 'Hi' }] });
-  const lastRow = () => stripTerminalSequences(reply.render(40).at(-1)).trimEnd();
+  handlers.session_start({ reason: 'reload' }, ctx);
+  const lastRow = (component = reply) => stripTerminalSequences(component.render(40).at(-1)).trimEnd();
+  assert.match(lastRow(chat.chatContainer.children[0]), /\d\d:\d\d:\d\d$/);
   await command.handler('', ctx);
   assert.match(notices.at(-1), /Timestamps on · response latency on/);
   assert.match(lastRow(), /\d\d:\d\d:\d\d · 0\.50s$/);

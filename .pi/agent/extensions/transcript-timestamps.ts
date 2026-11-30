@@ -1,4 +1,4 @@
-import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ExtensionAPI, type Theme } from "@earendil-works/pi-coding-agent";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mountTranscriptStamps } from "./transcript-stamp/layout.ts";
@@ -24,7 +24,7 @@ export default function (pi: ExtensionAPI) {
   } catch {}
 
   let timing: Stamp | undefined;
-  let unmount: (() => void) | undefined;
+  let getTheme: (() => Theme) | undefined;
   const latencies = new Map<number, number>();
 
   pi.registerCommand("stamp", {
@@ -61,20 +61,22 @@ export default function (pi: ExtensionAPI) {
       }
     }
   };
+  // Pi can rebuild the transcript before binding session_start on reload and resume.
+  const unmount = mountTranscriptStamps(() => getTheme?.(), (timestamp, width, assistant) => {
+    if (!Number.isFinite(new Date(timestamp).getTime())) return "";
+    const label = settings.showTimestamps ? clock.format(timestamp) : "";
+    const latency = assistant && settings.showLatency ? latencies.get(timestamp) : undefined;
+    const detail = latency === undefined ? "" : `${(latency / 1000).toFixed(2)}s`;
+    const combined = [label, detail].filter(Boolean).join(" · ");
+    return combined.length <= width ? combined : label;
+  });
   pi.on("session_start", (_event, ctx) => {
-    if (ctx.mode !== "tui") return;
+    if (ctx.mode !== "tui") return unmount();
+    getTheme = () => ctx.ui.theme;
     restore(ctx.sessionManager.getBranch());
-    unmount = mountTranscriptStamps(() => ctx.ui.theme, (timestamp, width, assistant) => {
-      if (!Number.isFinite(new Date(timestamp).getTime())) return "";
-      const label = settings.showTimestamps ? clock.format(timestamp) : "";
-      const latency = assistant && settings.showLatency ? latencies.get(timestamp) : undefined;
-      const detail = latency === undefined ? "" : `${(latency / 1000).toFixed(2)}s`;
-      const combined = [label, detail].filter(Boolean).join(" · ");
-      return combined.length <= width ? combined : label;
-    });
   });
   pi.on("session_tree", (_event, ctx) => restore(ctx.sessionManager.getBranch()));
-  pi.on("session_shutdown", () => unmount?.());
+  pi.on("session_shutdown", unmount);
   pi.on("message_start", ({ message }) => {
     if (message.role === "assistant") timing = undefined;
   });

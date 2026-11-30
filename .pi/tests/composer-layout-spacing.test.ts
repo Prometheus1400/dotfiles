@@ -1,12 +1,35 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dockFill, orderDockWidgets, spaceDockWidgets } from '../agent/extensions/quiet-tools/dock-spacing.ts';
+import { orderDockWidgets, spaceDockWidgets } from '../agent/extensions/composer-layout/dock-spacing.ts';
+import { dockActivity, dockFill, dockTurnSummary } from '../agent/extensions/composer-layout/roles.ts';
 
 test('the space-filling preview or its close spacer stays above compact widgets', () => {
   const fill = { [dockFill]: true } as const;
   assert.deepEqual(orderDockWidgets([{}, {}, fill, {}]), [0, 2, 1, 3]);
   assert.equal(orderDockWidgets([{}, fill, {}]), undefined);
   assert.equal(orderDockWidgets([{}, {}, {}]), undefined);
+});
+
+test('turn summary stays below activity in either registration order, with a gap between them', () => {
+  const activity = { [dockActivity]: true } as const;
+  const summary = { [dockTurnSummary]: true } as const;
+  const fill = { [dockFill]: true } as const;
+  const widgets = [{}, summary, {}, activity, fill, {}];
+  assert.deepEqual(orderDockWidgets(widgets), [0, 4, 2, 5, 3, 1]);
+  assert.equal(orderDockWidgets([{}, fill, {}, {}, activity, summary]), undefined);
+  const parts = [[''], ['Agents', '╰ delegate', ''], [' ', 'Usage', '']];
+  assert.deepEqual(spaceDockWidgets(parts, false, false, [{}, activity, summary]), [
+    [''], ['Agents', '╰ delegate'], ['', 'Usage', ''],
+  ]);
+  assert.deepEqual(spaceDockWidgets(parts, true, false, [{}, activity, summary]), [
+    [''], ['Agents', '╰ delegate'], ['', 'Usage'],
+  ]);
+  assert.deepEqual(spaceDockWidgets([[''], [], parts[2]], false, false, [{}, activity, summary]), [
+    [''], [], ['Usage', ''],
+  ]);
+  assert.deepEqual(spaceDockWidgets([[''], parts[1], []], false, false, [{}, activity, summary]), [
+    [''], parts[1], [],
+  ]);
 });
 
 test('Working keeps one gap above the dock and none between content widgets or before itself', () => {

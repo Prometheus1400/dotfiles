@@ -9,6 +9,7 @@ import { getOsc8LinkAtColumn, hyperlink, truncateToWidth, visibleWidth } from "@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { onComposerModeReader } from "./composer/api.ts";
 
 const stashKey = "prompt-stash";
 const dashboardKey = "pi-dashboard";
@@ -86,12 +87,7 @@ export default function (pi: ExtensionAPI) {
   let routing = noRouting;
   let rerender = (): void => {};
   let readVimMode = (): string => "";
-  pi.events.on("dim-composer:vim-mode-reader", (reader) => {
-    readVimMode = () => {
-      const label = typeof reader === "function" ? reader() : undefined;
-      return typeof label === "string" ? label.trim() : "";
-    };
-  });
+  onComposerModeReader(pi, (read) => { readVimMode = read ?? (() => ""); });
 
   const resetRouting = (): void => {
     routing = noRouting;

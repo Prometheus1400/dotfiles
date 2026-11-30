@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compactImageLabels } from '../agent/extensions/quiet-tools/image-labels.ts';
+import { compactImageLabels } from '../agent/extensions/image-chips/markdown.ts';
 
 const note = '[Image: original 1179x2556, displayed at 923x2000. Multiply coordinates by 1.28 to map to original image.]';
 const tinted = (label: string) => `\x1b[38;2;255;166;87m${label}\x1b[39m`;

@@ -1,7 +1,7 @@
 import { watchFile, unwatchFile } from 'node:fs';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { isKeyRelease, matchesKey, type TuiMainScreen } from '@earendil-works/pi-tui';
-import { dockFill } from '../quiet-tools/dock-spacing.ts';
+import { dockFill } from '../composer-layout/roles.ts';
 import { promptSpacer } from './dock.ts';
 import { widgetEnd, widgetRows } from './geometry.ts';
 import { errorMessage, readDocument, type Document } from './shared.ts';

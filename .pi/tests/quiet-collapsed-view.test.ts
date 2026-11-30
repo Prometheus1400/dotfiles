@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { collapsedView, fitSummaryDetails, useGroupedView } from '../agent/extensions/quiet-tools/collapsed-view.ts';
+import { collapsedView, fitSummaryDetails, useGroupedView } from '../agent/extensions/quiet-transcript/collapsed-view.ts';
 
 const measure = (text: string) => text.replace(/\x1b\[[\d;]*m/g, '').length;
 const fit = (details: string[], width: number) => fitSummaryDetails(details, width, measure, ', ', (n) => `+${n}`);

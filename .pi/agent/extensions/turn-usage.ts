@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
+import { dockTurnSummary } from "./composer-layout/roles.ts";
 
 const key = "turn-usage";
 const tokens = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
@@ -12,6 +13,7 @@ function showSummary(ctx: ExtensionContext, variants: string[] = []) {
   ctx.ui.setWidget(key, (tui, theme) => {
     const timer = setInterval(() => tui.requestRender(), 60_000);
     return {
+      [dockTurnSummary]: true as const,
       render(width) {
         const m = Math.max(0, Math.floor((Date.now() - (at ?? 0)) / 60_000));
         const age = at === undefined ? "" : m < 1 ? "now" : m < 60 ? `${m}m ago`

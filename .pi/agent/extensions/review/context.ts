@@ -136,7 +136,7 @@ export function createContextView() {
             model: model ? { name: model.name, provider: model.provider, id: model.id } : null,
             occupancy: current ? { tokens: count(current.tokens), window: count(current.contextWindow), percent: count(current.percent) } : null,
             breakdown: observed ? { source: 'observed', at: observed.at, groups: observed.groups }
-              : { source: 'reconstructed', groups: breakdown(ctx.sessionManager.buildSessionContext().messages) },
+              : { source: 'reconstructed', groups: breakdown(ctx.sessionManager.buildSessionProjection().messages) },
             timeline: history,
           };
         },
@@ -153,7 +153,7 @@ export function createContextView() {
         inspect(grant) {
           if (!grants.has(grant)) return;
           if (observed?.messages) return { source: 'observed', at: observed.at, total: observed.total, messages: observed.messages };
-          const { messages } = ctx.sessionManager.buildSessionContext();
+          const { messages } = ctx.sessionManager.buildSessionProjection();
           return { source: 'reconstructed', total: messages.length, messages: messages.slice(-previewCount).map(preview) };
         },
       };

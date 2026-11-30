@@ -1,7 +1,8 @@
 import { readFile, realpath } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { CustomEditor, SessionManager, getAgentDir, type ExtensionAPI, type ExtensionContext, type FileEntry } from "@earendil-works/pi-coding-agent";
+import { SessionManager, getAgentDir, type ExtensionAPI, type ExtensionContext, type FileEntry } from "@earendil-works/pi-coding-agent";
 import { Input, fuzzyFilter, matchesKey, stripTerminalSequences, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { publishComposerDecorator } from "./composer/api.ts";
 
 const scopes = ["session", "repo", "all"] as const;
 type Scope = (typeof scopes)[number];
@@ -206,26 +207,29 @@ async function pickPrompt(pi: ExtensionAPI, ctx: ExtensionContext): Promise<stri
 }
 
 export default function promptRecall(pi: ExtensionAPI) {
-  let pickerOpen = false;
-  pi.on("session_start", (_event, ctx) => {
-    if (ctx.mode !== "tui") return;
-    const previous = ctx.ui.getEditorComponent();
-    ctx.ui.setEditorComponent((tui, theme, keys) => {
-      const editor = previous?.(tui, theme, keys) ?? new CustomEditor(tui, theme, keys);
-      const handleInput = editor.handleInput.bind(editor);
-      editor.handleInput = (data) => {
-        if (!matchesKey(data, "up") || editor.getText() !== "" || ("focused" in editor && editor.focused === false) ||
-            ("isShowingAutocomplete" in editor && typeof editor.isShowingAutocomplete === "function" && editor.isShowingAutocomplete())) {
-          return handleInput(data);
+  publishComposerDecorator(pi, {
+    id: "prompt-recall",
+    order: 20,
+    attach(editor, ctx) {
+      let pickerOpen = false;
+      let active = true;
+      const handleInput = editor.handleInput;
+      const recallInput: typeof handleInput = (data) => {
+        if (!matchesKey(data, "up") || editor.getText() !== "" || editor.focused === false || editor.isShowingAutocomplete?.()) {
+          return handleInput.call(editor, data);
         }
         if (pickerOpen) return;
         pickerOpen = true;
         void pickPrompt(pi, ctx).then((text) => {
-          if (text !== undefined && ctx.ui.getEditorText() === "") ctx.ui.setEditorText(text);
-        }).catch(() => ctx.ui.notify("Could not open prompt history", "error"))
+          if (active && text !== undefined && ctx.ui.getEditorText() === "") ctx.ui.setEditorText(text);
+        }).catch(() => { if (active) ctx.ui.notify("Could not open prompt history", "error"); })
           .finally(() => { pickerOpen = false; });
       };
-      return editor;
-    });
+      editor.handleInput = recallInput;
+      return () => {
+        active = false;
+        if (editor.handleInput === recallInput) editor.handleInput = handleInput;
+      };
+    },
   });
 }

@@ -2,13 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { getOsc8LinkAtColumn, stripTerminalSequences } from '@earendil-works/pi-tui';
 import extension from '../agent/extensions/session-prs/index.ts';
 
-const shim = resolve('.pi/agent/extensions/session-prs/bin');
-const settings = JSON.parse(readFileSync('.pi/agent/settings.json', 'utf8'));
+const settings = JSON.parse(readFileSync(new URL('../agent/settings.json', import.meta.url), 'utf8'));
 const url = 'https://github.com/acme/repo/pull/42';
 
 test('real shell execution, receipts, restoration and non-mutations', async () => {
@@ -38,8 +37,11 @@ test('real shell execution, receipts, restoration and non-mutations', async () =
   run('gh pr create --fill', { FAIL: '1' });
   const io = run("printf 'input\\n' | gh pr create --fill", { IO: '1' });
   assert.equal(io.status, 23); assert.equal(io.stdout, `out:input:${realpathSync(base)}:--fill\n`); assert.equal(io.stderr, 'err:input\n');
-  const nested = run('gh pr create --fill', { PI_SESSION_PRS_PID: '0', PATH: `${shim}:${process.env.PATH}` });
-  assert.equal(nested.stdout.trim(), url);
+  const nested = run(`/bin/bash -c "$nested_command"; :`, {
+    nested_command: `${settings.shellCommandPrefix}\nprintf '%s\\n' "\${PI_SESSION_PRS_DIR-unset}" "\${PI_SESSION_PRS_BIN-unset}" "\${PI_SESSION_PRS_PID-unset}"; command -v gh; gh pr create --fill`,
+  });
+  assert.equal(nested.stderr, '');
+  assert.equal(nested.stdout, `unset\nunset\nunset\n${join(bin, 'gh')}\n${url}\n`);
   handlers.tool_execution_end(); assert.equal(entries.length, 1);
   run('gh pr create --fill'); handlers.tool_execution_end(); assert.equal(entries.length, 2);
   assert.equal(rows().length, 1);

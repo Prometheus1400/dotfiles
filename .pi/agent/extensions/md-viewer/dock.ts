@@ -1,5 +1,5 @@
 import type { TUI } from '@earendil-works/pi-tui';
-import { dockFill } from '../quiet-tools/dock-spacing.ts';
+import { dockFill } from '../composer-layout/roles.ts';
 import { promptSpacerRows } from './geometry.ts';
 
 export function promptSpacer(tui: TUI, initialRows: number, initialDocumentRows: number) {

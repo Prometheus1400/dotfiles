@@ -1,13 +1,13 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { hyperlink } from '@earendil-works/pi-tui';
 import { basename } from 'node:path';
-import { startReviewServer, type Delivery, type Message, type ReviewServer } from './server.ts';
+import { startReviewServer, type ReviewServer } from './server.ts';
 import { createContextView } from './context.ts';
 
 const activityKey = 'pi-dashboard';
 type Handoff = { server: ReviewServer; target?: string; timer: ReturnType<typeof setTimeout> };
-// Pi reloads extension modules on /new. Park only the detached listener in process memory.
-const handoffKey = Symbol.for('pi-dashboard.handoff');
+// Pi reloads extension modules on /new. Park the detached listener under a versioned binding key.
+const handoffKey = Symbol.for('pi-dashboard.handoff.v2');
 const processState = globalThis as typeof globalThis & { [handoffKey]?: Handoff };
 
 function appearanceDefaults(pi: ExtensionAPI) {
@@ -23,10 +23,6 @@ function appearanceDefaults(pi: ExtensionAPI) {
 export default function (pi: ExtensionAPI) {
   let live: ReviewServer | undefined;
   let opening: Promise<ReviewServer> | undefined;
-  let queued: Delivery | undefined;
-  let active: { job: Delivery; started: boolean; reply?: string } | undefined;
-  let launchTimer: ReturnType<typeof setTimeout> | undefined;
-  let label = 'Ready';
   let shuttingDown = false;
   const context = createContextView();
   // The link opens Review; Context is one click away in the page header.
@@ -38,6 +34,8 @@ export default function (pi: ExtensionAPI) {
   function paint(ctx: ExtensionContext) {
     if (!ctx.hasUI) return;
     const url = linkFor(ctx.cwd);
+    const latest = live?.delivery?.latest();
+    const label = latest ? `${latest.kind === 'ask' ? 'Question' : 'Review'} ${latest.state === 'running' || latest.state === 'answered' ? 'sent' : latest.state}` : 'Ready';
     if (ctx.mode !== 'tui') {
       ctx.ui.setWidget(activityKey, url ? [`Dashboard · ${label}`, url] : undefined);
       return;
@@ -50,43 +48,12 @@ export default function (pi: ExtensionAPI) {
     const link = hyperlink(theme.fg('accent', 'Open ↗'), url);
     ctx.ui.setStatus(activityKey, [theme.fg('accent', 'dashboard'), `${dot} ${status}`, link].join(theme.fg('dim', ' · ')));
   }
-  function setState(ctx: ExtensionContext, job: Delivery, state: Message['state'], reply?: string) {
-    live?.update(job.id, { state, reply });
-    const noun = job.kind === 'ask' ? 'Question' : 'Review';
-    label = `${noun} ${state === 'running' || state === 'answered' ? 'sent' : state}`;
-    paint(ctx);
-  }
-  function clearLaunchTimer() { clearTimeout(launchTimer); launchTimer = undefined; }
-  function pump(ctx: ExtensionContext) {
-    if (!live || !queued || active || !ctx.isIdle()) return;
-    const job = queued;
-    queued = undefined;
-    if (!ctx.model) { setState(ctx, job, 'failed', 'No model is selected in Pi.'); return; }
-    active = { job, started: false };
-    // Rejected or intercepted input may never emit a user message or a settle event.
-    launchTimer = setTimeout(() => {
-      if (active?.job !== job || active.started) return;
-      active = undefined;
-      setState(ctx, job, 'failed', 'Pi did not start the request. Check the terminal.');
-    }, 30_000);
-    launchTimer.unref();
-    try { pi.sendUserMessage(job.prompt, { deliverAs: 'followUp' }); }
-    catch {
-      clearLaunchTimer();
-      active = undefined;
-      setState(ctx, job, 'failed', 'Pi could not accept the request. Check the terminal.');
-    }
-  }
   async function release(ctx: ExtensionContext) {
     const current = live;
     const starting = opening;
     live = opening = undefined;
     current?.detach();
     context.reset();
-    queued = undefined;
-    active = undefined;
-    clearLaunchTimer();
-    label = 'Ready';
     paint(ctx);
     if (current) return current;
     const opened = await starting?.catch(() => undefined);
@@ -94,12 +61,11 @@ export default function (pi: ExtensionAPI) {
     return opened;
   }
   function binding(ctx: ExtensionContext): Parameters<typeof startReviewServer> {
-    return [ctx.cwd, job => {
-      if (!live || shuttingDown) throw new Error('This Pi session has ended.');
-      if (!ctx.model) throw new Error('Select a model in Pi before sending a review.');
-      queued = job;
-      setState(ctx, job, 'queued');
-      setImmediate(() => pump(ctx));
+    return [ctx.cwd, {
+      isIdle: () => ctx.isIdle(),
+      hasModel: () => Boolean(ctx.model),
+      sendPrompt: prompt => pi.sendUserMessage(prompt, { deliverAs: 'followUp' }),
+      onChange: () => paint(ctx),
     }, appearanceDefaults(pi), context.routes(ctx)];
   }
 
@@ -140,30 +106,8 @@ export default function (pi: ExtensionAPI) {
     },
   });
 
-  pi.on('message_end', (event, ctx) => {
-    if (!live || !active) return;
-    const message = event.message;
-    if (message.role === 'user') {
-      const text = typeof message.content === 'string' ? message.content : message.content.filter(c => c.type === 'text').map(c => c.text).join('\n');
-      if (text.includes(`[${active.job.id}]`)) {
-        clearLaunchTimer();
-        active.started = true;
-        setState(ctx, active.job, 'running');
-      }
-    } else if (active.started && message.role === 'assistant' && message.stopReason === 'stop') {
-      const reply = message.content.filter(c => c.type === 'text').map(c => c.text).join('\n').trim();
-      if (reply) active.reply = reply.slice(0, 16_000);
-    }
-  });
-  pi.on('agent_settled', (event, ctx) => {
-    if (active?.started) {
-      const {job, reply} = active;
-      active = undefined;
-      if (event.aborted || !reply) setState(ctx, job, 'failed', event.aborted ? 'The Pi run was stopped.' : 'Pi finished without a text reply. Check the terminal.');
-      else setState(ctx, job, 'answered', reply);
-    }
-    if (queued) setImmediate(() => pump(ctx));
-  });
+  pi.on('message_end', event => { live?.delivery?.messageEnded(event.message); });
+  pi.on('agent_settled', event => { live?.delivery?.agentSettled(event.aborted); });
   pi.on('session_shutdown', async (event, ctx) => {
     shuttingDown = true;
     const server = await release(ctx);

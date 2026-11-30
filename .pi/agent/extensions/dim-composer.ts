@@ -1,5 +1,6 @@
-import { CustomEditor, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { publishComposerDecorator } from "./composer/api.ts";
 
 const RESET_BG = "\x1b[49m";
 const RESET = /\x1b\[(?:0|49)?m/g;
@@ -7,23 +8,18 @@ const RESET = /\x1b\[(?:0|49)?m/g;
 const SHELL_PREFIX = /^((?:\s|\x1b_pi:(?:c|\/?fc)\x07)*)(!(?:(?:\x1b_pi:(?:c|\/?fc)\x07)*!)?)/;
 
 export default function (pi: ExtensionAPI) {
-  pi.on("session_start", (_event, ctx) => {
-    if (ctx.mode !== "tui") return;
-    const previous = ctx.ui.getEditorComponent();
-    ctx.ui.setEditorComponent((tui, theme, keys) => {
-      const editor = previous?.(tui, theme, keys) ?? new CustomEditor(tui, theme, keys);
+  publishComposerDecorator(pi, {
+    id: "dim-composer",
+    order: 10,
+    attach(editor, ctx) {
       // Pi renders the input rows between two borders, then appends completions.
-      const state = editor as unknown as {
+      const state = editor as typeof editor & {
         renderedVisibleLineCount?: number;
         scrollOffset?: number;
-        getModeLabel?: () => string;
       };
-      const render = editor.render.bind(editor);
-      const readMode = state.getModeLabel?.bind(state);
-      pi.events.emit("dim-composer:vim-mode-reader", readMode);
-
-      editor.render = (width) => {
-        const source = render(width);
+      const render = editor.render;
+      const renderPanel: typeof render = (width) => {
+        const source = render.call(editor, width);
         const count = state.renderedVisibleLineCount;
         if (!count || source.length < count + 2) return source;
 
@@ -45,7 +41,8 @@ export default function (pi: ExtensionAPI) {
         const body = rows.map(panel);
         return [padding, ...body, bottom, ...source.slice(count + 2), ""];
       };
-      return editor;
-    });
+      editor.render = renderPanel;
+      return () => { if (editor.render === renderPanel) editor.render = render; };
+    },
   });
 }

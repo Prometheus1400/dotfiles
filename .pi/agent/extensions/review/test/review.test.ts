@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -8,12 +8,13 @@ import { setImmediate } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
 import { getOsc8LinkAtColumn, stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui';
 import review from '../index.ts';
-import { startReviewServer, type Delivery } from '../server.ts';
+import { startReviewServer } from '../server.ts';
 import { discover, documents, renderBlocks, snapshot } from '../sources.ts';
 
 const signal = new AbortController().signal;
+const idlePi = { isIdle: () => true, hasModel: () => true, sendPrompt: () => {} };
 async function fixture(t: TestContext) {
-  const dir = await mkdtemp(join(tmpdir(), 'pi-review-test-'));
+  const dir = await mkdtemp(join(await realpath(tmpdir()), 'pi-review-test-'));
   t.after(() => rm(dir, {recursive:true, force:true}));
   const root = join(dir, 'repo');
   await mkdir(root);
@@ -56,7 +57,7 @@ test('discovers linked worktrees and sibling repositories; distinguishes staged 
   const workspaces = await discover(dir, signal);
   assert.deepEqual(new Set(workspaces.filter(w=>w.git).map(w=>w.name)), new Set(['repo','feature','other']));
   assert.equal((await discover(linked, signal))[0]?.branch, 'feature');
-  const main = workspaces.find(w=>w.branch === 'main')!;
+  const main = workspaces.find(w=>w.root === root)!;
   const path = join(root, 'retry file.ts');
   await writeFile(path, Array.from({length:40}, (_,i)=>i===1?'staged':`line ${i+1}`).join('\n')+'\n');
   git('add', '--', 'retry file.ts');
@@ -207,8 +208,9 @@ test('protects review APIs, scopes files, and persists drafts until session shut
   const {root, dir} = await fixture(t);
   await writeFile(join(dir,'outside.md'), 'outside the worktree');
   await symlink(join(dir,'outside.md'),join(root,'outside.md'));
-  const delivered: Delivery[] = [];
-  const server = await startReviewServer(root, message=>delivered.push(message));
+  const delivered: string[] = [];
+  let hasModel = true;
+  const server = await startReviewServer(root, { ...idlePi, hasModel: () => hasModel, sendPrompt: prompt => delivered.push(prompt) });
   t.after(server.close);
   const {base,raw,api} = client(server.url);
   const page = await raw('/');
@@ -236,12 +238,27 @@ test('protects review APIs, scopes files, and persists drafts until session shut
   assert.equal((await raw('/api/drafts',{snapshot:s,version,drafts:[]})).status, 409);
   assert.deepEqual((await api('snapshot',load('README.md'))).drafts,[draft]);
   assert.equal((await raw('/api/send',{snapshot:s,kind:'ask',anchor:{...anchor,end:99},note:'What?' })).status, 409);
-  const {message} = await api('send',{snapshot:s,version:saved.version,kind:'review',note:'Focus on clarity.'});
+  const submission = {snapshot:s,version:saved.version,kind:'review',note:'Focus on clarity.'};
+  hasModel = false;
+  const rejected = await raw('/api/send',submission);
+  assert.equal(rejected.status, 422);
+  assert.match((await rejected.json()).error, /Select a model in Pi/);
+  assert.deepEqual(await api('messages'), []);
+  assert.deepEqual((await api('snapshot',load('README.md'))).drafts,[draft]);
+  hasModel = true;
+  const {message, version: heldVersion} = await api('send',submission);
   assert.equal(message.state, 'queued');
-  assert.match(delivered[0]?.prompt ?? '', /Clarify this wording/);
-  assert.match(delivered[0]?.prompt ?? '', /Keep \*\*this text\*\* here/);
+  await setImmediate();
+  assert.match(delivered[0] ?? '', /Clarify this wording/);
+  assert.match(delivered[0] ?? '', /Keep \*\*this text\*\* here/);
   assert.equal((await api('snapshot',load('README.md'))).drafts.length, 0);
-  server.update(message.id,{state:'failed',reply:'Interrupted.'});
+  assert.equal((await raw('/api/drafts',{snapshot:s,version:heldVersion,drafts:[draft]})).status,409);
+  const busy = await raw('/api/send',{snapshot:s,kind:'ask',anchor,note:'What?'});
+  assert.equal(busy.status,409);
+  assert.match((await busy.json()).error,/already queued or running/);
+  server.delivery!.messageEnded({role:'user',content:delivered[0]!,timestamp:0});
+  server.delivery!.agentSettled(true);
+  assert.deepEqual(await api('messages'),[{...message,state:'failed',reply:'The Pi run was stopped. Drafts are available again after Refresh.'}]);
   assert.deepEqual((await api('snapshot',load('README.md'))).drafts,[draft]);
   await server.close();
   await assert.rejects(raw('/api/workspaces'));
@@ -249,7 +266,7 @@ test('protects review APIs, scopes files, and persists drafts until session shut
 
 test('accepts forwarded loopback authorities while enforcing origin and authorization', async t => {
   const {root} = await fixture(t);
-  const server = await startReviewServer(root, () => {});
+  const server = await startReviewServer(root, idlePi);
   t.after(server.close);
   const base = new URL(server.url);
   const port = base.port === '12345' ? '12346' : '12345';
@@ -289,7 +306,7 @@ test('dashboard and review share a listener, keep review delivery, and revoke th
     setStatus:(key:string,text?:string)=>{assert.equal(key,'pi-dashboard'); status=text;},
     setWidget:(_key:string,content?:string[])=>{widget=content;},
   }};
-  review({getSettings:()=>({review:{theme:'mocha',markdownTheme:'paper',ignored:'not sent'}}), registerCommand:(name:string, {handler}: {handler:(...args: any[])=>any})=>handlers.set(name,handler), on:(name:string,fn:(...args: any[])=>any)=>handlers.set(name,fn), sendUserMessage:(text:string)=>sends.push(text)} as unknown as Parameters<typeof review>[0]);
+  review({getSettings:()=>({review:{theme:'mocha',markdownTheme:'paper',ignored:'not sent'}}), registerCommand:(name:string, {handler}: {handler:(...args: any[])=>any})=>handlers.set(name,handler), on:(name:string,fn:(...args: any[])=>any)=>handlers.set(name,fn), sendUserMessage:(text:string,options:unknown)=>{assert.deepEqual(options,{deliverAs:'followUp'}); sends.push(text);}} as unknown as Parameters<typeof review>[0]);
   const run = handlers.get('review')!, dashboard = handlers.get('dashboard')!;
   t.after(() => dashboard('stop',ctx));
   await dashboard('',ctx);
@@ -318,6 +335,14 @@ test('dashboard and review share a listener, keep review delivery, and revoke th
   assert.match(status ?? '', /Question queued/);
   idle = true;
   handlers.get('agent_settled')!({aborted:false},ctx);
+  assert.equal(sends.length,0);
+  // A later settled handler (steer-queue) can start a terminal prompt before Review checks idle.
+  idle = false;
+  await setImmediate();
+  assert.equal(sends.length,0);
+  assert.equal((await api('messages'))[0].state,'queued');
+  idle = true;
+  handlers.get('agent_settled')!({aborted:false},ctx);
   await setImmediate();
   assert.equal(sends.length,1);
   assert.match(sends[0]!, /Do not edit files/);
@@ -338,7 +363,8 @@ test('fresh sessions keep the URL but isolate drafts, inspection grants, and del
     const handlers = new Map<string, (...args: any[]) => any>();
     const sends: string[] = [];
     let status: string | undefined;
-    const ctx = {cwd:root, hasUI:true, mode:'tui', model:{id:'test'}, isIdle:()=>false,
+    let idle = false;
+    const ctx = {cwd:root, hasUI:true, mode:'tui', model:{id:'test'}, isIdle:()=>idle,
       sessionManager:{getSessionFile:()=>file},
       ui:{theme:{fg:(_color:string,text:string)=>text}, setStatus:(_key:string,text?:string)=>{status=text;}},
     };
@@ -348,7 +374,8 @@ test('fresh sessions keep the URL but isolate drafts, inspection grants, and del
     const start = () => handlers.get('session_start')!({reason:'new'},ctx);
     const shutdown = (reason: string, targetSessionFile?: string) => handlers.get('session_shutdown')!({reason,targetSessionFile},ctx);
     t.after(() => shutdown('quit'));
-    return {start, shutdown, sends, run:()=>handlers.get('review')!('',ctx),
+    const settle = () => { idle = true; handlers.get('agent_settled')!({aborted:false},ctx); };
+    return {start, shutdown, settle, sends, run:()=>handlers.get('review')!('',ctx),
       url:()=>status && getOsc8LinkAtColumn(status, visibleWidth(status) - 1)};
   }
   const old = runtime('old.jsonl');
@@ -375,7 +402,8 @@ test('fresh sessions keep the URL but isolate drafts, inspection grants, and del
   const next = client(url);
   assert.notEqual(await next.epoch(),await prior.epoch());
   assert.deepEqual(await next.api('messages'),[]);
-  assert.deepEqual((await next.api('snapshot',target)).drafts,[]);
+  const refreshed = await next.api('snapshot',target);
+  assert.deepEqual(refreshed.drafts,[]);
   assert.equal((await next.raw('/api/context/content',undefined,{'X-Pi-Inspection':grant})).status,403);
   for (const [path, body] of [['/api/messages',undefined],['/api/send',ask]] as const) {
     const stale = await prior.raw(path,body);
@@ -383,8 +411,15 @@ test('fresh sessions keep the URL but isolate drafts, inspection grants, and del
     assert.equal(stale.headers.get('x-pi-session-changed'),'1');
   }
   assert.deepEqual(await next.api('messages'),[]);
+  const {message} = await next.api('send',{...ask,snapshot:refreshed.data.id});
+  old.settle();
+  await setImmediate();
   assert.deepEqual(old.sends,[]);
-  assert.deepEqual(fresh.sends,[]);
+  assert.equal(fresh.sends.length,0);
+  fresh.settle();
+  await setImmediate();
+  assert.equal(fresh.sends.length,1);
+  assert.ok(fresh.sends[0]?.includes(`[${message.id}]`));
   await fresh.shutdown('quit');
   await assert.rejects(next.raw('/'));
 });

@@ -1,6 +1,9 @@
 import type { ExtensionAPI, Theme } from '@earendil-works/pi-coding-agent';
-import { isKeyRelease, matchesKey, rgbColor, type EditorComponent, type TuiMainScreen } from '@earendil-works/pi-tui';
+import { isKeyRelease, matchesKey, rgbColor } from '@earendil-works/pi-tui';
+import { publishComposerDecorator } from '../composer/api.ts';
+import type { Composer } from '../composer/focus.ts';
 import { createImageChips } from './attachments.ts';
+import { compactImageLabels } from './markdown.ts';
 import { mountTranscriptImages } from './transcript.ts';
 
 const pasteStart = '\x1b[200~';
@@ -10,18 +13,14 @@ const reloadKey = Symbol.for('kaleb.image-chips.reload');
 const runtime = globalThis as typeof globalThis & {
   [reloadKey]?: { sessionId: string; chips: ReturnType<typeof createImageChips> };
 };
-type Composer = EditorComponent & {
-  getCursor?(): { line: number; col: number };
-  getMode?(): string;
-};
-
-function bindComposer(editor: Composer, chips: ReturnType<typeof createImageChips>, theme: Theme) {
+function bindComposer(editor: Composer, chips: ReturnType<typeof createImageChips>, getTheme: () => Theme) {
   const insert = editor.insertTextAtCursor;
   const handle = editor.handleInput;
   const render = editor.render;
   const renderWithChips = (width: number) => {
     const lines = render.call(editor, width);
     if (!editor.getText().includes('[Image ')) return lines;
+    const theme = getTheme();
     const color = (label: string) => theme.style(label, { fg: orange[theme.appearance] });
     return lines.map((line) => chips.decorate(line, color));
   };
@@ -61,8 +60,14 @@ function bindComposer(editor: Composer, chips: ReturnType<typeof createImageChip
 
 export default function imageChips(pi: ExtensionAPI) {
   let chips = createImageChips();
-  let theme: Theme | undefined;
-  const unmountTranscript = mountTranscriptImages(() => theme);
+  let getTheme: (() => Theme) | undefined;
+  const unmountTranscript = mountTranscriptImages(() => getTheme?.());
+  pi.registerMarkdownTransformer((markdown) => {
+    const theme = getTheme?.();
+    return compactImageLabels(markdown, (label) => theme
+      ? theme.fg('mdCode', label) + theme.getFgAnsi('userMessageText')
+      : label);
+  }, { messageTypes: ['user'] });
   pi.on('session_shutdown', (event, ctx) => {
     unmountTranscript();
     if (event.reason === 'reload' && ctx.mode === 'tui') {
@@ -70,21 +75,16 @@ export default function imageChips(pi: ExtensionAPI) {
     }
   });
   pi.on('session_start', (event, ctx) => {
-    theme = ctx.mode === 'tui' ? ctx.ui.theme : undefined;
+    getTheme = ctx.mode === 'tui' ? () => ctx.ui.theme : undefined;
     const previous = runtime[reloadKey];
     if (previous?.sessionId !== ctx.sessionManager.getSessionId()) return;
     delete runtime[reloadKey];
     if (event.reason === 'reload') chips = previous.chips;
   });
-  pi.on('resources_discover', (_event, ctx) => {
-    if (ctx.mode !== 'tui') return;
-    ctx.ui.setWidget('image-chips', (tui, theme) => {
-      // Run after session_start so pi-vim (or Pi's default editor) is already mounted.
-      const editor = (tui as Partial<Pick<TuiMainScreen, 'getFocusedComponent'>>).getFocusedComponent?.() as Composer | undefined;
-      const unbind = typeof editor?.getText === 'function' && typeof editor.handleInput === 'function'
-        ? bindComposer(editor, chips, theme) : undefined;
-      return { render: () => [], invalidate() {}, dispose: () => unbind?.() };
-    }, { placement: 'belowEditor' });
+  publishComposerDecorator(pi, {
+    id: 'image-chips',
+    order: 30,
+    attach: (editor, ctx) => bindComposer(editor, chips, () => ctx.ui.theme),
   });
   pi.on('input', async (event, ctx) => {
     if (event.source !== 'interactive' || !event.text.includes('[Image ')) return;

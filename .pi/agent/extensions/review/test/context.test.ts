@@ -35,11 +35,15 @@ test('records first request and follow-ups separately with model and compaction 
 
 test('only opted-in clients can fetch bounded previews; reset revokes grants', async t => {
   const view = createContextView();
+  const entries = fixtures([{ type: 'message', message: prompt }]);
   const makeContext = () => ({ cwd: process.cwd(), model: { id: 'small', provider: 'fixture', name: 'Fixture' },
     getContextUsage: () => ({ tokens: 17, contextWindow: 40, percent: 42.5 }),
-    sessionManager: { getBranch: () => fixtures([{ type: 'message', message: prompt }]), buildSessionContext: () => ({ messages: [prompt] }) },
+    sessionManager: {
+      getBranch: () => entries,
+      buildSessionProjection: () => ({ entries: [{ sourceEntry: entries[0]!, messages: [prompt] }], messages: [prompt], thinkingLevel: 'off', model: null }),
+    } satisfies Pick<ExtensionContext['sessionManager'], 'getBranch' | 'buildSessionProjection'>,
   }) as unknown as ExtensionContext;
-  const server = await startReviewServer(process.cwd(), () => {}, {}, view.routes(makeContext()));
+  const server = await startReviewServer(process.cwd(), { isIdle: () => true, hasModel: () => true, sendPrompt: () => {} }, {}, view.routes(makeContext()));
   t.after(() => server.close());
   const url = new URL(server.url);
   const Authorization = `Bearer ${url.hash.slice(1)}`;
@@ -51,6 +55,8 @@ test('only opted-in clients can fetch bounded previews; reset revokes grants', a
   const content = (grant: string) => raw('/api/context/content', { headers: { 'X-Pi-Inspection': grant } });
   assert.equal((await raw('/context')).status, 200);
   assert.equal((await raw('/api/context/usage', {}, false)).status, 401);
+  const reconstructed = await (await raw('/api/context/usage')).json();
+  assert.deepEqual(reconstructed.breakdown, { source: 'reconstructed', groups: [{ role: 'user', messages: 1, tokens: Math.ceil(prompt.content.length / 4) }] });
   assert.equal((await content('')).status, 403);
   view.observe([{ role: 'user', content: 'earlier hidden capture', timestamp: 1 }]);
   const { grant } = await (await post({ enabled: true })).json();
@@ -63,7 +69,7 @@ test('only opted-in clients can fetch bounded previews; reset revokes grants', a
   assert.equal(result.messages[0].truncated, true);
   const usage = await raw('/api/context/usage');
   assert.equal(usage.headers.get('cache-control'), 'no-store');
-  assert.doesNotMatch(await usage.text(), /private|earlier hidden/);
+  assert.doesNotMatch(await usage.text(), /private fixture prompt|earlier hidden capture|<private>|private image bytes/);
   await post({ enabled: false, grant });
   assert.equal((await content(grant)).status, 403);
   const second = await (await post({ enabled: true })).json();

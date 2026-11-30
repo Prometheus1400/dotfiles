@@ -11,3 +11,4 @@
 
 **/flake.lock
 .nvim/
+/.pi/agent/extensions/agents/config.json

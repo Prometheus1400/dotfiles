@@ -16,7 +16,7 @@
 
 # Workflow
 
-- Use `pi-subagents` with the general-purpose `delegate` agent. Put the task, scope, file permissions, and deliverable in the prompt rather than choosing a specialist role.
+- Use `agent` with the general-purpose `delegate` by default. Put the assignment, scope, file permissions, and deliverable in `task`, and keep `label` short. Set `agent` to a discovered definition name when that role fits the task.
 - Inherit the parent model by default. For quick read-only scans or mechanical work, consider `openai-codex/gpt-5.6-luna`; for difficult debugging, architecture, or high-stakes review, use `openai-codex/gpt-6.2-sol` if the parent model is lighter. Fall back to the parent model if the override is unavailable.
-- Launch subagents with `async: true` by default. Use a blocking run only when the very next step cannot proceed without the result.
-- Don't give subagents time limits by default. Bound the work through scope instead: a narrow task, starting files, and a concrete deliverable.
+- Launch in the background unless the next step cannot proceed without the result; then pass `background: false`. Use `agent_message` to steer or resume a run and `agent_stop` to cancel it. Scope the assignment rather than imposing a time limit.
+- A background agent can use `contact_supervisor` when it needs a decision or missing information. Answer it with `agent_reply`, asking the user first when needed. A foreground agent should report that blocker in its result.

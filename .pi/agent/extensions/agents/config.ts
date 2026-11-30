@@ -1,0 +1,55 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+export type ActivitySettings = {
+  outputLayout: "inline" | "stacked";
+  stackedPreviewLines: number;
+};
+
+export type AgentSettings = {
+  maxDepth: number;
+  maxLiveRuns: number;
+  activityWidget: ActivitySettings;
+};
+
+const object = (value: unknown, key: string): Record<string, unknown> => {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${key} must be an object`);
+  }
+  return value as Record<string, unknown>;
+};
+
+const integer = (value: unknown, key: string, fallback: number, min: number, max = Number.MAX_SAFE_INTEGER) => {
+  if (value === undefined) return fallback;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max) {
+    throw new Error(`${key} must be an integer from ${min} to ${max}`);
+  }
+  return value;
+};
+
+export const parseAgentSettings = (value: unknown): AgentSettings => {
+  const config = object(value, "config");
+  const activity = config.activityWidget === undefined ? {} : object(config.activityWidget, "activityWidget");
+  const layout = activity.outputLayout === undefined ? "stacked" : activity.outputLayout;
+  if (layout !== "inline" && layout !== "stacked") {
+    throw new Error('activityWidget.outputLayout must be "inline" or "stacked"');
+  }
+  return {
+    maxDepth: integer(config.maxDepth, "maxDepth", 2, 1),
+    maxLiveRuns: integer(config.maxLiveRuns, "maxLiveRuns", 4, 1),
+    activityWidget: {
+      outputLayout: layout,
+      stackedPreviewLines: integer(activity.stackedPreviewLines, "activityWidget.stackedPreviewLines", 3, 1, 5),
+    },
+  };
+};
+
+export const loadAgentSettings = (agentDir: string): AgentSettings => {
+  const path = join(agentDir, "extensions", "agents", "config.json");
+  try {
+    return parseAgentSettings(JSON.parse(readFileSync(path, "utf8")));
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return parseAgentSettings({});
+    throw new Error(`${path}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+  }
+};

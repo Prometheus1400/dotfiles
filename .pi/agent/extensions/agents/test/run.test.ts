@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { setImmediate } from "node:timers/promises";
+import { test } from "node:test";
+import { parseAgentSettings } from "../config.ts";
+import { DELEGATE } from "../definitions.ts";
+import { createAgentRuntime, type ChildSession, type Notice, type SpawnRequest } from "../run.ts";
+
+const input = { task: "Check the tests", label: "test run", cwd: "/tmp" };
+const settings = parseAgentSettings({});
+const setup = (prompt: (request: SpawnRequest<null>, task: string, turn: number) => Promise<string>) => {
+  const notices: Notice[] = [];
+  const disposals: string[] = [];
+  const steers: string[] = [];
+  const touched: string[] = [];
+  const activity = { status: "Thinking…", output: [], model: "Mock", effort: "high" };
+  const runtime = createAgentRuntime({
+    settings,
+    definitions: new Map([[DELEGATE.name, DELEGATE]]),
+    notify: (notice) => notices.push(notice),
+    onError: (error) => { throw error; },
+    async spawn(request: SpawnRequest<null>): Promise<ChildSession> {
+      let turn = 0;
+      return {
+        activity: () => activity,
+        async prompt(task, emit) {
+          touched.push(task);
+          emit({ ...activity, status: "responding", output: [task] });
+          return prompt(request, task, ++turn);
+        },
+        async steer(message) { steers.push(message); },
+        async dispose() { disposals.push(request.run.id); },
+        transcript: () => [],
+      };
+    },
+  });
+  return { runtime, notices, disposals, steers, touched };
+};
+const questionId = (notices: Notice[]) => {
+  const question = notices.findLast(({ type }) => type === "question");
+  assert.equal(question?.type, "question");
+  return question.details.questionId;
+};
+
+test("background asks, completes, and resumes with its original session", async () => {
+  const { runtime, notices, touched, disposals } = setup(async (request, task, turn) => {
+    if (turn === 1) return `Answer: ${await request.ask("Which test?", "One test is flaky")}`;
+    return `Resumed: ${task}`;
+  });
+  const launch = await runtime.launch(input, { context: null });
+  assert.ok(launch.id);
+  await setImmediate();
+  const question = questionId(notices);
+  assert.deepEqual(notices[0], { type: "question", details: {
+    questionId: question, agentPath: "delegate · test run", question: "Which test?", context: "One test is flaky",
+  } });
+  assert.equal(runtime.registry.get(launch.id)?.state, "waiting");
+  assert.match(runtime.status(launch.id).text, /waiting for supervisor/);
+  runtime.reply(question, "unit tests");
+  assert.throws(() => runtime.reply(question, "duplicate"), /No pending question/);
+  assert.deepEqual(notices.slice(1), [{ type: "answered", details: {
+    questionId: question, agentPath: "delegate · test run", answer: "unit tests",
+  } }]);
+  await setImmediate();
+  assert.equal(runtime.registry.get(launch.id)?.state, "done");
+  const completion = notices.at(-1);
+  assert.equal(completion?.type, "complete");
+  assert.deepEqual(completion.details, { model: "Mock" });
+  assert.match(completion.content, /Answer: unit tests/);
+  await runtime.message(launch.id, "Check integration too");
+  await setImmediate();
+  assert.deepEqual(touched, [input.task, "Check integration too"]);
+  const resumed = notices.at(-1);
+  assert.equal(resumed?.type, "complete");
+  assert.match(resumed.content, /Resumed: Check integration too/);
+  await runtime.shutdown();
+  assert.deepEqual(disposals, [launch.id]);
+});
+
+test("a foreground call rejects supervisor requests instead of deadlocking", async () => {
+  const { runtime, notices } = setup(async (request) => request.ask("Which test?"));
+  const result = await runtime.launch({ ...input, background: false }, { context: null });
+  assert.equal(result.error, true);
+  assert.match(result.text, /blocked on a foreground agent/);
+  assert.deepEqual(notices, []);
+  await runtime.shutdown();
+});
+
+test("stop unblocks a question without publishing a late completion", async () => {
+  const { runtime, notices, disposals } = setup(async (request) => request.ask("Which test?"));
+  const launch = await runtime.launch(input, { context: null });
+  assert.ok(launch.id);
+  await setImmediate();
+  runtime.stop(launch.id);
+  assert.throws(() => runtime.reply(questionId(notices), "too late"), /No pending question/);
+  await runtime.shutdown();
+  assert.deepEqual(disposals, [launch.id]);
+  assert.deepEqual(notices.map(({ type }) => type), ["question"]);
+});
+
+test("a running child receives steering and shuts down quietly", async () => {
+  const { runtime, notices, steers } = setup(async (request) => {
+    await new Promise<void>((resolve) => request.signal.addEventListener("abort", () => resolve(), { once: true }));
+    return "late result";
+  });
+  const launch = await runtime.launch(input, { context: null });
+  assert.ok(launch.id);
+  await setImmediate();
+  assert.match(runtime.status(launch.id).text, /running \(responding\)/);
+  assert.doesNotMatch(runtime.status(launch.id).text, /Check the tests/);
+  assert.match(runtime.status(launch.id, true).text, /Recent output[\s\S]*Check the tests/);
+  assert.throws(() => runtime.status(launch.id!, true, "another-owner"), /No child agent run/);
+  await runtime.message(launch.id, "Focus on a single test");
+  assert.deepEqual(steers, ["Focus on a single test"]);
+  await runtime.shutdown();
+  assert.deepEqual(notices, []);
+});

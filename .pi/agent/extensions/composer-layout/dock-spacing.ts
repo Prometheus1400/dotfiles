@@ -1,14 +1,22 @@
+import { dockActivity, dockFill, dockTurnSummary, type DockWidget } from './roles.ts';
+
 export const isDockBlank = (line: string | undefined) => line !== undefined && line.replace(/\x1b\[[0-9;:]*m/g, '').trim() === '';
 
 type WidgetRows = readonly (readonly string[])[];
 
-export const dockFill = Symbol.for('kaleb.pi.dock-fill');
-export type DockWidget = { [dockFill]?: true };
-
-// Keep the viewport fill above compact widgets so their content stays with the composer.
+// Keep viewport fill above compact widgets and the turn summary below live activity.
 export function orderDockWidgets(children: readonly DockWidget[]): number[] | undefined {
-  const fill = children.findIndex((child, index) => index > 0 && child[dockFill]);
-  return fill > 1 ? [0, fill, ...children.map((_, index) => index).filter((index) => index !== 0 && index !== fill)] : undefined;
+  const leading: number[] = [];
+  const compact: number[] = [];
+  const activity: number[] = [];
+  const summary: number[] = [];
+  children.forEach((child, index) => {
+    const group = index === 0 || child[dockFill] ? leading
+      : child[dockTurnSummary] ? summary : child[dockActivity] ? activity : compact;
+    group.push(index);
+  });
+  const order = [...leading, ...compact, ...activity, ...summary];
+  return order.some((index, position) => index !== position) ? order : undefined;
 }
 
 export function spaceDockWidgets(
@@ -16,6 +24,7 @@ export function spaceDockWidgets(
 ): WidgetRows {
   const lastVisible = parts.findLastIndex((rows) => rows.length > 0);
   let updated: (readonly string[])[] | undefined;
+  let afterActivity = false;
   parts.forEach((rows, index) => {
     let part = rows;
     if (index === 0) {
@@ -28,8 +37,10 @@ export function spaceDockWidgets(
       if (first !== -1) {
         const end = working || index < lastVisible ? rows.findLastIndex((line) => !isDockBlank(line)) + 1 : rows.length;
         if (first > 0 || end < rows.length) part = rows.slice(first, end);
+        if (afterActivity && children[index]?.[dockTurnSummary]) part = ['', ...part];
       }
     }
+    if (part.length > 0) afterActivity = !!children[index]?.[dockActivity] && !isDockBlank(part.at(-1));
     if (part !== rows) (updated ??= [...parts])[index] = part;
   });
   return updated ?? parts;

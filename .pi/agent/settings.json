@@ -5,16 +5,12 @@
   },
   "theme": "catppuccin-mocha",
   "packages": [
-    {
-      "source": "npm:pi-subagents",
-      "prompts": []
-    },
     "npm:@juicesharp/rpiv-todo",
     "npm:@narumitw/pi-plan-mode",
     "npm:pi-vim",
     "./extensions/dim-composer.ts",
     "./extensions/prompt-recall.ts",
-    "./extensions/quiet-tools.ts",
+    "./extensions/quiet-transcript.ts",
     "npm:@aliou/pi-processes",
     "npm:@juicesharp/rpiv-ask-user-question",
     "npm:pi-web-search",
@@ -24,7 +20,6 @@
     "npm:@narumitw/pi-usage"
   ],
   "extensionChangelogVersions": {
-    "{\"source\":\"npm:pi-subagents\",\"scope\":\"user\"}": "0.90.0",
     "{\"source\":\"npm:@narumitw/pi-plan-mode\",\"scope\":\"user\"}": "0.62.0",
     "{\"source\":\"npm:@aliou/pi-processes\",\"scope\":\"user\"}": "0.13.9",
     "{\"source\":\"npm:@narumitw/pi-stamp\",\"scope\":\"user\"}": "0.54.3",
@@ -42,11 +37,11 @@
   "hideThinkingBlock": true,
   "tuiMode": "regular",
   "quietStartup": true,
-  "shellCommandPrefix": "if [ -n \"${PI_SESSION_PRS_DIR:-}\" ]; then if [ \"${PI_SESSION_PRS_PID:-}\" = \"$PPID\" ]; then PATH=\"${PI_SESSION_PRS_BIN}:$PATH\"; else PATH=$(printf '%s\\n' \"$PATH\" | /usr/bin/awk -v shim=\"$PI_SESSION_PRS_BIN\" 'BEGIN { FS=OFS=\":\" } { for (i=1;i<=NF;i++) if ($i!=shim) { if (n++) printf OFS; printf \"%s\", $i } }'); unset PI_SESSION_PRS_DIR PI_SESSION_PRS_BIN PI_SESSION_PRS_PID; fi; export PATH; fi",
+  "shellCommandPrefix": "case \"${PI_SESSION_PRS_BIN:-}\" in /*) if [ -f \"$PI_SESSION_PRS_BIN/../activate.sh\" ] && [ -r \"$PI_SESSION_PRS_BIN/../activate.sh\" ]; then . \"$PI_SESSION_PRS_BIN/../activate.sh\"; fi;; esac",
   "cacheWarming": "idle",
   "enableInstallTelemetry": false,
   "doubleEscapeAction": "tree",
-  "quietTools": {
+  "quietTranscript": {
     "collapsedView": "auto",
     "skillReads": true,
     "levels": {
