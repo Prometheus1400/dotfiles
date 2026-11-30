@@ -1,8 +1,10 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { publishDockProvider } from "./work-dock/api.ts";
 import { openInspector, type InspectorBlock } from "./work-dock/inspector.ts";
+import { activityRows, renderProcessActivity } from "./work-dock/process-activity.ts";
+import { dockActivity } from "./composer-layout/roles.ts";
 
-type Process = { id: string; name: string; status: string; pid?: number; command?: string; cwd?: string; exitCode?: number | null };
+type Process = { id: string; name: string; status: string; pid?: number; startTime?: number; endTime?: number | null; command?: string; cwd?: string; exitCode?: number | null };
 type OutputLine = { text: string; type: "stdout" | "stderr" };
 const live = new Set(["running", "terminating", "terminate_timeout"]);
 const tailLines = 500;
@@ -39,6 +41,7 @@ export default function processesProvider(pi: ExtensionAPI) {
     const retry = setTimeout(() => {
       if (!received) refresh();
     }, 0);
+    const offActivity = ctx.mode === "tui" ? mountActivity(ctx) : () => {};
     const inspect = (process: Process, viewContext: ExtensionContext) => {
       let output: InspectorBlock[] = [];
       let last = process;
@@ -53,6 +56,8 @@ export default function processesProvider(pi: ExtensionAPI) {
             title: `Process · ${process.name}`, status, live: active, output,
             tone: current?.status === "running" ? undefined : !current || active ? "warning" : current.exitCode === 0 ? "success" : "error",
             empty: "No process output yet",
+            runtime: typeof last.startTime === "number" && (active || typeof last.endTime === "number")
+              ? { startedAt: last.startTime, endedAt: active ? undefined : last.endTime ?? undefined } : undefined,
             details: [
               { text: `Process ID: ${process.id}${typeof last.pid === "number" ? ` · PID ${last.pid}` : ""}` },
               ...(last.cwd ? [{ text: `Workspace: ${last.cwd}` }] : []),
@@ -82,7 +87,58 @@ export default function processesProvider(pi: ExtensionAPI) {
         },
       });
     };
-    dispose = () => { clearTimeout(retry); offChanged(); off(); listeners.clear(); };
+    dispose = () => { clearTimeout(retry); offChanged(); off(); offActivity(); listeners.clear(); };
+
+    // A compact live row per running process under the transcript, like the agents widget.
+    function mountActivity(context: ExtensionContext) {
+      const lastLines = new Map<string, string>();
+      let render: (() => void) | undefined;
+      let ticker: ReturnType<typeof setInterval> | undefined;
+      const sync = () => {
+        const showing = activityRows(processes).length > 0;
+        if (showing && !ticker) {
+          ticker = setInterval(sync, 1000);
+          ticker.unref?.();
+        } else if (!showing && ticker) {
+          clearInterval(ticker);
+          ticker = undefined;
+        }
+        for (const id of lastLines.keys()) if (!processes.some((process) => process.id === id)) lastLines.delete(id);
+        for (const { id, status } of processes) {
+          if (live.has(status) && !lastLines.has(id)) {
+            lastLines.set(id, "");
+            pi.events.emit("processes:request:combined_output", { id, tailLines: 1, reply: (data: readonly OutputLine[] | undefined) => {
+              const text = data?.at(-1)?.text;
+              if (text && !lastLines.get(id)) { lastLines.set(id, text); render?.(); }
+            } });
+          }
+        }
+        render?.();
+      };
+      const offOutput = pi.events.on("processes:output_changed", (data) => {
+        const { id, appendedText } = (data ?? {}) as { id?: string; appendedText?: readonly OutputLine[] };
+        const text = appendedText?.findLast((line) => line.text.trim())?.text;
+        if (!id || !text) return;
+        lastLines.set(id, text);
+        render?.();
+      });
+      listeners.add(sync);
+      context.ui.setWidget("processes", (tui, theme) => {
+        render = () => tui.requestRender();
+        return {
+          [dockActivity]: true as const,
+          invalidate() {},
+          render: (width: number) => renderProcessActivity(processes, (id) => lastLines.get(id), width, Date.now(), theme),
+        };
+      });
+      sync();
+      return () => {
+        listeners.delete(sync);
+        offOutput();
+        clearInterval(ticker);
+        context.ui.setWidget("processes", undefined);
+      };
+    }
   });
   pi.on("session_shutdown", () => { dispose?.(); dispose = undefined; });
 }

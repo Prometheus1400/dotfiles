@@ -18,6 +18,8 @@ export type InspectorSnapshot = {
   live: boolean;
   output: readonly InspectorBlock[];
   view?: InspectorView;
+  /** When the work started and, once finished, ended. The header shows the elapsed time and ticks while live. */
+  runtime?: { startedAt: number; endedAt?: number };
   details: readonly InspectorBlock[];
   empty: string;
 };
@@ -29,6 +31,12 @@ export type InspectorSource = {
 const clean = (text: string) => stripVTControlCharacters(text).replace(/\r\n?/g, "\n")
   .replace(/\t/g, "    ").replace(/[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, (char) => char === "\n" ? "\n" : " ");
 const singleLine = (text: string) => clean(text).replace(/\s+/gu, " ").trim();
+export const formatElapsed = (ms: number): string => {
+  const seconds = Math.floor(Math.max(0, ms) / 1000);
+  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  return hours ? `${hours}h ${minutes % 60}m` : minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
+};
 const fit = (text: string, width: number) => truncateToWidth(text, width, "…");
 const blockRows = (blocks: readonly InspectorBlock[], width: number, theme: Theme): string[] => blocks.flatMap(({ label, text, tone, separate }, index) => [
   ...(separate && index > 0 ? [""] : []),
@@ -38,8 +46,9 @@ const blockRows = (blocks: readonly InspectorBlock[], width: number, theme: Them
 
 export const inspectorOverlay = { overlay: true, overlayOptions: { width: "100%", maxHeight: "100%" } } as const;
 
-export const createInspector = ({ read, height, theme, render, back }: {
+export const createInspector = ({ read, height, theme, render, back, now = Date.now }: {
   read(): InspectorSnapshot;
+  now?(): number;
   height(): number;
   theme: Theme;
   render(): void;
@@ -73,6 +82,8 @@ export const createInspector = ({ read, height, theme, render, back }: {
 
   return {
     refresh() { dirty = true; render(); },
+    /** Redraws only while the elapsed time is still counting. */
+    tick() { if (snapshot?.live && snapshot.runtime && snapshot.runtime.endedAt === undefined) render(); },
     invalidate() { cache = undefined; snapshot?.view?.invalidate?.(); },
     handleInput(data: string) {
       if (isKeyRelease(data)) return;
@@ -105,14 +116,15 @@ export const createInspector = ({ read, height, theme, render, back }: {
     render(width: number) {
       if (width < 1) return [];
       if (dirty || !snapshot) { snapshot = read(); dirty = false; }
-      const { title, status, tone, live, output, view, details, empty } = snapshot;
+      const { title, status, tone, live, output, view, details, empty, runtime } = snapshot;
       const rows = Math.max(1, height());
       const framed = width >= 14 && rows >= 9;
       const bodyWidth = framed ? width - 4 : width;
       const dim = (text: string) => theme.fg("dim", text);
       const border = (text: string) => theme.fg("borderMuted", text);
       const label = theme.fg("accent", singleLine(title));
-      const badge = fit(theme.fg(tone ?? "muted", singleLine(status)), Math.floor(bodyWidth * 0.45));
+      const elapsed = runtime ? formatElapsed((runtime.endedAt ?? now()) - runtime.startedAt) : "";
+      const badge = fit(theme.fg(tone ?? "muted", singleLine(status)) + (elapsed ? dim(` · ${elapsed}`) : ""), Math.floor(bodyWidth * 0.45));
       const statusSuffix = visibleWidth(badge) > 0 && bodyWidth >= 12 ? dim(" · ") + badge : "";
       const heading = fit(label, bodyWidth - visibleWidth(statusSuffix)) + statusSuffix;
       const outputTab = tab === "output" ? theme.fg("accent", "[Output]") : dim(" Output ");
@@ -158,12 +170,15 @@ export const createInspector = ({ read, height, theme, render, back }: {
 
 export const openInspector = async (ctx: ExtensionContext, source: InspectorSource) => {
   let off: (() => void) | undefined;
+  let ticker: ReturnType<typeof setInterval> | undefined;
   try {
     await ctx.ui.custom<void>((tui, theme, _keys, done) => {
       const inspector = createInspector({ read: () => source.read(tui), theme, height: () => tui.terminal.rows,
         render: () => tui.requestRender(), back: () => done(undefined) });
       off = source.subscribe(inspector.refresh);
+      ticker = setInterval(inspector.tick, 1000);
+      ticker.unref?.();
       return inspector;
     }, inspectorOverlay);
-  } finally { off?.(); }
+  } finally { off?.(); clearInterval(ticker); }
 };

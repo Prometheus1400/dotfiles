@@ -39,6 +39,7 @@ const readRun = (source: RunSource, id: string, transcript: (session: ChildSessi
     title: `Agent · ${run.label}`, status: runStatus(run), live: isLive(run), output, view,
     tone: run.state === "failed" ? "error" : run.state === "waiting" || run.state === "stopped" ? "warning" : run.state === "done" ? "success" : undefined,
     empty: isLive(run) ? "Waiting for agent output…" : "No agent output",
+    runtime: { startedAt: run.startedAt, endedAt: isLive(run) ? undefined : run.stateSince },
     details: [
       { text: `Definition: ${run.agent}` },
       ...(activity?.model ? [{ text: `Model: ${activity.model}${activity.effort ? ` · ${activity.effort}` : ""}` }] : []),
