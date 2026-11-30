@@ -2,6 +2,7 @@ import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { dockActivity } from "../composer-layout/roles.ts";
 import type { ActivitySettings } from "./config.ts";
+import { DELEGATE } from "./definitions.ts";
 import { isLive, type LiveRun, type Run } from "./registry.ts";
 import { singleLine } from "./text.ts";
 
@@ -35,24 +36,30 @@ export const renderActivity = <Session>(
     const waiting = run.state === "waiting";
     const activity = "activity" in run ? run.activity : undefined;
     const mark = theme.fg(waiting ? "warning" : "text", waiting ? "? " : `${SPINNER[frame % SPINNER.length]} `);
-    const agent = singleLine(run.agent);
+    // The default agent is implied; only other definitions need naming.
+    const agent = run.agent === DELEGATE.name ? "" : singleLine(run.agent);
     let status = waiting ? "waiting on supervisor" : singleLine(activity?.status ?? "starting");
     const model = singleLine(activity?.model ?? "");
+    const effort = model && activity?.effort ? `/${activity.effort}` : "";
     const label = singleLine(run.label);
     const bodyWidth = width - 2;
     const use = (...pieces: string[]) => pieces.reduce((sum, part) => sum + visibleWidth(part), 0);
-    const identity = use(mark, agent, SEP, label, SEP);
-    if (waiting && identity + use(status, model ? SEP + model : "") > bodyWidth) status = "needs reply";
-    const used = identity + visibleWidth(status);
-    const effort = activity?.effort ? `/${activity.effort}` : "";
-    const withEffort = effort && used + use(SEP, model, effort) <= bodyWidth;
-    const modelField = model && used + use(SEP, model) <= bodyWidth ? model + (withEffort ? effort : "") : "";
-    const labelRoom = bodyWidth - use(mark, agent, SEP, SEP, status);
+    const essentials = () => use(mark, label, SEP, status);
+    if (waiting && essentials() > bodyWidth) status = "needs reply";
+    // Stable identity leads and the changing status trails. When space runs out, shed effort, then model, then name.
+    const identities = [[agent, model + effort], [agent, model], [agent], []]
+      .map((fields) => fields.filter(Boolean));
+    const identity = identities.find((fields) => essentials() + use(...fields.map((field) => field + SEP)) <= bodyWidth) ?? [];
+    const [name, modelField] = agent ? identity : ["", identity[0] ?? ""];
+    const labelRoom = bodyWidth - use(mark, ...identity.map((field) => field + SEP), SEP, status);
     const divider = theme.fg("dim", SEP);
-    const name = theme.bold(theme.fg("muted", agent));
+    const lead = [
+      ...(name ? [theme.bold(theme.fg("muted", name))] : []),
+      ...(modelField ? [theme.fg("muted", modelField)] : []),
+      ...(labelRoom > 0 ? [fit(label, labelRoom)] : []),
+    ];
     const styleStatus = theme.fg(waiting ? "warning" : "text", status);
-    let row = rail + mark + name + (labelRoom > 0 ? divider + fit(label, labelRoom) : "") + divider + styleStatus;
-    if (modelField) row += divider + theme.fg("muted", modelField);
+    let row = rail + mark + [...lead, styleStatus].join(divider);
     const inline = settings.outputLayout === "inline" && run.state === "running" ? run.activity.output.at(-1) : undefined;
     const room = width - use(row, SEP);
     if (inline && room >= Math.min(8, visibleWidth(inline))) row += divider + theme.fg("muted", fit(inline, room));
