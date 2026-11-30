@@ -51,16 +51,16 @@ test('caps the stack by dropping the oldest toast', () => {
   shutdown();
 });
 
-test('tool output and reload status become toasts; other status stays native', () => {
+test('reload status becomes a toast, tool output status is dropped, other status stays native', () => {
   const { open, shutdown } = setup();
   const chat = Object.create(InteractiveMode.prototype);
   chat.showStatus('Tool output: expanded');
-  assert.equal(open().length, 1);
-  assert.match(open()[0].component.render(40).join('\n'), /Tool output[\s\S]*expanded/u);
+  assert.equal(open().length, 0);
   chat.showStatus('Reloaded keybindings, extensions');
-  assert.equal(open().length, 2);
+  assert.equal(open().length, 1);
+  assert.match(open()[0].component.render(40).join('\n'), /Reloaded keybindings/u);
   assert.throws(() => chat.showStatus('Thinking level: high'), TypeError);
-  assert.equal(open().length, 2);
+  assert.equal(open().length, 1);
   shutdown();
 });
 

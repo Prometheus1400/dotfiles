@@ -70,13 +70,15 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
   // Bumped whenever anything a row draws from may have changed, so rows can reuse their last frame.
   let version = 0;
 
+  // Pi re-renders every call when the tool view changes; only a real change bumps the version.
   const observeRender = (name: string, ctx: RenderObservation, result?: { content: unknown; details: unknown }): void => {
-    version++;
     let call = calls.get(ctx.toolCallId);
     if (!call) {
       call = { id: ctx.toolCallId, name, args: {}, status: "pending", cwd: ctx.cwd, output: "" };
       calls.set(call.id, call);
+      version++;
     }
+    const before = [call.name, call.args, call.output, call.details, call.status, call.durationMs, call.startedAt];
     call.name = name;
     if (ctx.args && typeof ctx.args === "object") call.args = ctx.args as Record<string, unknown>;
     if (result) {
@@ -90,6 +92,8 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
       if (isActive(call)) call.status = "running";
       call.startedAt ??= now();
     }
+    const after = [call.name, call.args, call.output, call.details, call.status, call.durationMs, call.startedAt];
+    if (after.some((v, i) => v !== before[i])) version++;
   };
 
   const thinkingText = (blocks: readonly Block[]): string =>

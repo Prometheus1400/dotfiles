@@ -54,22 +54,25 @@ export const createToolRows = (options: {
     expanded = false;
     pad = 1;
     readonly id: string;
-    private frame: Frame | undefined;
+    // One frame per tool view, so switching back to a view reuses what it drew.
+    private readonly frames = new Map<ToolView, Frame>();
 
     constructor(id: string) { this.id = id; }
 
     render(width: number): string[] {
       if (!this.theme) return [];
       const view = toolView(this.expanded);
-      const key = [calls.version(), renderer, this.theme, keyText, width, this.pad, view];
-      if (this.frame && sameKey(this.frame.key, key)) return this.frame.lines;
+      const key = [calls.version(), renderer, this.theme, keyText, width, this.pad];
+      const frame = this.frames.get(view);
+      if (frame && sameKey(frame.key, key)) return frame.lines;
       const lines = renderer.drawCall(this.id, { th: this.theme, width, pad: " ".repeat(this.pad), keyText }, view);
-      this.frame = settled(this.id) ? { key, lines } : undefined;
+      if (settled(this.id)) this.frames.set(view, { key, lines });
+      else this.frames.clear();
       return lines;
     }
 
     invalidate(): void {
-      this.frame = undefined;
+      this.frames.clear();
     }
   }
 

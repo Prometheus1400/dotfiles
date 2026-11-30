@@ -305,7 +305,7 @@ export default function (pi: ExtensionAPI) {
   };
 
   // Pi also toggles expansion on its own (app.tools.expand outside the composer). Leaving Expanded that way lands on
-  // Collapsed, matching Pi's "Tool output: collapsed" status.
+  // Collapsed, matching Pi's own collapsed state.
   let expansionUi: ExtensionContext["ui"] | undefined;
   let lastToolsExpanded = false;
   // The footer shows the current view, so it stays visible between toggles.

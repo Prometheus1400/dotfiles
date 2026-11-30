@@ -16,9 +16,10 @@ type Toast = {
   close: () => void;
 };
 
-// Pi writes built-in status notices into the transcript. Those matching toastedStatus
-// become toasts instead; the shared key keeps one patch across extension reloads.
-const toastedStatus = /^(Tool output:|Reloaded )/u;
+// Pi writes built-in status notices into the transcript. Those matching toastedStatus become toasts instead, and
+// "Tool output: x" is dropped because the footer shows the tool view. The shared key keeps one patch across reloads.
+const toastedStatus = /^Reloaded /u;
+const droppedStatus = /^Tool output:/u;
 type StatusHost = { showStatus(message: string): void };
 const statusKey = Symbol.for("kaleb.pi.toast.status");
 type PatchedProto = StatusHost & { [statusKey]?: { sink?: (message: string) => void; original: StatusHost["showStatus"] } };
@@ -30,6 +31,7 @@ const patchStatus = (sink: (message: string) => void): (() => void) => {
     const original = proto.showStatus;
     const patched = { original, sink: undefined as ((message: string) => void) | undefined };
     proto.showStatus = function (this: StatusHost, message: string) {
+      if (patched.sink && droppedStatus.test(message)) return;
       if (patched.sink && toastedStatus.test(message)) patched.sink(message);
       else patched.original.call(this, message);
     };
@@ -50,11 +52,7 @@ const parseRequest = (value: unknown): ToastRequest | undefined => {
   return undefined;
 };
 
-// Built-in "Tool output: x" notices match Ctrl+O's toasts and stack with them.
-const statusRequest = (message: string): ToastRequest => {
-  const tool = /^Tool output: (.*)$/u.exec(message);
-  return tool ? { title: "Tool output", message: tool[1]! } : { title: "Pi", message, key: "pi-status" };
-};
+const statusRequest = (message: string): ToastRequest => ({ title: "Pi", message, key: "pi-status" });
 
 const clean = (text: string) => text.replace(/\s+/gu, " ").replace(/\p{Cc}/gu, "").trim();
 
