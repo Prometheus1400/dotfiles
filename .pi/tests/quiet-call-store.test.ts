@@ -77,6 +77,33 @@ test('thinking before reply text stays above the reply instead of folding into a
   assert.equal(view.getThought('b'), 'Plan');
 });
 
+test('thinking right after a grouped call folds back into that call', () => {
+  const store = newStore();
+  const { restoreBranch, view } = store;
+  const reply = { ...assistant(thought('Check'), text('Reply')), timestamp: 2 };
+  restoreBranch([message(assistant(tool('a'))), { type: 'message', message: { role: 'toolResult' } }, message(reply)]);
+  assert.equal(view.getThoughtAfter('a'), 'Check');
+  assert.equal(view.getThought('a'), undefined);
+  assert.equal(store.foldsBack(reply), true);
+
+  const afterText = { ...assistant(thought('Later'), text('Reply')), timestamp: 3 };
+  restoreBranch([message(assistant(tool('a'), text('Said'))), message(afterText)]);
+  assert.equal(view.getThoughtAfter('a'), undefined);
+  assert.equal(store.foldsBack(afterText), false);
+
+  const afterNative = { ...assistant(thought('Native')), timestamp: 4 };
+  restoreBranch([message(assistant(tool('n', 'native'))), message(afterNative)]);
+  assert.equal(view.getThoughtAfter('n'), undefined);
+  assert.equal(store.foldsBack(afterNative), false);
+
+  // Before commit, the store answers from the transcript so far.
+  restoreBranch([message(assistant(tool('b')))]);
+  const live = { ...assistant(thought('Live'), text('Reply')), timestamp: 5 };
+  assert.equal(store.foldsBack(live), true);
+  store.finishAssistant(live, false);
+  assert.equal(view.getThoughtAfter('b'), 'Live');
+});
+
 test('stream snapshots replace draft order, and settlement folds live thinking breaks', () => {
   const store = newStore();
   const { view } = store;

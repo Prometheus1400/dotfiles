@@ -59,12 +59,15 @@ import { createToolRows } from "./quiet-transcript/tool-rows.ts";
 import { compactDelegateNotification } from "./quiet-transcript/delegate-notification.ts";
 import { type ProcessNotification, renderProcessNotification } from "./quiet-transcript/process-notification.ts";
 
+type AssistantMessage = Parameters<AssistantMessageComponent["updateContent"]>[0];
+
 // Render thinking at its transcript position and fold at the configured boundary.
 const mountInlineThinking = (
   level: Exclude<Level, "native">,
   levelOf: (name: string) => Level,
   getTheme: () => Theme | undefined,
   getToolsExpanded: () => boolean,
+  foldsBack: (message: AssistantMessage) => boolean,
 ) => {
   const proto: AssistantMessageComponent & { setExpanded?: (expanded: boolean) => void } = AssistantMessageComponent.prototype;
   const updateContent = proto.updateContent;
@@ -84,6 +87,23 @@ const mountInlineThinking = (
     if (standalone.has(this)) syncVisibility(this);
   };
   const labels = new WeakMap<AssistantMessageComponent, string>();
+  // Thinking can start folding back into the tool row above once the call store commits the message.
+  const thinkingMessages = new Map<AssistantMessageComponent, AssistantMessage>();
+  const classify = (component: AssistantMessageComponent, message: AssistantMessage) => {
+    const first = thinkingFoldTarget(message.content);
+    const folds = foldsThinkingWith(levelOf, first?.name) || foldsBack(message);
+    if (level !== "hidden" && level !== "persistent" && !folds) standalone.add(component);
+    else standalone.delete(component);
+  };
+  const syncLabel = (component: AssistantMessageComponent) => {
+    if (level === "hidden" || level === "persistent") return;
+    const label = standalone.has(component) ? "▸ thinking" : "";
+    // Components built outside Pi's transcript (the agents view) start with Pi's default "Thinking..." label.
+    if (labels.get(component) === label) return;
+    // The setter re-renders the message, so record the label before calling it.
+    labels.set(component, label);
+    component.setHiddenThinkingLabel(label);
+  };
   const streamingMessages = new WeakSet<AssistantMessageComponent>();
   const styled = new WeakSet<Component>();
   const update: typeof updateContent = function (this: AssistantMessageComponent, message, streaming) {
@@ -91,9 +111,8 @@ const mountInlineThinking = (
     if (streaming === false) streamingMessages.delete(this);
     const hasThinking = message.content.some((block) => block.type === "thinking" && block.thinking.trim());
     if (hasThinking) {
-      const first = thinkingFoldTarget(message.content);
-      if (level !== "hidden" && level !== "persistent" && !foldsThinkingWith(levelOf, first?.name)) standalone.add(this);
-      else standalone.delete(this);
+      thinkingMessages.set(this, message);
+      classify(this, message);
       if (streaming && (level === "inline" || level === "inline-until-done")) live.add(this);
       if (level === "inline-until-done" && streaming === false) live.delete(this);
       syncVisibility(this);
@@ -118,13 +137,7 @@ const mountInlineThinking = (
         return drawInlineThinking({ th, width, pad }, lines, streamingMessages.has(this));
       };
     }
-    if (level === "hidden" || level === "persistent") return;
-    const label = standalone.has(this) ? "▸ thinking" : "";
-    if (label !== (labels.get(this) ?? "")) {
-      // The setter re-renders the message, so record the label before calling it.
-      labels.set(this, label);
-      this.setHiddenThinkingLabel(label);
-    }
+    syncLabel(this);
   };
   proto.updateContent = update;
   proto.setExpanded = expand;
@@ -136,8 +149,16 @@ const mountInlineThinking = (
   };
   return {
     fold,
+    refresh() {
+      for (const [component, message] of thinkingMessages) {
+        classify(component, message);
+        syncVisibility(component);
+        syncLabel(component);
+      }
+    },
     dispose() {
       fold();
+      thinkingMessages.clear();
       if (proto.updateContent === update) proto.updateContent = updateContent;
       if (proto.setExpanded === expand) {
         if (setExpanded) proto.setExpanded = setExpanded;
@@ -258,7 +279,21 @@ export default function (pi: ExtensionAPI) {
   let tuiHandle: TUI | undefined;
   let offToolViewInput: (() => void) | undefined;
 
-  const restoreBranch = (ctx: ExtensionContext): void => rows.calls.restoreBranch(ctx.sessionManager.getBranch());
+  // Agent transcript views keep their own call stores; a message's thinking folds by the store that committed it.
+  const viewStores = new Set<WeakRef<typeof rows.calls>>();
+  const foldsBack = (message: AssistantMessage): boolean => {
+    for (const ref of viewStores) {
+      const store = ref.deref();
+      if (!store) viewStores.delete(ref);
+      else if (store.hasCommitted(message)) return store.foldsBack(message);
+    }
+    return rows.calls.foldsBack(message);
+  };
+
+  const restoreBranch = (ctx: ExtensionContext): void => {
+    rows.calls.restoreBranch(ctx.sessionManager.getBranch());
+    thinkingUI?.refresh();
+  };
 
   // Pi also toggles expansion on its own (app.tools.expand outside the composer). Leaving Expanded that way lands on
   // Collapsed, matching Pi's "Tool output: collapsed" status.
@@ -287,10 +322,17 @@ export default function (pi: ExtensionAPI) {
   // Other transcripts (an agent's, in its inspector) get their own rows with the same settings.
   provideQuietTranscript(pi.events, () => {
     const own = createToolRows({ config, presentations, levelOf, inlineThinking: () => !!thinkingUI });
+    viewStores.add(new WeakRef(own.calls));
     return {
       renderersFor: own.renderersFor,
-      restore: own.restore,
-      observe: own.observe,
+      restore(messages) {
+        own.restore(messages);
+        thinkingUI?.refresh();
+      },
+      observe(event) {
+        own.observe(event);
+        if (event.type === "message_end") thinkingUI?.refresh();
+      },
       nextViewLabel: (expanded) => own.nextView(own.toolView(expanded)),
       cycleView(expanded) {
         const next = own.nextView(own.toolView(expanded));
@@ -344,7 +386,13 @@ export default function (pi: ExtensionAPI) {
     thinkingUI?.dispose();
     const thinkingLevel = levelOf("thinking");
     thinkingUI = ctx.mode === "tui" && thinkingLevel !== "native"
-      ? mountInlineThinking(thinkingLevel, levelOf, () => ui?.theme, () => ui?.getToolsExpanded() ?? false)
+      ? mountInlineThinking(
+        thinkingLevel,
+        levelOf,
+        () => ui?.theme,
+        () => ui?.getToolsExpanded() ?? false,
+        foldsBack,
+      )
       : undefined;
     ui?.setHiddenThinkingLabel(thinkingUI ? "" : undefined);
     disposeUserShell?.();
@@ -427,6 +475,7 @@ export default function (pi: ExtensionAPI) {
     const { message } = event;
     if (message.role !== "assistant") return;
     rows.observe(event);
+    thinkingUI?.refresh();
     if (agentRunning) {
       const hasUsage = message.usage.output > 0 || message.usage.totalTokens > 0;
       const output = hasUsage ? message.usage.output : estimateTokens(message);

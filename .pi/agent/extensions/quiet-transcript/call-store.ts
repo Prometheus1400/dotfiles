@@ -20,6 +20,8 @@ export const isActive = (call: Call): boolean => call.status === "running" || ca
 export type CallView = {
   readonly getCall: (id: string) => Call | undefined;
   readonly getThought: (id: string) => string | undefined;
+  // Thinking from a later message that folds back into this call because no reply text came between them.
+  readonly getThoughtAfter: (id: string) => string | undefined;
   readonly getSegment: (id: string) => { readonly ids: readonly string[]; readonly live: boolean } | undefined;
 };
 
@@ -41,7 +43,7 @@ const textOf = (content: unknown): string =>
         .join("\n")
     : "";
 
-type MessageLike = { role?: string; content?: unknown };
+type MessageLike = { role?: string; content?: unknown; timestamp?: number };
 type BranchEntry = { type: string; message?: MessageLike };
 type Block = { type?: string; text?: string; thinking?: string; id?: string; name?: string };
 type Item = { readonly t: "break" } | { readonly t: "call"; readonly id: string; readonly name: string };
@@ -54,6 +56,10 @@ const LIVE_THINKING_BREAK: Item = { t: "break" };
 export const createCallStore = (levelOf: (name: string) => Level, now = Date.now) => {
   const calls = new Map<string, CallRecord>();
   const thoughts = new Map<string, string>();
+  const thoughtsAfter = new Map<string, string>();
+  // Messages are matched by timestamp because branch entries and transcript components hold different copies.
+  const committedMessages = new Set<number>();
+  const foldedBack = new Set<number>();
   let committed: Item[] = [];
   let streaming: Item[] = [];
   let segmentOf = new Map<string, Segment>();
@@ -83,16 +89,56 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     }
   };
 
-  // Thinking folds into the summary of its first tool call when that call is foldable and no reply text precedes it.
-  const noteThought = (message: MessageLike): void => {
+  const thinkingText = (blocks: readonly Block[]): string =>
+    blocks.flatMap((b) => b.type === "thinking" && b.thinking?.trim() ? [b.thinking.trim()] : []).join("\n\n");
+
+  const foldsThinking = (): boolean => {
     const level = levelOf("thinking");
-    if (level === "hidden" || level === "native" || level === "persistent") return;
-    if (message.role !== "assistant" || !Array.isArray(message.content)) return;
+    return level !== "hidden" && level !== "native" && level !== "persistent";
+  };
+
+  // The grouped call the transcript ends on, if no break or standalone row follows it.
+  const trailingCall = (): string | undefined => {
+    for (let i = committed.length - 1; i >= 0; i--) {
+      const item = committed[i]!;
+      if (item.t === "break") return undefined;
+      const level = levelOf(item.name);
+      if (level === "hidden") continue;
+      return level === "native" || level === "persistent" || !foldsThinkingWith(levelOf, item.name) ? undefined : item.id;
+    }
+    return undefined;
+  };
+
+  // Where an assistant message's thinking folds: into its first tool call when no reply text precedes that call,
+  // otherwise back into the grouped call right before the message.
+  const foldTargetOf = (message: MessageLike): { readonly id: string; readonly after: boolean } | undefined => {
+    if (!foldsThinking() || message.role !== "assistant" || !Array.isArray(message.content)) return undefined;
     const blocks = message.content as Block[];
+    if (!thinkingText(blocks)) return undefined;
     const first = thinkingFoldTarget(blocks);
-    if (!first?.id || !foldsThinkingWith(levelOf, first.name)) return;
-    const text = blocks.flatMap((b) => b.type === "thinking" && b.thinking?.trim() ? [b.thinking.trim()] : []).join("\n\n");
-    if (text) thoughts.set(first.id, text);
+    if (first) return first.id && foldsThinkingWith(levelOf, first.name) ? { id: first.id, after: false } : undefined;
+    const previous = trailingCall();
+    return previous ? { id: previous, after: true } : undefined;
+  };
+
+  // Must run before the message's own items are committed.
+  const noteThought = (message: MessageLike): void => {
+    const target = foldTargetOf(message);
+    if (!target) return;
+    const text = thinkingText(message.content as Block[]);
+    if (!target.after) {
+      thoughts.set(target.id, text);
+      return;
+    }
+    const earlier = thoughtsAfter.get(target.id);
+    thoughtsAfter.set(target.id, earlier ? `${earlier}\n\n${text}` : text);
+    if (message.timestamp !== undefined) foldedBack.add(message.timestamp);
+  };
+
+  const commitMessage = (message: MessageLike, items: readonly Item[]): void => {
+    noteThought(message);
+    committed.push(...items);
+    if (message.role === "assistant" && message.timestamp !== undefined) committedMessages.add(message.timestamp);
   };
 
   const itemsOfMessage = (message: MessageLike, liveThinking = false): Item[] => {
@@ -139,6 +185,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
   const view: CallView = {
     getCall: (id) => calls.get(id),
     getThought: (id) => thoughts.get(id),
+    getThoughtAfter: (id) => thoughtsAfter.get(id),
     getSegment(id) {
       const segment = segmentOf.get(id);
       return segment && { ids: segment.ids, live: segment.index >= liveFrom };
@@ -148,6 +195,14 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
   return {
     view,
     observeRender,
+    hasCommitted: (message: MessageLike): boolean =>
+      message.timestamp !== undefined && committedMessages.has(message.timestamp),
+    // Whether this assistant message's thinking draws inside the tool row above it instead of in the message.
+    foldsBack(message: MessageLike): boolean {
+      if (message.timestamp === undefined) return false;
+      if (committedMessages.has(message.timestamp)) return foldedBack.has(message.timestamp);
+      return foldTargetOf(message)?.after ?? false;
+    },
     hasActiveCalls: () => [...calls.values()].some(isActive),
     activeMinimalCalls: (): readonly Call[] =>
       [...calls.values()].filter((c) => isActive(c) && levelOf(c.name) === "minimal" && inLiveSegment(c.id)),
@@ -164,12 +219,13 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     },
     restoreBranch(entries: readonly BranchEntry[]) {
       thoughts.clear();
+      thoughtsAfter.clear();
+      committedMessages.clear();
+      foldedBack.clear();
       committed = [];
       for (const entry of entries) {
-        if (entry.type === "message" && entry.message) {
-          committed.push(...itemsOfMessage(entry.message));
-          noteThought(entry.message);
-        } else if (entry.type === "custom_message" || entry.type === "compaction" || entry.type === "branch_summary") committed.push(BREAK);
+        if (entry.type === "message" && entry.message) commitMessage(entry.message, itemsOfMessage(entry.message));
+        else if (entry.type === "custom_message" || entry.type === "compaction" || entry.type === "branch_summary") committed.push(BREAK);
       }
       streaming = [];
       signature = undefined;
@@ -197,8 +253,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
       rebuild();
     },
     finishAssistant(message: MessageLike, liveThinking: boolean) {
-      committed.push(...itemsOfMessage(message, liveThinking && levelOf("thinking") === "inline"));
-      noteThought(message);
+      commitMessage(message, itemsOfMessage(message, liveThinking && levelOf("thinking") === "inline"));
       streaming = [];
       rebuild();
     },
