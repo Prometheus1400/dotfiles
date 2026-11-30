@@ -2,8 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { orderDockWidgets } from "../../composer-layout/dock-spacing.ts";
-import { dockActivity, dockFill } from "../../composer-layout/roles.ts";
 import type { DockProvider, DockRow } from "../../work-dock/api.ts";
 import { createDockStore } from "../../work-dock/index.ts";
 import { renderActivity } from "../activity-widget.ts";
@@ -52,11 +50,6 @@ test("activity shows output tokens before the status, shedding them after the mo
   assert.equal(renderActivity([counting], settings, 38, 4, 0, theme)[1], "╰ ⠋ Fix flaky test · running tests");
   const estimated: LiveRun<null> = { ...working, activity: { ...working.activity, outputTokens: { count: 40, estimated: true } } };
   assert.match(renderActivity([estimated], settings, 88, 4, 0, theme)[1], /Fix flaky test · ~40 tok · running tests$/);
-});
-
-test("activity is nearest the composer without reordering sibling widgets", () => {
-  assert.deepEqual(orderDockWidgets([{}, { [dockActivity]: true }, {}, { [dockFill]: true }, {}]), [0, 3, 2, 4, 1]);
-  assert.equal(orderDockWidgets([{}, { [dockFill]: true }, {}, { [dockActivity]: true }]), undefined);
 });
 
 const provider = (id: string, rows: readonly DockRow[]) => {

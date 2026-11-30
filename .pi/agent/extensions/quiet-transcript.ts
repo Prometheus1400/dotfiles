@@ -42,7 +42,6 @@ import {
   type TUI,
 } from "@earendil-works/pi-tui";
 import { getComposer } from "./composer/focus.ts";
-import { showToast } from "./toast/api.ts";
 import { renderAgentCompletion } from "./quiet-transcript/agent-completion.ts";
 import { collectToolPresentations, provideQuietTranscript, type ToolPresentation } from "./quiet-transcript/api.ts";
 import { drawInlineThinking, drawUserShell } from "./quiet-transcript/call-renderer.ts";
@@ -299,10 +298,21 @@ export default function (pi: ExtensionAPI) {
   // Collapsed, matching Pi's "Tool output: collapsed" status.
   let expansionUi: ExtensionContext["ui"] | undefined;
   let lastToolsExpanded = false;
+  // The footer shows the current view, so it stays visible between toggles.
+  let viewStatus: string | undefined;
+  const syncViewStatus = (): void => {
+    if (!ui) return;
+    const view = rows.toolView(ui.getToolsExpanded());
+    const next = ui.theme.fg(view === "collapsed" ? "dim" : "accent", `tools ${view}`);
+    if (next === viewStatus) return;
+    viewStatus = next;
+    ui.setStatus("tool-view", next);
+  };
   const syncToolsExpanded = (): void => {
     const expanded = expansionUi?.getToolsExpanded() ?? false;
     if (lastToolsExpanded && !expanded) rows.setHighlights(false);
     lastToolsExpanded = expanded;
+    syncViewStatus();
   };
 
   const switchToolView = (ui: ExtensionContext["ui"], requested?: ToolView) => {
@@ -314,7 +324,7 @@ export default function (pi: ExtensionAPI) {
     if (next !== "expanded") rows.setHighlights(next === "highlights");
     if ((next === "expanded") !== expanded) ui.setToolsExpanded(next === "expanded");
     lastToolsExpanded = next === "expanded";
-    if (next === "highlights" || (next === "collapsed" && !expanded)) showToast(pi.events, { title: "Tool output", message: next });
+    syncViewStatus();
     tuiHandle?.requestRender(true);
   };
 
@@ -417,6 +427,8 @@ export default function (pi: ExtensionAPI) {
       });
     }
     workingText = undefined;
+    viewStatus = undefined;
+    syncViewStatus();
     restoreBranch(ctx);
   });
   pi.on("session_shutdown", () => {
@@ -429,6 +441,8 @@ export default function (pi: ExtensionAPI) {
     offToolViewInput?.();
     offToolViewInput = undefined;
     tuiHandle = undefined;
+    ui?.setStatus("tool-view", undefined);
+    viewStatus = undefined;
     ui = undefined;
   });
   pi.on("session_tree", (_event, ctx) => restoreBranch(ctx));

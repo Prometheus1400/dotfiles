@@ -21,6 +21,7 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking) {
   let handler;
   let toolsExpanded = false;
   const notifications = [];
+  const statuses = new Map();
   const inputHandlers = new Set();
   let focused = true;
   const composer = { getText() {}, setText() {}, handleInput() {} };
@@ -33,6 +34,7 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking) {
     getToolsExpanded: () => toolsExpanded,
     setToolsExpanded: (value) => { toolsExpanded = value; },
     notify: (...args) => notifications.push(args),
+    setStatus: (key, value) => value === undefined ? statuses.delete(key) : statuses.set(key, value),
   };
   quietTranscript({
     events,
@@ -60,6 +62,7 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking) {
     setFocused: (value) => { focused = value; },
     sendKey: (data) => [...inputHandlers].some((fn) => fn(data)?.consume),
     notifications,
+    statuses,
     render(expanded = toolsExpanded, failed = false) {
       return content.flatMap(({ id, name, arguments: args, output = 'File preview', details, isError, isPartial = false }, i) => {
         const renderer = resolveRenderer(name, () => native);
@@ -228,16 +231,22 @@ test('Ctrl+O cycles all three states only from the composer and is removed on sh
     assert.equal(h.sendKey(ctrlO), false);
     assert.doesNotMatch(h.render(), /READ-BODY|FAILURE-BODY/);
     h.setFocused(true);
+    const status = () => h.statuses.get('tool-view')?.replace(/\x1b\[[0-9;]*m/g, '');
+    assert.equal(status(), 'tools collapsed');
     assert.equal(h.sendKey('o'), false);
     assert.equal(h.sendKey(ctrlO), true);
     assert.match(h.render(), /FAILURE-BODY/);
     assert.doesNotMatch(h.render(), /READ-BODY/);
+    assert.equal(status(), 'tools highlights');
     assert.equal(h.sendKey(ctrlO), true);
     assert.match(h.render(), /READ-BODY/);
+    assert.equal(status(), 'tools expanded');
     assert.equal(h.sendKey(ctrlO), true);
     assert.doesNotMatch(h.render(), /READ-BODY|FAILURE-BODY/);
+    assert.equal(status(), 'tools collapsed');
   } finally {
     h.stopTui();
   }
   assert.equal(h.sendKey(ctrlO), false);
+  assert.equal(h.statuses.has('tool-view'), false);
 });

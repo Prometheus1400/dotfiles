@@ -1,47 +1,65 @@
-import { dockActivity, dockFill, dockTurnSummary, type DockWidget } from './roles.ts';
+import { dockActivity, dockFill, dockQueue, dockTurnSummary, type DockWidget } from './roles.ts';
 
 export const isDockBlank = (line: string | undefined) => line !== undefined && line.replace(/\x1b\[[0-9;:]*m/g, '').trim() === '';
 
-type WidgetRows = readonly (readonly string[])[];
+// Where each row block sits above the composer, top to bottom.
+// The turn group holds the turn summary or the live working line, then queued input, right against the composer.
+const RANKS = ['fill', 'reference', 'activity', 'summary', 'working', 'queue'] as const;
+type Rank = (typeof RANKS)[number];
+type Group = 'fill' | 'reference' | 'activity' | 'turn';
+const groupOf = (rank: Rank): Group =>
+  rank === 'summary' || rank === 'working' || rank === 'queue' ? 'turn' : rank;
 
-// Keep viewport fill above compact widgets and the turn summary below live activity.
-export function orderDockWidgets(children: readonly DockWidget[]): number[] | undefined {
-  const leading: number[] = [];
-  const compact: number[] = [];
-  const activity: number[] = [];
-  const summary: number[] = [];
+// A row block from a widget (by its index among the container's children), the docked working line, or a gap.
+export type DockSegment = { readonly source: number | 'working' | 'gap'; readonly rows: readonly string[] };
+
+const rankOf = (child: DockWidget, rows: readonly string[]): Rank =>
+  // Blank-only widgets deliberately hold the composer in place, so they keep their rows and position like fill.
+  child[dockFill] || (rows.length > 0 && rows.every(isDockBlank)) ? 'fill'
+    : child[dockTurnSummary] ? 'summary' : child[dockQueue] ? 'queue' : child[dockActivity] ? 'activity' : 'reference';
+
+const trimBlank = (rows: readonly string[]): readonly string[] => {
+  const first = rows.findIndex((line) => !isDockBlank(line));
+  if (first === -1) return [];
+  const end = rows.findLastIndex((line) => !isDockBlank(line)) + 1;
+  return first === 0 && end === rows.length ? rows : rows.slice(first, end);
+};
+
+// Pi's loader indents its line one column; the dock is flush-left.
+const flushLeft = (line: string) => line.replace(/^((?:\x1b\[[0-9;:]*m)*) /, '$1');
+
+/**
+ * Lay out the widgets above the composer: one separator row on top, then reference, background activity, and the
+ * turn group, with one blank row between groups and between activity widgets. Child 0 is Pi's leading spacer.
+ */
+export function layoutDock(
+  children: readonly DockWidget[], parts: readonly (readonly string[])[], working: readonly string[], statusEndsWithGap: boolean,
+): DockSegment[] {
+  const placed: { rank: Rank; segment: DockSegment }[] = [];
   children.forEach((child, index) => {
-    const group = index === 0 || child[dockFill] ? leading
-      : child[dockTurnSummary] ? summary : child[dockActivity] ? activity : compact;
-    group.push(index);
+    if (index === 0) return;
+    const rows = parts[index] ?? [];
+    const rank = rankOf(child, rows);
+    placed.push({ rank, segment: { source: index, rows: rank === 'fill' ? rows : trimBlank(rows) } });
   });
-  const order = [...leading, ...compact, ...activity, ...summary];
-  return order.some((index, position) => index !== position) ? order : undefined;
-}
+  const workingRows = trimBlank(working).map(flushLeft);
+  if (workingRows.length) placed.push({ rank: 'working', segment: { source: 'working', rows: workingRows } });
+  placed.sort((a, b) => RANKS.indexOf(a.rank) - RANKS.indexOf(b.rank));
 
-export function spaceDockWidgets(
-  parts: WidgetRows, working: boolean, statusEndsWithGap: boolean, children: readonly DockWidget[] = [],
-): WidgetRows {
-  const lastVisible = parts.findLastIndex((rows) => rows.length > 0);
-  let updated: (readonly string[])[] | undefined;
-  let afterActivity = false;
-  parts.forEach((rows, index) => {
-    let part = rows;
-    if (index === 0) {
-      // The first child is Pi's dock spacer. Reuse a preceding blank row if there is one.
-      if (statusEndsWithGap && isDockBlank(rows[0])) part = rows.slice(1);
-      else if (!statusEndsWithGap && rows.length === 0 && lastVisible > 0) part = [''];
-    } else if (!children[index]?.[dockFill]) {
-      // Fill components and blank-only widgets may deliberately hold the editor in place.
-      const first = rows.findIndex((line) => !isDockBlank(line));
-      if (first !== -1) {
-        const end = working || index < lastVisible ? rows.findLastIndex((line) => !isDockBlank(line)) + 1 : rows.length;
-        if (first > 0 || end < rows.length) part = rows.slice(first, end);
-        if (afterActivity && children[index]?.[dockTurnSummary]) part = ['', ...part];
-      }
+  const out: DockSegment[] = [];
+  let previous: Rank | undefined;
+  for (const { rank, segment } of placed) {
+    if (segment.rows.length === 0) {
+      out.push(segment);
+      continue;
     }
-    if (part.length > 0) afterActivity = !!children[index]?.[dockActivity] && !isDockBlank(part.at(-1));
-    if (part !== rows) (updated ??= [...parts])[index] = part;
-  });
-  return updated ?? parts;
+    const gap = previous !== undefined && previous !== 'fill' && rank !== 'fill'
+      && (groupOf(previous) !== groupOf(rank) || rank === 'activity');
+    if (gap) out.push({ source: 'gap', rows: [''] });
+    out.push(segment);
+    previous = rank;
+  }
+  // Reuse a blank row the status area already ends with as the separator.
+  const separator = statusEndsWithGap ? [] : [''];
+  return [{ source: 0, rows: separator }, ...out];
 }

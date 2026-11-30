@@ -19,7 +19,7 @@ function showSummary(ctx: ExtensionContext, variants: string[] = []) {
         const age = at === undefined ? "" : m < 1 ? "now" : m < 60 ? `${m}m ago`
           : m < 1440 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`;
         const line = variants.map(v => [v, age].filter(Boolean).join(" · ")).find(v => v.length <= width) ?? (age || variants.at(-1) || "");
-        return [theme.fg("dim", truncateToWidth(line, width)), ""];
+        return [theme.fg("dim", truncateToWidth(line, width))];
       },
       invalidate() {},
       dispose() { clearInterval(timer); },
