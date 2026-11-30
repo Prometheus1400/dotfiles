@@ -297,7 +297,7 @@ export default function (pi: ExtensionAPI) {
     if (next === current) return;
     if (next !== "expanded") highlightMode = next === "highlights";
     if ((next === "expanded") !== expanded) ui.setToolsExpanded(next === "expanded");
-    if (next === "highlights" || (next === "collapsed" && !expanded)) ui.notify(`Tool output: ${next}`);
+    if (next === "highlights" || (next === "collapsed" && !expanded)) pi.events.emit("toast:show", `Tool output: ${next}`);
     tuiHandle?.requestRender(true);
   };
 

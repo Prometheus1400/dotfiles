@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { InteractiveMode } from '@earendil-works/pi-coding-agent';
+import { rgbColor } from '@earendil-works/pi-tui';
+import toast from '../agent/extensions/toast.ts';
+
+function setup() {
+  const handlers = new Map();
+  const events = new Map();
+  const overlays = [];
+  const pi = {
+    on: (name, fn) => handlers.set(name, fn),
+    events: { on: (name, fn) => events.set(name, fn), emit: (name, value) => events.get(name)?.(value) },
+    registerCommand: () => {},
+  };
+  const theme = { appearance: 'dark', colors: { text: rgbColor(255, 255, 255), borderMuted: rgbColor(128, 128, 128) }, style: (text) => text };
+  const tui = { requestRender: () => {} };
+  const ctx = {
+    mode: 'tui',
+    ui: {
+      custom: (factory, options) => new Promise((resolve) => {
+        const overlay = { options: options.overlayOptions, closed: false };
+        overlay.component = factory(tui, theme, {}, () => { overlay.closed = true; resolve(); });
+        overlays.push(overlay);
+      }),
+    },
+  };
+  toast(pi);
+  handlers.get('session_start')({}, ctx);
+  const open = () => overlays.filter((overlay) => !overlay.closed);
+  return { pi, overlays, open, shutdown: () => handlers.get('session_shutdown')() };
+}
+
+test('newer toasts sit below older ones', () => {
+  const { pi, open, shutdown } = setup();
+  pi.events.emit('toast:show', 'first');
+  pi.events.emit('toast:show', 'second');
+  pi.events.emit('toast:show', 'third');
+  assert.deepEqual(open().map((overlay) => overlay.options.margin.bottom), [12, 9, 6]);
+  open()[1].component.dispose();
+  assert.deepEqual(open().map((overlay) => overlay.options.margin.bottom), [9, 6]);
+  shutdown();
+  assert.equal(open().length, 0);
+});
+
+test('caps the stack by dropping the oldest toast', () => {
+  const { pi, overlays, open, shutdown } = setup();
+  for (const message of ['a', 'b', 'c', 'd', 'e']) pi.events.emit('toast:show', message);
+  assert.equal(open().length, 4);
+  assert.equal(overlays[0].closed, true);
+  shutdown();
+});
+
+test('tool output and reload status become toasts; other status stays native', () => {
+  const { open, shutdown } = setup();
+  const chat = Object.create(InteractiveMode.prototype);
+  chat.showStatus('Tool output: expanded');
+  assert.equal(open().length, 1);
+  assert.match(open()[0].component.render(40).join('\n'), /Tool output: expanded/);
+  chat.showStatus('Reloaded keybindings, extensions');
+  assert.equal(open().length, 2);
+  assert.throws(() => chat.showStatus('Thinking level: high'), TypeError);
+  assert.equal(open().length, 2);
+  shutdown();
+});
