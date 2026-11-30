@@ -49,7 +49,9 @@
       "todo": "hidden",
       "thinking": "inline-until-done",
       "ask_user_question": "inline",
-      "web_search": "inline-until-done"
+      "web_search": "inline-until-done",
+      "bash": "inline-until-done",
+      "codemode": "inline"
     },
     "diffLines": 8
   },

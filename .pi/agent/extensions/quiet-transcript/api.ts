@@ -1,9 +1,19 @@
-import type { AgentSessionEvent, ExtensionAPI, ThemeColor, ToolRenderers } from "@earendil-works/pi-coding-agent";
+import type { AgentSessionEvent, ExtensionAPI, Theme, ThemeColor, ToolRenderers } from "@earendil-works/pi-coding-agent";
 
 export { createTranscriptNoticeRenderer, renderTranscriptNotice, type TranscriptNotice } from "./notification-heading.ts";
 
 type Events = ExtensionAPI["events"];
 const COLLECT = "quiet-transcript:v1:tool-presentations";
+
+export type ToolBodyCall = {
+  readonly args: Readonly<Record<string, unknown>>;
+  readonly details: unknown;
+  readonly status: "pending" | "running" | "ok" | "fail";
+  readonly output: string;
+};
+/** live: an open row, collapsed or running; highlights: a Highlights preview; expanded: the Expanded view. */
+export type ToolBodyView = "live" | "highlights" | "expanded";
+export type ToolBodyOptions = { readonly th: Theme; readonly maxRows: number; readonly view: ToolBodyView };
 
 export type ToolPresentation = {
   readonly label?: string;
@@ -11,6 +21,8 @@ export type ToolPresentation = {
   readonly color?: ThemeColor;
   /** Suggest showing short previews of successful calls in Highlights. */
   readonly highlight?: boolean;
+  /** Lines drawn under the call's header in its opened block (live, Expanded, failed in Highlights). Styled, unclipped. */
+  readonly body?: (call: ToolBodyCall, options: ToolBodyOptions) => readonly string[] | undefined;
   readonly summarize?: (args: Readonly<Record<string, unknown>>, cwd: string) => string | undefined;
 };
 

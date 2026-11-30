@@ -1,0 +1,8 @@
+{
+  "name": "pi-codemode-view",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "prettier": "3.9.10"
+  }
+}

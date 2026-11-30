@@ -17,7 +17,7 @@
 //   highlights: { [toolName]: boolean } (override success previews in Highlights)
 //   lead: "icon" | "dot" | "icon+dot" | "bar"
 //   levels: { [toolName]: "persistent" | "inline" | "inline-until-done" | "minimal" | "hidden" | "native" }
-//   inline-until-done folds when the call finishes; persistent keeps its block; native keeps the tool's renderer.
+//   inline-until-done folds when the next call appears or the run settles; persistent keeps its block; native keeps the tool's renderer.
 //   levels.thinking uses the same modes; inline-until-done folds when the assistant message finishes.
 //   levels.bash: "native" also keeps Pi's frame for user shell commands (! and !!).
 //   skillReads: label SKILL.md reads as skill calls (display only; uses the read level)
@@ -220,13 +220,13 @@ export default function (pi: ExtensionAPI) {
   let config = readConfig(undefined);
   const levelOf = (name: string) => toolLevel(config, name);
   let thinkingUI: ReturnType<typeof mountInlineThinking> | undefined;
-  const newRows = (presentations: ReadonlyMap<string, ToolPresentation>) =>
-    createToolRows({ config, presentations, levelOf, inlineThinking: () => !!thinkingUI, onRender: () => {
-      syncToolsExpanded();
-      tick();
-    } });
   let presentations: ReadonlyMap<string, ToolPresentation> = new Map();
-  let rows = newRows(presentations);
+  // One set of rows for the main transcript: on /reload Pi rebuilds the chat before session_start, so rows it builds
+  // must keep reading the store that session_start restores.
+  const rows = createToolRows({ config, presentations, levelOf, inlineThinking: () => !!thinkingUI, onRender: () => {
+    syncToolsExpanded();
+    tick();
+  } });
   let ui: ExtensionContext["ui"] | undefined;
   let workingText: string | undefined;
 
@@ -397,7 +397,7 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_start", (_event, ctx) => {
     config = readConfig((pi.getSettings() as Record<string, unknown>).quietTranscript);
     presentations = collectToolPresentations(pi.events);
-    rows = newRows(presentations);
+    rows.configure(config, presentations);
     agentRunning = false;
     stopTimer();
     ui = ctx.hasUI ? ctx.ui : undefined;

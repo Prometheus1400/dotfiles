@@ -103,6 +103,11 @@ export const createToolRows = (options: {
     calls,
     get renderer() { return renderer; },
     get running() { return running; },
+    /** Redraw with new settings; rows Pi already built keep reading this store. */
+    configure(config: Config, presentations: ReadonlyMap<string, ToolPresentation>) {
+      renderer = createCallRenderer(config, calls.view, presentations);
+      highlights = false;
+    },
     /** Quiet renderers for a tool, or undefined when the tool keeps its own renderer. */
     renderersFor: (name: string): ToolRenderers | undefined => levelOf(name) === "native" ? undefined : quiet(name),
     toolView,
