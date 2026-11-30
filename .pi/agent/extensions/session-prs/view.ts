@@ -8,21 +8,31 @@ export type Metadata = {
   state?: string;
   isDraft?: boolean;
   statusCheckRollup?: { conclusion?: string; state?: string }[];
+  reviewDecision?: string;
 };
 
-const clean = (value: unknown) => typeof value === 'string'
+export const clean = (value: unknown) => typeof value === 'string'
   ? value.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim()
   : '';
 const separator = ' · ';
 
-const ciField = (checks: Metadata['statusCheckRollup']): Field | undefined => {
+export type CiOutcome = 'failed' | 'passed' | 'pending';
+
+export const ciOutcome = (checks: Metadata['statusCheckRollup']): CiOutcome | undefined => {
   if (!Array.isArray(checks) || !checks.length) return;
   const results = checks.map(check => check?.conclusion || check?.state || '');
   if (results.some(result => ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'STALE'].includes(result))) {
-    return ['error', 'CI failed'];
+    return 'failed';
   }
-  if (results.every(result => ['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(result))) return ['success', 'CI passed'];
-  return ['dim', 'CI pending'];
+  if (results.every(result => ['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(result))) return 'passed';
+  return 'pending';
+};
+
+const ciField = (checks: Metadata['statusCheckRollup']): Field | undefined => {
+  const outcome = ciOutcome(checks);
+  if (outcome === 'failed') return ['error', 'CI failed'];
+  if (outcome === 'passed') return ['success', 'CI passed'];
+  if (outcome === 'pending') return ['dim', 'CI pending'];
 };
 
 export function renderPrRow(url: string, metadata?: Metadata, width = Infinity, theme?: Pick<ExtensionContext['ui']['theme'], 'fg'>): string {
