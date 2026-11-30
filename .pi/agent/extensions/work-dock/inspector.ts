@@ -1,25 +1,42 @@
 import type { ExtensionContext, Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
-import { isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { stripVTControlCharacters } from "node:util";
 
 export type InspectorBlock = { label?: string; text: string; tone?: ThemeColor; separate?: boolean };
+/** Live output that renders itself, such as a session transcript, shown above the snapshot's output blocks. */
+export type InspectorView = {
+  render(width: number): string[];
+  invalidate?(): void;
+  /** What Ctrl+O switches the view to, shown in the hint, e.g. "expand". */
+  readonly toggleLabel?: string;
+  toggle?(): void;
+};
 export type InspectorSnapshot = {
   title: string;
   status: string;
   tone?: ThemeColor;
   live: boolean;
   output: readonly InspectorBlock[];
+  view?: InspectorView;
+  /** When the work started and, once finished, ended. The header shows the elapsed time and ticks while live. */
+  runtime?: { startedAt: number; endedAt?: number };
   details: readonly InspectorBlock[];
   empty: string;
 };
 export type InspectorSource = {
-  read(): InspectorSnapshot;
+  read(tui: TUI): InspectorSnapshot;
   subscribe(refresh: () => void): () => void;
 };
 
 const clean = (text: string) => stripVTControlCharacters(text).replace(/\r\n?/g, "\n")
   .replace(/\t/g, "    ").replace(/[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, (char) => char === "\n" ? "\n" : " ");
 const singleLine = (text: string) => clean(text).replace(/\s+/gu, " ").trim();
+export const formatElapsed = (ms: number): string => {
+  const seconds = Math.floor(Math.max(0, ms) / 1000);
+  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  return hours ? `${hours}h ${minutes % 60}m` : minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
+};
 const fit = (text: string, width: number) => truncateToWidth(text, width, "…");
 const blockRows = (blocks: readonly InspectorBlock[], width: number, theme: Theme): string[] => blocks.flatMap(({ label, text, tone, separate }, index) => [
   ...(separate && index > 0 ? [""] : []),
@@ -29,8 +46,9 @@ const blockRows = (blocks: readonly InspectorBlock[], width: number, theme: Them
 
 export const inspectorOverlay = { overlay: true, overlayOptions: { width: "100%", maxHeight: "100%" } } as const;
 
-export const createInspector = ({ read, height, theme, render, back }: {
+export const createInspector = ({ read, height, theme, render, back, now = Date.now }: {
   read(): InspectorSnapshot;
+  now?(): number;
   height(): number;
   theme: Theme;
   render(): void;
@@ -64,7 +82,9 @@ export const createInspector = ({ read, height, theme, render, back }: {
 
   return {
     refresh() { dirty = true; render(); },
-    invalidate() { cache = undefined; },
+    /** Redraws only while the elapsed time is still counting. */
+    tick() { if (snapshot?.live && snapshot.runtime && snapshot.runtime.endedAt === undefined) render(); },
+    invalidate() { cache = undefined; snapshot?.view?.invalidate?.(); },
     handleInput(data: string) {
       if (isKeyRelease(data)) return;
       if (matchesKey(data, "escape")) back();
@@ -75,8 +95,14 @@ export const createInspector = ({ read, height, theme, render, back }: {
       else if (matchesKey(data, "down")) scroll(1);
       else if (matchesKey(data, "pageUp")) scroll(-Math.max(1, limit - 1));
       else if (matchesKey(data, "pageDown")) scroll(Math.max(1, limit - 1));
+      else if (matchesKey(data, "ctrl+u")) scroll(-Math.max(1, Math.floor(limit / 2)));
+      else if (matchesKey(data, "ctrl+d")) scroll(Math.max(1, Math.floor(limit / 2)));
       else if (matchesKey(data, "home")) scroll(-Infinity);
       else if (matchesKey(data, "end")) scroll(Infinity);
+      else if (matchesKey(data, "ctrl+o") && tab === "output" && snapshot?.view?.toggle) {
+        snapshot.view.toggle();
+        render();
+      }
     },
     handleMouse(event: TuiMouseEvent) {
       if (event.type === "wheel" && event.wheelDelta) { scroll(event.wheelDelta); return { handled: true }; }
@@ -90,14 +116,15 @@ export const createInspector = ({ read, height, theme, render, back }: {
     render(width: number) {
       if (width < 1) return [];
       if (dirty || !snapshot) { snapshot = read(); dirty = false; }
-      const { title, status, tone, live, output, details, empty } = snapshot;
+      const { title, status, tone, live, output, view, details, empty, runtime } = snapshot;
       const rows = Math.max(1, height());
       const framed = width >= 14 && rows >= 9;
       const bodyWidth = framed ? width - 4 : width;
       const dim = (text: string) => theme.fg("dim", text);
       const border = (text: string) => theme.fg("borderMuted", text);
       const label = theme.fg("accent", singleLine(title));
-      const badge = fit(theme.fg(tone ?? "muted", singleLine(status)), Math.floor(bodyWidth * 0.45));
+      const elapsed = runtime ? formatElapsed((runtime.endedAt ?? now()) - runtime.startedAt) : "";
+      const badge = fit(theme.fg(tone ?? "muted", singleLine(status)) + (elapsed ? dim(` · ${elapsed}`) : ""), Math.floor(bodyWidth * 0.45));
       const statusSuffix = visibleWidth(badge) > 0 && bodyWidth >= 12 ? dim(" · ") + badge : "";
       const heading = fit(label, bodyWidth - visibleWidth(statusSuffix)) + statusSuffix;
       const outputTab = tab === "output" ? theme.fg("accent", "[Output]") : dim(" Output ");
@@ -107,13 +134,15 @@ export const createInspector = ({ read, height, theme, render, back }: {
       detailsColumn = tabColumn + visibleWidth(outputTab) + 2;
       const controls = tab === "output" ? "Esc back · Tab details" : "Esc back · Tab output";
       const shortHint = controls + (tab === "output" ? " · End latest" : " · ↑↓ scroll");
-      const fullHint = controls + " · ↑↓/PgUp/PgDn scroll" + (tab === "output" ? " · Home first · End latest" : " · Home/End");
-      const hint = dim([fullHint, shortHint, controls, "Esc back"].find((item) => visibleWidth(item) <= bodyWidth) ?? "Esc");
+      const toggle = tab === "output" && view?.toggle && view.toggleLabel ? ` · Ctrl+O ${view.toggleLabel}` : "";
+      const fullHint = controls + " · ↑↓/PgUp/PgDn/^U/^D scroll" + (tab === "output" ? " · Home first · End latest" : " · Home/End") + toggle;
+      const hint = dim([fullHint, shortHint + toggle, shortHint, controls, "Esc back"].find((item) => visibleWidth(item) <= bodyWidth) ?? "Esc");
       const blocks = tab === "output" ? paused ?? output : details;
       if (cache?.blocks !== blocks || cache.width !== bodyWidth) {
         cache = { blocks, width: bodyWidth, rows: blockRows(blocks, bodyWidth, theme) };
       }
-      const lines = cache.rows;
+      const viewRows = tab === "output" && view ? view.render(bodyWidth) : [];
+      const lines = viewRows.length ? [...viewRows, ...(cache.rows.length ? ["", ...cache.rows] : [])] : cache.rows;
       limit = Math.max(1, rows - (framed ? 7 : 3));
       total = lines.length;
       const max = Math.max(0, total - limit);
@@ -141,12 +170,15 @@ export const createInspector = ({ read, height, theme, render, back }: {
 
 export const openInspector = async (ctx: ExtensionContext, source: InspectorSource) => {
   let off: (() => void) | undefined;
+  let ticker: ReturnType<typeof setInterval> | undefined;
   try {
     await ctx.ui.custom<void>((tui, theme, _keys, done) => {
-      const inspector = createInspector({ read: source.read, theme, height: () => tui.terminal.rows,
+      const inspector = createInspector({ read: () => source.read(tui), theme, height: () => tui.terminal.rows,
         render: () => tui.requestRender(), back: () => done(undefined) });
       off = source.subscribe(inspector.refresh);
+      ticker = setInterval(inspector.tick, 1000);
+      ticker.unref?.();
       return inspector;
     }, inspectorOverlay);
-  } finally { off?.(); }
+  } finally { off?.(); clearInterval(ticker); }
 };

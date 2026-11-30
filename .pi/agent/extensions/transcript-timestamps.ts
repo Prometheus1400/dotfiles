@@ -2,6 +2,7 @@ import { getAgentDir, type ExtensionAPI, type Theme } from "@earendil-works/pi-c
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mountTranscriptStamps } from "./transcript-stamp/layout.ts";
+import { showToast } from "./toast/api.ts";
 
 const entryType = "local-transcript-timestamp";
 const clock = new Intl.DateTimeFormat(undefined, {
@@ -44,9 +45,9 @@ export default function (pi: ExtensionAPI) {
       try {
         writeFileSync(settingsPath, JSON.stringify(next) + "\n");
         settings = next;
-        ctx.ui.notify(`${timestamps ? "Timestamps" : "Response latency"} ${enabled ? "enabled" : "disabled"}.`, "info");
+        showToast(pi.events, { title: "Stamp", message: `${timestamps ? "Timestamps" : "Response latency"} ${enabled ? "on" : "off"}`, key: `stamp:${option[1]}` });
       } catch (error) {
-        ctx.ui.notify(`Could not save timestamp settings: ${error}`, "error");
+        showToast(pi.events, { title: "Stamp", message: `Could not save timestamp settings: ${error}`, tone: "error", key: "stamp:error" });
       }
     },
   });

@@ -57,5 +57,17 @@ export const foldsThinkingWith = (levelOf: (name: string) => Level, name: string
   return level === "inline" || level === "inline-until-done" || level === "minimal" || level === "persistent";
 };
 
+type ContentBlock = { readonly type?: string; readonly text?: string; readonly id?: string; readonly name?: string };
+
+// Thinking folds into the message's first tool call only when no reply text sits between them; otherwise the fold
+// would move the thinking below the reply.
+export const thinkingFoldTarget = (content: readonly ContentBlock[]): ContentBlock | undefined => {
+  for (const block of content) {
+    if (block.type === "toolCall") return block;
+    if (block.type === "text" && block.text?.trim()) return undefined;
+  }
+  return undefined;
+};
+
 export const TOOL_VIEWS = ["collapsed", "highlights", "expanded"] as const;
 export type ToolView = (typeof TOOL_VIEWS)[number];

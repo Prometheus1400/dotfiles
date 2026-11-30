@@ -1,22 +1,27 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import quietTranscript from '../agent/extensions/quiet-transcript.ts';
-import { publishToolPresentation } from '../agent/extensions/quiet-transcript/api.ts';
+import { publishToolPresentation, requestQuietTranscript } from '../agent/extensions/quiet-transcript/api.ts';
 
 const theme = { fg: (_role, text) => text, bold: text => text };
 
 let fixtureId = 0;
 function setup(quietTranscriptSettings, calls, publish = () => {}, thinking) {
   const handlers = new Map();
-  const listeners = new Set();
+  const listeners = new Map();
   const events = {
-    on: (_channel, handler) => { listeners.add(handler); return () => listeners.delete(handler); },
-    emit: (_channel, payload) => { for (const handler of listeners) handler(payload); },
+    on: (channel, handler) => {
+      const channelListeners = listeners.get(channel) ?? new Set();
+      listeners.set(channel, channelListeners.add(handler));
+      return () => channelListeners.delete(handler);
+    },
+    emit: (channel, payload) => { for (const handler of listeners.get(channel) ?? []) handler(payload); },
   };
   let resolveRenderer;
   let handler;
   let toolsExpanded = false;
   const notifications = [];
+  const statuses = new Map();
   const inputHandlers = new Set();
   let focused = true;
   const composer = { getText() {}, setText() {}, handleInput() {} };
@@ -29,6 +34,7 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking) {
     getToolsExpanded: () => toolsExpanded,
     setToolsExpanded: (value) => { toolsExpanded = value; },
     notify: (...args) => notifications.push(args),
+    setStatus: (key, value) => value === undefined ? statuses.delete(key) : statuses.set(key, value),
   };
   quietTranscript({
     events,
@@ -47,6 +53,7 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking) {
   handlers.get('session_start')({}, { mode: 'rpc', hasUI: false, sessionManager });
   const native = {};
   return {
+    events,
     native: resolveRenderer(content[0].name, () => native) === native,
     command: (args = '') => handler(args, { hasUI: true, ui }),
     toggleExpanded: () => ui.setToolsExpanded(!toolsExpanded),
@@ -55,6 +62,7 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking) {
     setFocused: (value) => { focused = value; },
     sendKey: (data) => [...inputHandlers].some((fn) => fn(data)?.consume),
     notifications,
+    statuses,
     render(expanded = toolsExpanded, failed = false) {
       return content.flatMap(({ id, name, arguments: args, output = 'File preview', details, isError, isPartial = false }, i) => {
         const renderer = resolveRenderer(name, () => native);
@@ -67,6 +75,28 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking) {
     },
   };
 }
+
+test('another transcript gets its own quiet rows and cycles the same views', () => {
+  const h = setup({}, ['README.md']);
+  const quiet = requestQuietTranscript(h.events);
+  assert.ok(quiet);
+  const args = { path: 'CHILD.md' };
+  quiet.restore([{ role: 'assistant', content: [{ type: 'toolCall', id: 'child-1', name: 'read', arguments: args }] }]);
+  const renderer = quiet.renderersFor('read');
+  assert.equal(renderer?.renderShell, 'self');
+  const context = { toolCallId: 'child-1', args, cwd: '/project', expanded: false, outputPad: 1,
+    isPartial: false, isError: false, invalidate() {}, keyText: () => '' };
+  renderer.renderResult({ content: [{ type: 'text', text: 'child preview' }] }, {}, theme, context);
+  const row = (expanded) => renderer.renderCall(args, theme, { ...context, expanded }).render(100).join('\n');
+  assert.equal(row(false), h.render(false));
+  assert.match(row(true), /CHILD\.md[\s\S]*child preview/);
+  assert.doesNotMatch(h.render(true), /CHILD/);
+  assert.deepEqual([quiet.nextViewLabel(false), quiet.cycleView(false), quiet.cycleView(false), quiet.cycleView(true)], [
+    'highlights', { expanded: false, label: 'highlights' }, { expanded: true, label: 'expanded' }, { expanded: false, label: 'collapsed' },
+  ]);
+  assert.equal(requestQuietTranscript(setup({ levels: { read: 'native' } }, ['README.md']).events)?.renderersFor('read'), undefined);
+  assert.equal(requestQuietTranscript({ on() {}, emit() {} }), undefined);
+});
 
 test('skill reads get their own label and keep normal read previews and failures', () => {
   const h = setup({ skillReads: true }, ['.agents/skills/rex/SKILL.md', 'README.md']);
@@ -139,7 +169,9 @@ test('Highlights keeps chronological folded runs around bounded failure and agen
   assert.doesNotMatch(highlights, /FAILURE-8!|READ-BODY|SEARCH-BODY/);
   h.toggleExpanded(); // A native expansion still opens all.
   assert.match(h.render(), /FIRST-READ-BODY[\s\S]*SEARCH-BODY[\s\S]*SECOND-READ-BODY/);
-  h.toggleExpanded();
+  h.toggleExpanded(); // Collapsing natively lands on Collapsed, as Pi's status says.
+  assert.doesNotMatch(h.render(), /FAILURE-|AGENT-BODY|READ-BODY|SEARCH-BODY/);
+  await h.command(); // Collapsed → Highlights.
   assert.equal(h.render(), highlights);
   await h.command(); // Highlights → Expanded.
   assert.match(h.render(), /SEARCH-BODY/);
@@ -199,16 +231,22 @@ test('Ctrl+O cycles all three states only from the composer and is removed on sh
     assert.equal(h.sendKey(ctrlO), false);
     assert.doesNotMatch(h.render(), /READ-BODY|FAILURE-BODY/);
     h.setFocused(true);
+    const status = () => h.statuses.get('tool-view')?.replace(/\x1b\[[0-9;]*m/g, '');
+    assert.equal(status(), 'tools collapsed');
     assert.equal(h.sendKey('o'), false);
     assert.equal(h.sendKey(ctrlO), true);
     assert.match(h.render(), /FAILURE-BODY/);
     assert.doesNotMatch(h.render(), /READ-BODY/);
+    assert.equal(status(), 'tools highlights');
     assert.equal(h.sendKey(ctrlO), true);
     assert.match(h.render(), /READ-BODY/);
+    assert.equal(status(), 'tools expanded');
     assert.equal(h.sendKey(ctrlO), true);
     assert.doesNotMatch(h.render(), /READ-BODY|FAILURE-BODY/);
+    assert.equal(status(), 'tools collapsed');
   } finally {
     h.stopTui();
   }
   assert.equal(h.sendKey(ctrlO), false);
+  assert.equal(h.statuses.has('tool-view'), false);
 });

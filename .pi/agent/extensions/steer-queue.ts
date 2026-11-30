@@ -10,6 +10,7 @@
 // Keys pass through untouched while anything but the editor has focus (a questionnaire, a selector).
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isKeyRelease, matchesKey, truncateToWidth, type TUI } from "@earendil-works/pi-tui";
+import { dockQueue } from "./composer-layout/roles.ts";
 import { getComposer } from "./composer/focus.ts";
 
 type Item = { text: string; kind: "queued" | "steer" };
@@ -35,6 +36,7 @@ export default function (pi: ExtensionAPI) {
       requestRender = () => tui.requestRender();
       tuiRef = tui;
       return {
+        [dockQueue]: true as const,
         invalidate() {},
         render(width: number): string[] {
           const inMode = selected >= 0;

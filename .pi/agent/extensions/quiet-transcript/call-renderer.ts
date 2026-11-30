@@ -11,7 +11,7 @@ import {
 } from "@earendil-works/pi-tui";
 import { homedir } from "node:os";
 import { basename, dirname, resolve } from "node:path";
-import type { ToolPresentation } from "./api.ts";
+import type { ToolBodyView, ToolPresentation } from "./api.ts";
 import { type Call, type CallView, isActive, type Status } from "./call-store.ts";
 import { fitSummaryDetails, useGroupedView } from "./collapsed-view.ts";
 import { type Config, toolLevel, type ToolView } from "./config.ts";
@@ -122,7 +122,7 @@ export const createCallRenderer = (
   const levelOf = (name: string) => toolLevel(config, name);
   const showsLiveBlock = (c: Call): boolean => {
     const level = levelOf(c.name);
-    return level === "inline" || (level === "inline-until-done" && isActive(c));
+    return level === "inline" || (level === "inline-until-done" && (isActive(c) || transcript.isLatest(c.id)));
   };
 
   // Standalone live blocks split the compact runs on either side.
@@ -392,7 +392,7 @@ export const createCallRenderer = (
     return th.fg("dim", [size, elapsed(c)].filter(Boolean).join(" · "));
   };
 
-  const callHeader = (d: Draw, c: Call, indent: string): string => {
+  const callHeader = (d: Draw, c: Call, indent: string, withSummary = true): string => {
     const { th } = d;
     const title = `${indent}${leadFor(th, c)} ${toolTitle(th, c)}`;
     const meta = metaOf(c);
@@ -400,7 +400,7 @@ export const createCallRenderer = (
     const right = rightOf(th, c);
     const separator = displayKind(c) === "skill" ? ": " : "  ";
     const room = leftRoom(d, right) - visibleWidth(d.pad + title + tail + separator);
-    const summary = styledSummary(th, c, "toolDiffContext", room);
+    const summary = withSummary ? styledSummary(th, c, "toolDiffContext", room) : "";
     const args = summary ? separator + summary : "";
     return withRight(d, title + args + tail, right);
   };
@@ -463,12 +463,15 @@ export const createCallRenderer = (
     });
   };
 
+  const thoughtCount = (group: readonly Call[]): number =>
+    group.reduce((n, c) => n + (transcript.getThought(c.id) ? 1 : 0) + (transcript.getThoughtAfter(c.id) ? 1 : 0), 0);
+
   const summaryLine = (d: Draw, entries: readonly Call[], open: boolean): string => {
     const { th } = d;
     const group = entries.filter((c) => levelOf(c.name) !== "hidden");
     const fails = group.filter((c) => c.status === "fail").length;
     const ms = group.reduce((t, c) => t + (c.durationMs ?? 0), 0);
-    const thinks = group.filter((c) => transcript.getThought(c.id)).length;
+    const thinks = thoughtCount(group);
     const parts = [
       ...(thinks ? [summaryTitle(th, THINK_ICON) + summaryCount(th, thinks)] : []),
       ...fileChips(th, group.filter((c) => !toolPresentations.has(c.name))),
@@ -509,7 +512,7 @@ export const createCallRenderer = (
       if (row) row.push(c);
       else byKind.set(key, [c]);
     }
-    const thinks = group.filter((c) => transcript.getThought(c.id)).length;
+    const thinks = thoughtCount(group);
     const thinking = thinks ? [foldedThinkingRow(d, thinks)] : [];
     const rows = [...byKind.values()].map((calls, index) => {
       const first = calls[0]!;
@@ -569,11 +572,13 @@ export const createCallRenderer = (
       const k = kindOf(c.name);
       const think = transcript.getThought(c.id);
       const before = think ? [thoughtRow(d, think, "  ")] : [];
+      const thinkAfter = transcript.getThoughtAfter(c.id);
+      const after = thinkAfter ? [thoughtRow(d, thinkAfter, "  ")] : [];
       const level = levelOf(c.name);
-      if (level === "hidden") return [before];
-      if (k === "edit" || k === "write") return [before, fileBlock(d, c, true, "  ")];
-      if (k === "ask_user_question") return [before, askBlock(d, c, true, "  ")];
-      return [before, outputBlock(d, c, "  ", k === "web_search" && (level === "inline" || level === "inline-until-done"))];
+      if (level === "hidden") return [before, after];
+      if (k === "edit" || k === "write") return [before, fileBlock(d, c, true, "  "), after];
+      if (k === "ask_user_question") return [before, askBlock(d, c, true, "  "), after];
+      return [before, outputBlock(d, c, "  ", hasBody(c) || (k === "web_search" && (level === "inline" || level === "inline-until-done"))), after];
     }));
 
   // Put the disclosure arrow in the first row's indent rather than repeating the tool name.
@@ -591,16 +596,37 @@ export const createCallRenderer = (
       : [fit(d, summaryLine(d, group, true)), ...rows];
   };
 
-  const outputBlock = (d: Draw, c: Call, indent: string, full = false, maxRows?: number): string[] => {
+  const BODY_ROWS = 12;
+  const hasBody = (c: Call): boolean => !!toolPresentations.get(c.name)?.body;
+  const bodyOf = (th: Theme, c: Call, view: ToolBodyView): readonly string[] => {
+    try {
+      const maxRows = view === "expanded" ? Number.POSITIVE_INFINITY : BODY_ROWS;
+      return toolPresentations.get(c.name)?.body?.(c, { th, maxRows, view }) ?? [];
+    } catch {
+      return [];
+    }
+  };
+
+  const outputBlock = (
+    d: Draw, c: Call, indent: string, full = false, maxRows?: number, view: ToolBodyView = full ? "expanded" : "live",
+  ): string[] => {
     const { th } = d;
-    const output = stripTerminalSequences(c.output).trimEnd().replaceAll("\t", "  ");
+    const body = bodyOf(th, c, view);
+    // A successful call with a body previews only the body in Highlights.
+    const output = view === "highlights" && body.length && c.status !== "fail" ? "" : stripTerminalSequences(c.output).trimEnd().replaceAll("\t", "  ");
     const room = Math.max(1, d.width - visibleWidth(d.pad + indent) - 2);
     const lines = output ? wrapTextWithAnsi(output, room) : [];
     const cap = maxRows ?? (kindOf(c.name) === "read" && c.status !== "fail" ? READ_PREVIEW_ROWS : OUTPUT_ROWS);
     const tail = full ? lines : lines.slice(-cap);
     const hidden = lines.length - tail.length;
+    // A blank rail row separates the body from the output.
+    const rest = tail.length || hidden > 0;
+    const bodyRows = [...body, ...(body.length && rest ? [""] : [])].map((l, i, all) =>
+      fit(d, `${indent}${outputRail(th, i === all.length - 1 && !rest)}${l}`));
     return [
-      callHeader(d, c, indent),
+      // The body draws the call itself, so the header skips its one-line summary.
+      callHeader(d, c, indent, !body.length),
+      ...bodyRows,
       ...(hidden > 0 ? [fit(d, `${indent}${outputRail(th, false)}${th.fg("dim", `… ${hidden} earlier lines`)}`)] : []),
       ...tail.map((l, i) => fit(d, `${indent}${outputRail(th, i === tail.length - 1)}${th.fg(c.status === "fail" ? "error" : "muted", l)}`)),
     ];
@@ -616,7 +642,7 @@ export const createCallRenderer = (
       if (kind === "edit" || kind === "write") return fileBlock(d, c, false, indent);
       if (kind === "ask_user_question") return askBlock(d, c, false, indent);
     }
-    return outputBlock(d, c, indent, false, HIGHLIGHT_ROWS);
+    return outputBlock(d, c, indent, false, HIGHLIGHT_ROWS, "highlights");
   };
 
   // Preserve chronology by folding only consecutive calls between previews.
@@ -636,7 +662,11 @@ export const createCallRenderer = (
       }
       flush();
       const preview = openedLead(d, highlightBlock(d, c, "  "));
-      blocks.push(transcript.getThought(c.id) ? [foldedThinkingRow(d, 1), ...preview] : preview);
+      blocks.push([
+        ...(transcript.getThought(c.id) ? [foldedThinkingRow(d, 1)] : []),
+        ...preview,
+        ...(transcript.getThoughtAfter(c.id) ? [foldedThinkingRow(d, 1)] : []),
+      ]);
     }
     flush();
     return spaceBlocks(blocks);

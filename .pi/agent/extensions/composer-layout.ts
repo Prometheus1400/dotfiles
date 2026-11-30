@@ -1,12 +1,12 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { isDockBlank, orderDockWidgets, spaceDockWidgets } from "./composer-layout/dock-spacing.ts";
+import { isDockBlank, layoutDock } from "./composer-layout/dock-spacing.ts";
 import type { DockWidget } from "./composer-layout/roles.ts";
 
-// Keep the live indicator after the widgets and just above the composer.
-type Node = {
+// Lay out the widgets above the composer and dock the live working line among them.
+type Node = DockWidget & {
   kind?: string;
   children?: Node[];
-  childLines?: { children: readonly DockWidget[]; parts: Parameters<typeof spaceDockWidgets>[0]; lines: readonly string[] };
+  mouseLayout?: { width: number; children: { component: Node; height: number }[] };
   render?: (width: number) => readonly string[];
 };
 const PROBE = "composer-layout";
@@ -46,31 +46,26 @@ export default function (pi: ExtensionAPI) {
         const renderWidgets = above.render;
         const renderStatus = status.render;
         const marked = status as Record<symbol, unknown>;
+        const spacer: Node = { render: () => [""] };
         const isWorking = () => status.children?.length === 1 && status.children[0]?.kind === "working";
         marked[WORKING_DOCKED] = true;
         status.render = (width) => isWorking() ? [] : renderStatus.call(status, width);
         above.render = (width) => {
-          let widgets = renderWidgets.call(above, width);
+          const children = above.children ?? [];
+          if (children.length === 0) return renderWidgets.call(above, width);
           const docked = isWorking();
-          const layout = above.childLines;
-          if (layout?.lines === widgets) {
-            const order = orderDockWidgets(layout.children);
-            const ordered = order?.map((index) => layout.parts[index]) ?? layout.parts;
-            const children = order?.map((index) => layout.children[index]) ?? layout.children;
-            const statusEndsWithGap = !docked && isDockBlank(renderStatus.call(status, width).at(-1));
-            const parts = spaceDockWidgets(ordered, docked, statusEndsWithGap, children);
-            if (parts !== layout.parts) {
-              const lines = parts.flat();
-              // Use the same widget positions for paint and mouse dispatch.
-              above.childLines = { ...layout, children, parts, lines };
-              widgets = lines;
-            }
-          }
-          if (!docked) return widgets;
           const statusRows = renderStatus.call(status, width);
-          const working = isDockBlank(statusRows[0]) ? statusRows.slice(1) : statusRows;
-          const gap = working.length > 0 && !isDockBlank(working.at(-1)) ? [""] : [];
-          return [...widgets, ...working, ...gap];
+          const parts = children.map((child) => child.render?.(width) ?? []);
+          const segments = layoutDock(children, parts, docked ? statusRows : [], !docked && isDockBlank(statusRows.at(-1)));
+          // Use the same positions for paint and mouse dispatch.
+          above.mouseLayout = {
+            width,
+            children: segments.map(({ source, rows }) => ({
+              component: source === "gap" ? spacer : source === "working" ? status : children[source]!,
+              height: rows.length,
+            })),
+          };
+          return segments.flatMap(({ rows }) => rows);
         };
         restore = () => {
           above.render = renderWidgets;

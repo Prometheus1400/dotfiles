@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export type ActivitySettings = {
-  outputLayout: "inline" | "stacked";
+  /** Where live output from running agents appears in the widget, if anywhere. */
+  outputLayout: "off" | "inline" | "stacked";
   stackedPreviewLines: number;
 };
 
@@ -30,9 +31,9 @@ const integer = (value: unknown, key: string, fallback: number, min: number, max
 export const parseAgentSettings = (value: unknown): AgentSettings => {
   const config = object(value, "config");
   const activity = config.activityWidget === undefined ? {} : object(config.activityWidget, "activityWidget");
-  const layout = activity.outputLayout === undefined ? "stacked" : activity.outputLayout;
-  if (layout !== "inline" && layout !== "stacked") {
-    throw new Error('activityWidget.outputLayout must be "inline" or "stacked"');
+  const layout = activity.outputLayout === undefined ? "off" : activity.outputLayout;
+  if (layout !== "off" && layout !== "inline" && layout !== "stacked") {
+    throw new Error('activityWidget.outputLayout must be "off", "inline", or "stacked"');
   }
   return {
     maxDepth: integer(config.maxDepth, "maxDepth", 2, 1),

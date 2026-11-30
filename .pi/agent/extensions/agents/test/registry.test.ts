@@ -20,12 +20,12 @@ const activity = { status: "Thinking…", output: [] };
 
 test("runtime and preview settings have validated defaults and overrides", () => {
   assert.deepEqual(parseAgentSettings({}), {
-    maxDepth: 2, maxLiveRuns: 4, activityWidget: { outputLayout: "stacked", stackedPreviewLines: 3 },
+    maxDepth: 2, maxLiveRuns: 4, activityWidget: { outputLayout: "off", stackedPreviewLines: 3 },
   });
   assert.deepEqual(parseAgentSettings({ maxLiveRuns: 7, maxDepth: 3, activityWidget: { outputLayout: "inline", stackedPreviewLines: 5 } }), {
     maxDepth: 3, maxLiveRuns: 7, activityWidget: { outputLayout: "inline", stackedPreviewLines: 5 },
   });
-  for (const invalid of [{ maxLiveRuns: 0 }, { maxDepth: 2.5 }, { activityWidget: { stackedPreviewLines: 6 } }, { activityWidget: null }]) {
+  for (const invalid of [{ maxLiveRuns: 0 }, { maxDepth: 2.5 }, { activityWidget: { stackedPreviewLines: 6 } }, { activityWidget: { outputLayout: "hidden" } }, { activityWidget: null }]) {
     assert.throws(() => parseAgentSettings(invalid));
   }
 });

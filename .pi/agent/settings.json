@@ -37,7 +37,6 @@
   "hideThinkingBlock": true,
   "tuiMode": "regular",
   "quietStartup": true,
-  "shellCommandPrefix": "case \"${PI_SESSION_PRS_BIN:-}\" in /*) if [ -f \"$PI_SESSION_PRS_BIN/../activate.sh\" ] && [ -r \"$PI_SESSION_PRS_BIN/../activate.sh\" ]; then . \"$PI_SESSION_PRS_BIN/../activate.sh\"; fi;; esac",
   "cacheWarming": "idle",
   "enableInstallTelemetry": false,
   "doubleEscapeAction": "tree",
@@ -50,7 +49,9 @@
       "todo": "hidden",
       "thinking": "inline-until-done",
       "ask_user_question": "inline",
-      "web_search": "inline-until-done"
+      "web_search": "inline-until-done",
+      "bash": "inline-until-done",
+      "codemode": "inline"
     },
     "diffLines": 8
   },

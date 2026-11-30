@@ -4,10 +4,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
-import type { ExtensionAPI, McpExtensionOptions } from "@earendil-works/pi-coding-agent";
+import { initTheme, type ExtensionAPI, type McpExtensionOptions } from "@earendil-works/pi-coding-agent";
+import type { TUI } from "@earendil-works/pi-tui";
+import { stripVTControlCharacters } from "node:util";
 import { DELEGATE, loadDefinitions } from "../definitions.ts";
 import type { Activity } from "../registry.ts";
 import { createChild } from "../session.ts";
+import { createTranscriptView } from "../transcript-view.ts";
 
 const fixture = (t: { after(fn: () => void): void }) => {
   const dir = mkdtempSync(join(tmpdir(), "pi-agents-test-"));
@@ -122,7 +125,14 @@ test("SDK child isolates extensions and enforces inherited denials after MCP con
     assert.match(prompt, /Selected agent instructions/);
     assert.match(prompt, /Allowed test skill/);
     assert.doesNotMatch(prompt, /Blocked test skill|hidden label/);
-    assert.match(child.transcript().map(({ text }) => text).join("\n"), /false[\s\S]*blocked call[\s\S]*pong/);
+    initTheme("dark");
+    const view = createTranscriptView(child.transcript, { requestRender() {} } as unknown as TUI, { changed() {} });
+    view.toggle();
+    const raw = view.render(100).join("\n");
+    assert.doesNotMatch(raw, /\x1b\]133;/);
+    const rendered = stripVTControlCharacters(raw);
+    view.dispose();
+    assert.match(rendered, /Try tools[\s\S]*codemode[\s\S]*false[\s\S]*blocked call[\s\S]*pong[\s\S]*finished/);
   } finally { await child.dispose(); }
 });
 

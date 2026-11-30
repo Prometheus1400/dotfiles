@@ -1,10 +1,10 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
-import { publishToolPresentation } from "../quiet-transcript/api.ts";
+import { publishToolPresentation, requestQuietTranscript } from "../quiet-transcript/api.ts";
 import { publishDockProvider } from "../work-dock/api.ts";
 import { mountActivity } from "./activity-widget.ts";
-import { browseAgents, inspectAgent, runStatus } from "./browser.ts";
+import { browseAgents, inspectAgent } from "./browser.ts";
 import { loadAgentSettings } from "./config.ts";
 import { loadDefinitions, type Definition } from "./definitions.ts";
 import { isLive } from "./registry.ts";
@@ -35,9 +35,10 @@ export default function agents(pi: ExtensionAPI) {
     summarize: ({ agent, label }) => `${typeof agent === "string" ? agent : "delegate"} · ${typeof label === "string" ? label : ""}`,
   });
   publishToolPresentation(pi.events, "agent_reply", { label: "agent reply", summarize: () => "" });
+  const quiet = () => requestQuietTranscript(pi.events);
   pi.registerCommand("agents", {
     description: "Browse agent runs and definitions",
-    handler: async (_args, ctx) => browseAgents(ctx, { ...runtime().registry, definitions }),
+    handler: async (_args, ctx) => browseAgents(ctx, { ...runtime().registry, definitions, quiet }),
   });
   pi.on("session_start", async (_event, ctx) => {
     await current?.dispose();
@@ -73,12 +74,13 @@ export default function agents(pi: ExtensionAPI) {
         });
       }),
     });
-    const source = { ...instance.registry, definitions };
+    const source = { ...instance.registry, definitions, quiet };
     const activity = mountActivity(ctx, instance.registry, settings.activityWidget);
     const dock = publishDockProvider(pi.events, {
       id: "agents", singular: "agent", plural: "agents",
       snapshot: () => instance.registry.snapshot().filter(isLive).map((run) => ({
-        id: run.id, parentId: run.parentId, label: run.label, status: runStatus(run), secondary: run.agent,
+        // Lifecycle state and kind only, like process rows; the activity widget shows the live detail.
+        id: run.id, parentId: run.parentId, label: run.label, status: run.state, secondary: "agent",
         tone: run.state === "waiting" ? "warning" : undefined,
       })),
       subscribe: instance.registry.subscribe,

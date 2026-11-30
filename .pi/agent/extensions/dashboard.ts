@@ -164,16 +164,22 @@ export default function (pi: ExtensionAPI) {
     ctx.ui.setHeader((tui, theme) => {
       redraw = () => tui.requestRender();
       pinBottom(tui as unknown as Tui);
+      // The header repeats every frame; it only changes with these inputs.
+      let last: { key: readonly unknown[]; lines: string[] } | undefined;
       return {
-        invalidate() {},
+        invalidate() {
+          last = undefined;
+        },
         render(width: number): string[] {
           const m = ctx.model;
           const level = pi.getThinkingLevel();
-          return render(theme, git, loaded, width, {
-            model: m ? (m.name || m.id) : "no model",
-            thinking: m?.reasoning && level !== "off" ? level : "",
-            cwd: tildePath(ctx.cwd),
-          });
+          const model = m ? (m.name || m.id) : "no model";
+          const thinking = m?.reasoning && level !== "off" ? level : "";
+          const key = [theme, git, width, model, thinking, ctx.cwd];
+          if (last && key.every((v, i) => v === last!.key[i])) return last.lines;
+          const lines = render(theme, git, loaded, width, { model, thinking, cwd: tildePath(ctx.cwd) });
+          last = { key, lines };
+          return lines;
         },
       };
     });

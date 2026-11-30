@@ -62,6 +62,16 @@ suppresses the detail. `highlight: true` suggests a short preview for successful
 calls in Highlights. `quietTranscript.highlights[toolName]` overrides the
 suggestion. Failed calls are always highlighted unless hidden or native.
 
+`body(call, { th, maxRows, view })` draws lines under the header of the tool's
+opened block (running, Expanded, or a Highlights preview). Return styled,
+unclipped lines; Quiet Transcript adds the rail and clips to width. `view` is
+`live`, `highlights`, or `expanded`; `maxRows` is infinite when expanded. In
+Highlights a successful call with a body shows only the body. A block with a
+body skips its one-line header summary. Keep `body` synchronous and cheap; do
+slow work (such as formatting) in the background and read the cached result.
+`codemode-view/` is a standalone example: it shows the highlighted, prettier
+formatted script and the nested calls. Delete the directory to turn it off.
+
 For a completion or similar custom message, use the shared notice renderer
 with Pi's `registerMessageRenderer`. It can be used without enabling the
 Quiet Transcript tool renderer. The message's original `content` stays intact.

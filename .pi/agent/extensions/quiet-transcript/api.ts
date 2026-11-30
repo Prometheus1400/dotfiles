@@ -1,9 +1,19 @@
-import type { ExtensionAPI, ThemeColor } from "@earendil-works/pi-coding-agent";
+import type { AgentSessionEvent, ExtensionAPI, Theme, ThemeColor, ToolRenderers } from "@earendil-works/pi-coding-agent";
 
 export { createTranscriptNoticeRenderer, renderTranscriptNotice, type TranscriptNotice } from "./notification-heading.ts";
 
 type Events = ExtensionAPI["events"];
 const COLLECT = "quiet-transcript:v1:tool-presentations";
+
+export type ToolBodyCall = {
+  readonly args: Readonly<Record<string, unknown>>;
+  readonly details: unknown;
+  readonly status: "pending" | "running" | "ok" | "fail";
+  readonly output: string;
+};
+/** live: an open row, collapsed or running; highlights: a Highlights preview; expanded: the Expanded view. */
+export type ToolBodyView = "live" | "highlights" | "expanded";
+export type ToolBodyOptions = { readonly th: Theme; readonly maxRows: number; readonly view: ToolBodyView };
 
 export type ToolPresentation = {
   readonly label?: string;
@@ -11,6 +21,8 @@ export type ToolPresentation = {
   readonly color?: ThemeColor;
   /** Suggest showing short previews of successful calls in Highlights. */
   readonly highlight?: boolean;
+  /** Lines drawn under the call's header in its opened block (live, Expanded, failed in Highlights). Styled, unclipped. */
+  readonly body?: (call: ToolBodyCall, options: ToolBodyOptions) => readonly string[] | undefined;
   readonly summarize?: (args: Readonly<Record<string, unknown>>, cwd: string) => string | undefined;
 };
 
@@ -27,4 +39,33 @@ export const collectToolPresentations = (events: Events): ReadonlyMap<string, To
   };
   events.emit(COLLECT, collect);
   return presentations;
+};
+
+/** Quiet tool rows for a transcript that Pi's interactive mode does not draw, such as an agent's. */
+export type QuietTranscript = {
+  /** Quiet renderers for a tool, or undefined when the tool keeps its own renderer. */
+  renderersFor(name: string): ToolRenderers | undefined;
+  /** Seed the rows from messages already in the transcript. */
+  restore(messages: readonly { role?: string; content?: unknown }[]): void;
+  /** Feed the transcript's session events; ones that do not shape tool rows are ignored. */
+  observe(event: AgentSessionEvent): void;
+  /** Ctrl+O's next view: it sets Highlights itself and returns whether tool rows should expand. */
+  cycleView(expanded: boolean): { expanded: boolean; label: string };
+  /** The view Ctrl+O would switch to. */
+  nextViewLabel(expanded: boolean): string;
+};
+
+const TRANSCRIPT = "quiet-transcript:v1:transcript";
+type Provide = (create: () => QuietTranscript) => void;
+
+/** Offer quiet rows for other transcripts. */
+export const provideQuietTranscript = (events: Events, create: () => QuietTranscript) =>
+  events.on(TRANSCRIPT, (provide) => (provide as Provide)(create));
+
+/** Quiet rows for a new transcript, or undefined when quiet-transcript is not loaded. */
+export const requestQuietTranscript = (events: Events): QuietTranscript | undefined => {
+  let create: (() => QuietTranscript) | undefined;
+  const provide: Provide = (offered) => { create ??= offered; };
+  events.emit(TRANSCRIPT, provide);
+  return create?.();
 };

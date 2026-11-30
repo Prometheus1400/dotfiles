@@ -23,6 +23,26 @@ const setup = () => {
   };
 };
 
+test("a live view renders above the output blocks and Ctrl+O toggles its expansion", () => {
+  const { inspector, frame, update } = setup();
+  let expanded = false;
+  const view = {
+    render: (width: number) => [`transcript ${expanded ? "expanded" : "collapsed"} at ${width}`],
+    get toggleLabel() { return expanded ? "collapse" : "expand"; },
+    toggle() { expanded = !expanded; },
+  };
+  update({ output: [{ label: "Supervisor question", text: "Which branch?" }], view });
+  assert.match(frame(), /transcript collapsed at 81[\s\S]*Supervisor question[\s\S]*Which branch\?/);
+  assert.match(frame(120), /Ctrl\+O expand/);
+  inspector.handleInput("\x0f"); // Ctrl+O
+  assert.match(frame(), /transcript expanded/);
+  assert.match(frame(120), /Ctrl\+O collapse/);
+  inspector.handleInput("\t");
+  inspector.handleInput("\x0f");
+  assert.equal(expanded, true);
+  assert.doesNotMatch(frame(), /transcript/);
+});
+
 test("opens on the live tail; scrolling freezes the viewport until End", () => {
   const { inspector, frame, update } = setup();
   assert.match(frame(), /\[Output\].*Following.*16–20 \/ 20/);
@@ -88,4 +108,29 @@ test("opening an inspector unsubscribes on close", async () => {
     subscribe: () => { subscribed = true; return () => { subscribed = false; }; },
   });
   assert.equal(subscribed, false);
+});
+
+test("the header shows elapsed time, counting while live and frozen once ended", () => {
+  let now = 125_000;
+  let renders = 0;
+  let snapshot: InspectorSnapshot = {
+    title: "Agent · demo", status: "running", live: true, output: [], empty: "", details: [],
+    runtime: { startedAt: 0 },
+  };
+  const inspector = createInspector({ read: () => snapshot, height: () => 12, theme, now: () => now,
+    render() { renders++; }, back() {} });
+  assert.match(inspector.render(85)[1]!, /running · 2m 5s/);
+  now = 130_000;
+  inspector.tick();
+  assert.equal(renders, 1);
+  assert.match(inspector.render(85)[1]!, /running · 2m 10s/);
+
+  snapshot = { ...snapshot, live: false, status: "done", runtime: { startedAt: 0, endedAt: 3_000 } };
+  inspector.refresh();
+  inspector.render(85);
+  renders = 0;
+  inspector.tick();
+  assert.equal(renders, 0);
+  now = 999_000;
+  assert.match(inspector.render(85)[1]!, /done · 3s/);
 });

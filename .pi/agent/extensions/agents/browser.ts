@@ -1,6 +1,8 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { isKeyRelease, matchesKey, truncateToWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { isKeyRelease, matchesKey, truncateToWidth, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { createInspector, inspectorOverlay, openInspector, type InspectorBlock, type InspectorSnapshot } from "../work-dock/inspector.ts";
+import type { QuietTranscript } from "../quiet-transcript/api.ts";
+import { createTranscriptView, type TranscriptView } from "./transcript-view.ts";
 import type { Definition } from "./definitions.ts";
 import { isLive, type Run } from "./registry.ts";
 import type { ChildSession } from "./run.ts";
@@ -14,31 +16,30 @@ export const runStatus = (run: Run<ChildSession>) => {
   }
 };
 type RunSource = {
+  /** Quiet tool rows for a transcript, when quiet-transcript is loaded. */
+  quiet(): QuietTranscript | undefined;
   snapshot(): readonly Run<ChildSession>[];
   subscribe(listener: () => void): () => void;
 };
 
-const readRun = (source: RunSource, id: string): InspectorSnapshot => {
+const readRun = (source: RunSource, id: string, transcript: (session: ChildSession) => TranscriptView): InspectorSnapshot => {
   const runs = source.snapshot();
   const run = runs.find((entry) => entry.id === id);
   if (!run) return { title: "Agent", status: "no longer retained", live: false, output: [], details: [], empty: "This run is no longer retained" };
   const parent = runs.find(({ id }) => id === run.parentId);
   const activity = "activity" in run ? run.activity : undefined;
-  const output: InspectorBlock[] = ("session" in run ? run.session.transcript() : []).flatMap((entry, index): InspectorBlock[] => {
-    if (index === 0 && entry.role === "user" && entry.text === run.task) return [];
-    if (entry.role === "tool") return [{ label: `${entry.isError ? "Failed tool" : "Tool"} · ${entry.name}`,
-      text: entry.text, tone: entry.isError ? "error" : "toolOutput", separate: true }];
-    return [{ label: entry.role === "user" ? "Parent" : "Agent", text: entry.text, separate: true }];
-  });
+  const view = "session" in run ? transcript(run.session) : undefined;
+  const output: InspectorBlock[] = [];
   if (run.state === "waiting") output.push({ label: "Supervisor question", text: [run.question.text, run.question.context].filter(Boolean).join("\n\n"), separate: true });
   if (run.state === "failed" || run.state === "stopped") {
     if (activity?.output.length) output.push({ label: "Last output", text: activity.output.join("\n") });
     if (run.state === "failed") output.push({ label: "Error", text: run.error, tone: "error", separate: true });
   }
   return {
-    title: `Agent · ${run.label}`, status: runStatus(run), live: isLive(run), output,
+    title: `Agent · ${run.label}`, status: runStatus(run), live: isLive(run), output, view,
     tone: run.state === "failed" ? "error" : run.state === "waiting" || run.state === "stopped" ? "warning" : run.state === "done" ? "success" : undefined,
     empty: isLive(run) ? "Waiting for agent output…" : "No agent output",
+    runtime: { startedAt: run.startedAt, endedAt: isLive(run) ? undefined : run.stateSince },
     details: [
       { text: `Definition: ${run.agent}` },
       ...(activity?.model ? [{ text: `Model: ${activity.model}${activity.effort ? ` · ${activity.effort}` : ""}` }] : []),
@@ -49,8 +50,29 @@ const readRun = (source: RunSource, id: string): InspectorSnapshot => {
   };
 };
 
-export const inspectAgent = (ctx: ExtensionContext, source: RunSource, id: string) => ctx.mode === "tui"
-  ? openInspector(ctx, { read: () => readRun(source, id), subscribe: source.subscribe }) : undefined;
+/** Reads one run for an inspector, rendering its transcript with Pi's components once the run has a session. */
+const runReader = (source: RunSource, id: string) => {
+  let view: { session: ChildSession; transcript: TranscriptView } | undefined;
+  return {
+    read: (tui: TUI) => readRun(source, id, (session) => {
+      if (view?.session !== session) {
+        view?.transcript.dispose();
+        view = { session, transcript: createTranscriptView(session.transcript, tui, { quiet: source.quiet(), changed: () => tui.requestRender() }) };
+      }
+      return view.transcript;
+    }),
+    dispose() { view?.transcript.dispose(); view = undefined; },
+  };
+};
+
+export const inspectAgent = (ctx: ExtensionContext, source: RunSource, id: string) => {
+  if (ctx.mode !== "tui") return;
+  const reader = runReader(source, id);
+  return openInspector(ctx, { read: reader.read, subscribe(refresh) {
+    const off = source.subscribe(refresh);
+    return () => { off(); reader.dispose(); };
+  } });
+};
 
 export const browseAgents = async (ctx: ExtensionContext, source: RunSource & {
   definitions: ReadonlyMap<string, Definition>;
@@ -83,9 +105,10 @@ export const browseAgents = async (ctx: ExtensionContext, source: RunSource & {
           else if (matchesKey(data, "down")) selected++;
           else if (tab === "runs" && matchesKey(data, "enter")) {
             const id = source.snapshot()[selected]?.id;
-            if (id) inspector = createInspector({ read: () => readRun(source, id), theme,
+            const reader = id ? runReader(source, id) : undefined;
+            if (reader) inspector = createInspector({ read: () => reader.read(tui), theme,
               height: () => tui.terminal.rows, render: () => tui.requestRender(),
-              back() { inspector = undefined; tui.requestRender(); },
+              back() { reader.dispose(); inspector = undefined; tui.requestRender(); },
             });
           }
           tui.requestRender();
@@ -104,7 +127,7 @@ export const browseAgents = async (ctx: ExtensionContext, source: RunSource & {
           const parent = tab === "runs" ? runs.find(({ id }) => id === runs[selected]?.parentId) : undefined;
           const title = theme.fg("accent", "/agents") + dim(" · ") +
             (tab === "runs" ? theme.fg("accent", "[Runs]") + "  " + dim("Agents") : dim("Runs") + "  " + theme.fg("accent", "[Agents]"));
-          const rows = labels.slice(start, start + limit).map((text, index) => (index + start === selected ? theme.fg("accent", "› ") : "  ") + text);
+          const rows = labels.slice(start, start + limit).map((text, index) => index + start === selected ? theme.fg("accent", "› " + text) : "  " + text);
           return [title, ...(rows.length ? rows : [theme.fg("muted", "No runs yet")]),
             ...(choice ? [theme.fg("muted", singleLine(choice.source))] : parent ? [theme.fg("muted", `Child of ${singleLine(parent.label)}`)] : []),
             dim(`←→ view · ↑↓ move${tab === "runs" ? " · Enter transcript" : ""} · Esc close`),
