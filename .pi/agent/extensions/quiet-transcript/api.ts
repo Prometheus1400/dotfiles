@@ -1,4 +1,4 @@
-import type { ExtensionAPI, ThemeColor } from "@earendil-works/pi-coding-agent";
+import type { AgentSessionEvent, ExtensionAPI, ThemeColor, ToolRenderers } from "@earendil-works/pi-coding-agent";
 
 export { createTranscriptNoticeRenderer, renderTranscriptNotice, type TranscriptNotice } from "./notification-heading.ts";
 
@@ -27,4 +27,33 @@ export const collectToolPresentations = (events: Events): ReadonlyMap<string, To
   };
   events.emit(COLLECT, collect);
   return presentations;
+};
+
+/** Quiet tool rows for a transcript that Pi's interactive mode does not draw, such as an agent's. */
+export type QuietTranscript = {
+  /** Quiet renderers for a tool, or undefined when the tool keeps its own renderer. */
+  renderersFor(name: string): ToolRenderers | undefined;
+  /** Seed the rows from messages already in the transcript. */
+  restore(messages: readonly { role?: string; content?: unknown }[]): void;
+  /** Feed the transcript's session events; ones that do not shape tool rows are ignored. */
+  observe(event: AgentSessionEvent): void;
+  /** Ctrl+O's next view: it sets Highlights itself and returns whether tool rows should expand. */
+  cycleView(expanded: boolean): { expanded: boolean; label: string };
+  /** The view Ctrl+O would switch to. */
+  nextViewLabel(expanded: boolean): string;
+};
+
+const TRANSCRIPT = "quiet-transcript:v1:transcript";
+type Provide = (create: () => QuietTranscript) => void;
+
+/** Offer quiet rows for other transcripts. */
+export const provideQuietTranscript = (events: Events, create: () => QuietTranscript) =>
+  events.on(TRANSCRIPT, (provide) => (provide as Provide)(create));
+
+/** Quiet rows for a new transcript, or undefined when quiet-transcript is not loaded. */
+export const requestQuietTranscript = (events: Events): QuietTranscript | undefined => {
+  let create: (() => QuietTranscript) | undefined;
+  const provide: Provide = (offered) => { create ??= offered; };
+  events.emit(TRANSCRIPT, provide);
+  return create?.();
 };

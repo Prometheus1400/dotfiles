@@ -38,6 +38,20 @@ test("activity gives newest output and agent status priority within pane height"
   const inline = renderActivity([working, waiting], { ...stacked, outputLayout: "inline" }, 88, 6, 0, theme);
   assert.equal(inline.length, 3);
   assert.match(inline[1], /Sonnet\/high · Fix flaky test · running tests · newest$/);
+  assert.deepEqual(renderActivity([working, waiting], { ...stacked, outputLayout: "off" }, 88, 6, 0, theme), [
+    "Agents", "│ ⠋ Sonnet/high · Fix flaky test · running tests",
+    "╰ ? reviewer · Haiku · Audit migrations · waiting on supervisor",
+  ]);
+});
+
+test("activity shows output tokens before the status, shedding them after the model", () => {
+  const counting: LiveRun<null> = { ...working, activity: { ...working.activity, outputTokens: { count: 1234, estimated: false } } };
+  const settings = { outputLayout: "off", stackedPreviewLines: 2 } as const;
+  assert.equal(renderActivity([counting], settings, 88, 4, 0, theme)[1], "╰ ⠋ Sonnet/high · Fix flaky test · 1.2k tok · running tests");
+  assert.equal(renderActivity([counting], settings, 45, 4, 0, theme)[1], "╰ ⠋ Fix flaky test · 1.2k tok · running tests");
+  assert.equal(renderActivity([counting], settings, 38, 4, 0, theme)[1], "╰ ⠋ Fix flaky test · running tests");
+  const estimated: LiveRun<null> = { ...working, activity: { ...working.activity, outputTokens: { count: 40, estimated: true } } };
+  assert.match(renderActivity([estimated], settings, 88, 4, 0, theme)[1], /Fix flaky test · ~40 tok · running tests$/);
 });
 
 test("activity is nearest the composer without reordering sibling widgets", () => {

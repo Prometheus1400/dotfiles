@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { InteractiveMode } from '@earendil-works/pi-coding-agent';
-import { rgbColor } from '@earendil-works/pi-tui';
+import { rgbColor, visibleWidth } from '@earendil-works/pi-tui';
 import toast from '../agent/extensions/toast.ts';
 
 function setup() {
@@ -13,7 +13,7 @@ function setup() {
     events: { on: (name, fn) => events.set(name, fn), emit: (name, value) => events.get(name)?.(value) },
     registerCommand: () => {},
   };
-  const theme = { appearance: 'dark', colors: { text: rgbColor(255, 255, 255), borderMuted: rgbColor(128, 128, 128) }, style: (text) => text };
+  const theme = { appearance: 'dark', colors: { text: rgbColor(255, 255, 255), borderMuted: rgbColor(128, 128, 128), accent: rgbColor(203, 166, 247), success: rgbColor(166, 227, 161), warning: rgbColor(249, 226, 175), error: rgbColor(243, 139, 168) }, style: (text) => text };
   const tui = { requestRender: () => {} };
   const ctx = {
     mode: 'tui',
@@ -56,10 +56,42 @@ test('tool output and reload status become toasts; other status stays native', (
   const chat = Object.create(InteractiveMode.prototype);
   chat.showStatus('Tool output: expanded');
   assert.equal(open().length, 1);
-  assert.match(open()[0].component.render(40).join('\n'), /Tool output: expanded/);
+  assert.match(open()[0].component.render(40).join('\n'), /Tool output[\s\S]*expanded/u);
   chat.showStatus('Reloaded keybindings, extensions');
   assert.equal(open().length, 2);
   assert.throws(() => chat.showStatus('Thinking level: high'), TypeError);
   assert.equal(open().length, 2);
+  shutdown();
+});
+
+test('a title sits in the top border in the accent color', () => {
+  const { pi, open, shutdown } = setup();
+  pi.events.emit('toast:show', { title: 'Stamp', message: 'Timestamps off' });
+  const [top, body, bottom] = open()[0].component.render(40);
+  assert.match(top, /^\S*╭─ Stamp ─+╮/u);
+  assert.equal(visibleWidth(top), visibleWidth(body));
+  assert.equal(visibleWidth(bottom), visibleWidth(body));
+  assert.match(body, /Timestamps off/);
+  shutdown();
+});
+
+test('the same key replaces the toast on screen instead of stacking', () => {
+  const { pi, overlays, open, shutdown } = setup();
+  pi.events.emit('toast:show', { title: 'Sync', message: 'syncing', key: 'sync' });
+  pi.events.emit('toast:show', { title: 'Sync', message: 'synced', key: 'sync' });
+  assert.equal(open().length, 1);
+  assert.equal(overlays[0].closed, true);
+  assert.match(open()[0].component.render(40).join('\n'), /synced/);
+  shutdown();
+});
+
+test('tone picks the edge color and malformed requests are ignored', () => {
+  const { pi, open, shutdown } = setup();
+  pi.events.emit('toast:show', { message: 'Could not save', tone: 'error' });
+  const errorEdge = open()[0].component.render(40)[1];
+  assert.match(errorEdge, /│/u);
+  pi.events.emit('toast:show', { message: 42 });
+  pi.events.emit('toast:show', undefined);
+  assert.equal(open().length, 1);
   shutdown();
 });

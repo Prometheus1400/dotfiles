@@ -1,19 +1,28 @@
 import type { ExtensionContext, Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
-import { isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { stripVTControlCharacters } from "node:util";
 
 export type InspectorBlock = { label?: string; text: string; tone?: ThemeColor; separate?: boolean };
+/** Live output that renders itself, such as a session transcript, shown above the snapshot's output blocks. */
+export type InspectorView = {
+  render(width: number): string[];
+  invalidate?(): void;
+  /** What Ctrl+O switches the view to, shown in the hint, e.g. "expand". */
+  readonly toggleLabel?: string;
+  toggle?(): void;
+};
 export type InspectorSnapshot = {
   title: string;
   status: string;
   tone?: ThemeColor;
   live: boolean;
   output: readonly InspectorBlock[];
+  view?: InspectorView;
   details: readonly InspectorBlock[];
   empty: string;
 };
 export type InspectorSource = {
-  read(): InspectorSnapshot;
+  read(tui: TUI): InspectorSnapshot;
   subscribe(refresh: () => void): () => void;
 };
 
@@ -64,7 +73,7 @@ export const createInspector = ({ read, height, theme, render, back }: {
 
   return {
     refresh() { dirty = true; render(); },
-    invalidate() { cache = undefined; },
+    invalidate() { cache = undefined; snapshot?.view?.invalidate?.(); },
     handleInput(data: string) {
       if (isKeyRelease(data)) return;
       if (matchesKey(data, "escape")) back();
@@ -75,8 +84,14 @@ export const createInspector = ({ read, height, theme, render, back }: {
       else if (matchesKey(data, "down")) scroll(1);
       else if (matchesKey(data, "pageUp")) scroll(-Math.max(1, limit - 1));
       else if (matchesKey(data, "pageDown")) scroll(Math.max(1, limit - 1));
+      else if (matchesKey(data, "ctrl+u")) scroll(-Math.max(1, Math.floor(limit / 2)));
+      else if (matchesKey(data, "ctrl+d")) scroll(Math.max(1, Math.floor(limit / 2)));
       else if (matchesKey(data, "home")) scroll(-Infinity);
       else if (matchesKey(data, "end")) scroll(Infinity);
+      else if (matchesKey(data, "ctrl+o") && tab === "output" && snapshot?.view?.toggle) {
+        snapshot.view.toggle();
+        render();
+      }
     },
     handleMouse(event: TuiMouseEvent) {
       if (event.type === "wheel" && event.wheelDelta) { scroll(event.wheelDelta); return { handled: true }; }
@@ -90,7 +105,7 @@ export const createInspector = ({ read, height, theme, render, back }: {
     render(width: number) {
       if (width < 1) return [];
       if (dirty || !snapshot) { snapshot = read(); dirty = false; }
-      const { title, status, tone, live, output, details, empty } = snapshot;
+      const { title, status, tone, live, output, view, details, empty } = snapshot;
       const rows = Math.max(1, height());
       const framed = width >= 14 && rows >= 9;
       const bodyWidth = framed ? width - 4 : width;
@@ -107,13 +122,15 @@ export const createInspector = ({ read, height, theme, render, back }: {
       detailsColumn = tabColumn + visibleWidth(outputTab) + 2;
       const controls = tab === "output" ? "Esc back · Tab details" : "Esc back · Tab output";
       const shortHint = controls + (tab === "output" ? " · End latest" : " · ↑↓ scroll");
-      const fullHint = controls + " · ↑↓/PgUp/PgDn scroll" + (tab === "output" ? " · Home first · End latest" : " · Home/End");
-      const hint = dim([fullHint, shortHint, controls, "Esc back"].find((item) => visibleWidth(item) <= bodyWidth) ?? "Esc");
+      const toggle = tab === "output" && view?.toggle && view.toggleLabel ? ` · Ctrl+O ${view.toggleLabel}` : "";
+      const fullHint = controls + " · ↑↓/PgUp/PgDn/^U/^D scroll" + (tab === "output" ? " · Home first · End latest" : " · Home/End") + toggle;
+      const hint = dim([fullHint, shortHint + toggle, shortHint, controls, "Esc back"].find((item) => visibleWidth(item) <= bodyWidth) ?? "Esc");
       const blocks = tab === "output" ? paused ?? output : details;
       if (cache?.blocks !== blocks || cache.width !== bodyWidth) {
         cache = { blocks, width: bodyWidth, rows: blockRows(blocks, bodyWidth, theme) };
       }
-      const lines = cache.rows;
+      const viewRows = tab === "output" && view ? view.render(bodyWidth) : [];
+      const lines = viewRows.length ? [...viewRows, ...(cache.rows.length ? ["", ...cache.rows] : [])] : cache.rows;
       limit = Math.max(1, rows - (framed ? 7 : 3));
       total = lines.length;
       const max = Math.max(0, total - limit);
@@ -143,7 +160,7 @@ export const openInspector = async (ctx: ExtensionContext, source: InspectorSour
   let off: (() => void) | undefined;
   try {
     await ctx.ui.custom<void>((tui, theme, _keys, done) => {
-      const inspector = createInspector({ read: source.read, theme, height: () => tui.terminal.rows,
+      const inspector = createInspector({ read: () => source.read(tui), theme, height: () => tui.terminal.rows,
         render: () => tui.requestRender(), back: () => done(undefined) });
       off = source.subscribe(inspector.refresh);
       return inspector;

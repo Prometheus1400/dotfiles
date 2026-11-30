@@ -50,7 +50,7 @@ Optional settings in `~/.pi/agent/extensions/agents/config.json`:
 | --- | --- |
 | `maxLiveRuns` | `4` across the session, including waiting and nested runs |
 | `maxDepth` | `2`, with the main session at depth `0` |
-| `activityWidget.outputLayout` | `stacked`; set to `inline` for a one-row preview |
+| `activityWidget.outputLayout` | `off`; set to `stacked` for a preview under each run or `inline` for one line at the end of the row |
 | `activityWidget.stackedPreviewLines` | `3` (range `1`–`5` in stacked mode) |
 
 ## tmux picker

@@ -3,13 +3,14 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   createAgentSession, createCodemodeExtension, createMcpExtension, createToolSearchExtension,
-  DefaultResourceLoader, getPackageDir, ProjectTrustStore, SessionManager, SettingsManager,
+  DefaultResourceLoader, estimateTokens, getPackageDir, ProjectTrustStore, SessionManager, SettingsManager,
   type AgentSession, type AgentSessionEvent, type ExtensionContext, type ExtensionFactory, type McpExtensionOptions,
 } from "@earendil-works/pi-coding-agent";
 import { EMPTY_DENIALS, inheritDenials, type Denials } from "./definitions.ts";
 import type { Activity } from "./registry.ts";
-import type { ChildSession, SpawnRequest, TranscriptEntry } from "./run.ts";
-import { cleanText, contentText, previewLines } from "./text.ts";
+import type { ChildSession, SpawnRequest } from "./run.ts";
+import { sessionSource } from "./transcript-view.ts";
+import { contentText, previewLines } from "./text.ts";
 
 const sharedPrompt = () => readFileSync(new URL("./prompt.md", import.meta.url), "utf8").trim();
 type McpConfig = ReturnType<NonNullable<McpExtensionOptions["loadConfig"]>>;
@@ -49,6 +50,15 @@ const modelActivity = (session: AgentSession): Activity => ({
 const observeActivity = (session: AgentSession, emit: (activity: Activity) => void) => {
   let current = modelActivity(session);
   const tools = new Map<string, { name: string; startedAt: number }>();
+  // Finished assistant messages plus the one streaming now, matching the main working row's count.
+  let completed = { count: 0, estimated: false };
+  const countOf = (message: Parameters<typeof estimateTokens>[0] & { role: "assistant" }) => {
+    const reported = message.usage.output;
+    const count = reported || estimateTokens(message);
+    return { count, estimated: reported === 0 && count > 0 };
+  };
+  const withLive = (live: { count: number; estimated: boolean }) =>
+    ({ count: completed.count + live.count, estimated: completed.estimated || live.estimated });
   return session.subscribe((event: AgentSessionEvent) => {
     const update = (status: string, text?: string) => {
       const output = text ? previewLines(text) : [];
@@ -58,6 +68,14 @@ const observeActivity = (session: AgentSession, emit: (activity: Activity) => vo
       };
       emit(current);
     };
+    if (event.type === "message_update" && event.message.role === "assistant") {
+      current = { ...current, outputTokens: withLive(countOf(event.message)) };
+      if (event.assistantMessageEvent.type !== "text_delta") emit(current);
+    } else if (event.type === "message_end" && event.message.role === "assistant") {
+      completed = withLive(countOf(event.message));
+      current = { ...current, outputTokens: completed };
+      emit(current);
+    }
     switch (event.type) {
       case "tool_execution_start":
         tools.set(event.toolCallId, { name: event.toolName, startedAt: performance.now() });
@@ -105,19 +123,7 @@ const wrapSession = (session: AgentSession): ChildSession => {
       if (!session.isStreaming) throw new Error("Agent is no longer streaming; retry to resume it");
       await session.steer(message, undefined, { source: "extension" });
     },
-    transcript: () => {
-      const streaming = session.state.streamingMessage;
-      const messages = streaming?.role === "assistant" ? [...session.messages, streaming] : session.messages;
-      return messages.flatMap((message): TranscriptEntry[] => {
-        if (message.role === "user" || message.role === "assistant") {
-          const text = cleanText(contentText(message.content));
-          return text ? [{ role: message.role, text }] : [];
-        }
-        if (message.role === "toolResult") return [{ role: "tool", name: message.toolName, isError: message.isError,
-          text: cleanText(contentText(message.content)) }];
-        return [];
-      });
-    },
+    transcript: sessionSource(session),
     dispose() {
       closed = true;
       return closing ??= (async () => {

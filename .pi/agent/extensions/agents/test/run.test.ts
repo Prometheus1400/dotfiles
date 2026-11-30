@@ -29,7 +29,8 @@ const setup = (prompt: (request: SpawnRequest<null>, task: string, turn: number)
         },
         async steer(message) { steers.push(message); },
         async dispose() { disposals.push(request.run.id); },
-        transcript: () => [],
+        transcript: { messages: () => [], streaming: () => undefined, running: () => false, subscribe: () => () => {}, toolDefinition: () => undefined,
+          cwd: request.run.cwd, display: { outputPad: 0, hideThinking: false, codeBlockIndent: "  " } },
       };
     },
   });

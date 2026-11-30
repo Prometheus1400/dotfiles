@@ -23,6 +23,26 @@ const setup = () => {
   };
 };
 
+test("a live view renders above the output blocks and Ctrl+O toggles its expansion", () => {
+  const { inspector, frame, update } = setup();
+  let expanded = false;
+  const view = {
+    render: (width: number) => [`transcript ${expanded ? "expanded" : "collapsed"} at ${width}`],
+    get toggleLabel() { return expanded ? "collapse" : "expand"; },
+    toggle() { expanded = !expanded; },
+  };
+  update({ output: [{ label: "Supervisor question", text: "Which branch?" }], view });
+  assert.match(frame(), /transcript collapsed at 81[\s\S]*Supervisor question[\s\S]*Which branch\?/);
+  assert.match(frame(120), /Ctrl\+O expand/);
+  inspector.handleInput("\x0f"); // Ctrl+O
+  assert.match(frame(), /transcript expanded/);
+  assert.match(frame(120), /Ctrl\+O collapse/);
+  inspector.handleInput("\t");
+  inspector.handleInput("\x0f");
+  assert.equal(expanded, true);
+  assert.doesNotMatch(frame(), /transcript/);
+});
+
 test("opens on the live tail; scrolling freezes the viewport until End", () => {
   const { inspector, frame, update } = setup();
   assert.match(frame(), /\[Output\].*Following.*16–20 \/ 20/);

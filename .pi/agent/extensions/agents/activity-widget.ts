@@ -7,6 +7,7 @@ import { isLive, type LiveRun, type Run } from "./registry.ts";
 import { singleLine } from "./text.ts";
 
 const SPINNER = [..."⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"];
+const compactTokens = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const SEP = " · ";
 const fit = (text: string, width: number) => width > 0 ? truncateToWidth(text, width) : "";
 
@@ -42,21 +43,28 @@ export const renderActivity = <Session>(
     const model = singleLine(activity?.model ?? "");
     const effort = model && activity?.effort ? `/${activity.effort}` : "";
     const label = singleLine(run.label);
+    const usage = activity?.outputTokens;
+    const tokens = usage?.count ? `${usage.estimated ? "~" : ""}${compactTokens.format(usage.count).toLowerCase()} tok` : "";
     const bodyWidth = width - 2;
     const use = (...pieces: string[]) => pieces.reduce((sum, part) => sum + visibleWidth(part), 0);
     const essentials = () => use(mark, label, SEP, status);
     if (waiting && essentials() > bodyWidth) status = "needs reply";
-    // Stable identity leads and the changing status trails. When space runs out, shed effort, then model, then name.
-    const identities = [[agent, model + effort], [agent, model], [agent], []]
-      .map((fields) => fields.filter(Boolean));
-    const identity = identities.find((fields) => essentials() + use(...fields.map((field) => field + SEP)) <= bodyWidth) ?? [];
+    // Stable identity leads and the changing status trails. When space runs out, shed effort, then model, then tokens, then name.
+    const layouts = [
+      { identity: [agent, model + effort], tokens }, { identity: [agent, model], tokens },
+      { identity: [agent], tokens }, { identity: [agent], tokens: "" }, { identity: [], tokens: "" },
+    ].map(({ identity, tokens }) => ({ identity: identity.filter(Boolean), tokens }));
+    const extra = ({ identity, tokens }: (typeof layouts)[number]) => use(...[...identity, tokens].filter(Boolean).map((field) => field + SEP));
+    const layout = layouts.find((candidate) => essentials() + extra(candidate) <= bodyWidth) ?? { identity: [], tokens: "" };
+    const { identity } = layout;
     const [name, modelField] = agent ? identity : ["", identity[0] ?? ""];
-    const labelRoom = bodyWidth - use(mark, ...identity.map((field) => field + SEP), SEP, status);
+    const labelRoom = bodyWidth - use(mark, SEP, status) - extra(layout);
     const divider = theme.fg("dim", SEP);
     const lead = [
       ...(name ? [theme.bold(theme.fg("muted", name))] : []),
       ...(modelField ? [theme.fg("muted", modelField)] : []),
       ...(labelRoom > 0 ? [fit(label, labelRoom)] : []),
+      ...(layout.tokens ? [theme.fg("muted", layout.tokens)] : []),
     ];
     const styleStatus = theme.fg(waiting ? "warning" : "text", status);
     let row = rail + mark + [...lead, styleStatus].join(divider);

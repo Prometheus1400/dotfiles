@@ -19,6 +19,8 @@ export type Activity = {
   effort?: string;
   activeTools?: readonly { name: string; startedAt: number }[];
   lastOutputAt?: number;
+  /** Output tokens generated so far; estimated while the provider has not reported usage. */
+  outputTokens?: { count: number; estimated: boolean };
 };
 type RunTiming = { startedAt: number; stateSince: number; lastActivityAt?: number };
 export type Question = { id: string; text: string; context?: string; finish: (answer?: string) => void };

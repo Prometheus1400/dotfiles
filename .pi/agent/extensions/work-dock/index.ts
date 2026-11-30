@@ -141,10 +141,12 @@ const mount = (pi: ExtensionAPI, ctx: ExtensionContext) => {
         const lines = rows.slice(start, start + limit).map(({ row, depth }, i) => {
           const status = clean(row.status);
           const secondary = row.secondary ? clean(row.secondary) : "";
-          const prefix = (i + start === selected ? theme.fg("accent", "› ") : "  ") + "  ".repeat(depth);
+          const isSelected = i + start === selected;
+          const prefix = (isSelected ? theme.fg("accent", "› ") : "  ") + "  ".repeat(depth);
           const suffix = status ? divider + theme.fg(row.tone ?? "text", status) : "";
           const budget = Math.max(1, width - visibleWidth(prefix + suffix));
-          const base = prefix + truncateToWidth(clean(row.label), budget) + suffix;
+          const label = truncateToWidth(clean(row.label), budget);
+          const base = prefix + (isSelected ? theme.fg("accent", label) : label) + suffix;
           const detail = secondary ? divider + theme.fg("muted", secondary) : "";
           return truncateToWidth(base + (visibleWidth(base + detail) <= width ? detail : ""), width);
         });

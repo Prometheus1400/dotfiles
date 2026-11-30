@@ -120,7 +120,7 @@ export default function (pi: ExtensionAPI) {
             const start = Math.max(0, Math.min(selected - Math.floor(VISIBLE_ROWS / 2), matches.length - VISIBLE_ROWS));
             matches.slice(start, start + VISIBLE_ROWS).forEach((row, offset) => {
               const index = start + offset;
-              const cursor = index === selected ? "> " : "  ";
+              const cursor = index === selected ? "› " : "  ";
               const dot = row.status === "advertised" ? "●" : "○";
               const label = `${cursor}${dot} ${row.name}  [${row.scope}]  ${row.status}  ${row.description}`;
               lines.push(index === selected ? theme.fg("accent", label) : label);

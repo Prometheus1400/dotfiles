@@ -3,18 +3,15 @@ import type { AgentSettings } from "./config.ts";
 import type { Definition, Denials, Thinking } from "./definitions.ts";
 import { createRunRegistry, isLive, type Activity, type Attempt, type Outcome, type RunInfo } from "./registry.ts";
 import { describeRunStatus } from "./status.ts";
+import type { TranscriptSource } from "./transcript-view.ts";
 import type { SupervisorAnswer, SupervisorQuestion } from "./supervisor-notice.ts";
-
-export type TranscriptEntry = { text: string } & (
-  { role: "user" | "assistant" } | { role: "tool"; name: string; isError: boolean }
-);
 
 export type ChildSession = {
   prompt(task: string, onActivity: (activity: Activity) => void): Promise<string>;
   steer(message: string): Promise<void>;
   activity(): Activity;
   dispose(): Promise<void>;
-  transcript(): readonly TranscriptEntry[];
+  readonly transcript: TranscriptSource;
 };
 
 export type Launch = {
