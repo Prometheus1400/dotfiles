@@ -46,7 +46,15 @@ import { showToast } from "./toast/api.ts";
 import { renderAgentCompletion } from "./quiet-transcript/agent-completion.ts";
 import { collectToolPresentations, provideQuietTranscript, type ToolPresentation } from "./quiet-transcript/api.ts";
 import { drawInlineThinking, drawUserShell } from "./quiet-transcript/call-renderer.ts";
-import { foldsThinkingWith, type Level, readConfig, toolLevel, TOOL_VIEWS, type ToolView } from "./quiet-transcript/config.ts";
+import {
+  foldsThinkingWith,
+  type Level,
+  readConfig,
+  thinkingFoldTarget,
+  toolLevel,
+  TOOL_VIEWS,
+  type ToolView,
+} from "./quiet-transcript/config.ts";
 import { createToolRows } from "./quiet-transcript/tool-rows.ts";
 import { compactDelegateNotification } from "./quiet-transcript/delegate-notification.ts";
 import { type ProcessNotification, renderProcessNotification } from "./quiet-transcript/process-notification.ts";
@@ -83,7 +91,7 @@ const mountInlineThinking = (
     if (streaming === false) streamingMessages.delete(this);
     const hasThinking = message.content.some((block) => block.type === "thinking" && block.thinking.trim());
     if (hasThinking) {
-      const first = message.content.find((block) => block.type === "toolCall");
+      const first = thinkingFoldTarget(message.content);
       if (level !== "hidden" && level !== "persistent" && !foldsThinkingWith(levelOf, first?.name)) standalone.add(this);
       else standalone.delete(this);
       if (streaming && (level === "inline" || level === "inline-until-done")) live.add(this);

@@ -1,4 +1,4 @@
-import { foldsThinkingWith, type Level } from "./config.ts";
+import { foldsThinkingWith, type Level, thinkingFoldTarget } from "./config.ts";
 
 export type Status = "pending" | "running" | "ok" | "fail";
 
@@ -83,13 +83,13 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     }
   };
 
-  // Thinking folds into the summary of its first tool call when that call is foldable.
+  // Thinking folds into the summary of its first tool call when that call is foldable and no reply text precedes it.
   const noteThought = (message: MessageLike): void => {
     const level = levelOf("thinking");
     if (level === "hidden" || level === "native" || level === "persistent") return;
     if (message.role !== "assistant" || !Array.isArray(message.content)) return;
     const blocks = message.content as Block[];
-    const first = blocks.find((b) => b.type === "toolCall");
+    const first = thinkingFoldTarget(blocks);
     if (!first?.id || !foldsThinkingWith(levelOf, first.name)) return;
     const text = blocks.flatMap((b) => b.type === "thinking" && b.thinking?.trim() ? [b.thinking.trim()] : []).join("\n\n");
     if (text) thoughts.set(first.id, text);

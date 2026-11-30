@@ -69,6 +69,14 @@ test('branch hydration respects visible breaks, native rows, and standalone pers
   assert.equal(view.getSegment('a'), undefined);
 });
 
+test('thinking before reply text stays above the reply instead of folding into a later call', () => {
+  const { restoreBranch, view } = newStore();
+  restoreBranch([message(assistant(thought('Plan'), text('Reply'), tool('a')))]);
+  assert.equal(view.getThought('a'), undefined);
+  restoreBranch([message(assistant(thought('Plan'), text('  '), tool('b')))]);
+  assert.equal(view.getThought('b'), 'Plan');
+});
+
 test('stream snapshots replace draft order, and settlement folds live thinking breaks', () => {
   const store = newStore();
   const { view } = store;
