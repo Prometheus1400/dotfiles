@@ -86,6 +86,8 @@ const noRouting: Routing = { last: undefined, mix: new Map() };
 export default function (pi: ExtensionAPI) {
   let routing = noRouting;
   let rerender = (): void => {};
+  // Context usage is cached between frames; these events change it.
+  let usageChanged = (): void => {};
   let readVimMode = (): string => "";
   onComposerModeReader(pi, (read) => { readVimMode = read ?? (() => ""); });
 
@@ -104,6 +106,12 @@ export default function (pi: ExtensionAPI) {
     routing = { last: id, mix: new Map(routing.mix).set(id, (routing.mix.get(id) ?? 0) + 1) };
     rerender();
   });
+
+  pi.on("message_end", () => usageChanged());
+  pi.on("turn_end", () => usageChanged());
+  pi.on("session_compact", () => usageChanged());
+  pi.on("session_tree", () => usageChanged());
+  pi.on("model_select", () => usageChanged());
 
   pi.on("session_start", (_event, ctx) => {
     routing = noRouting;
@@ -138,7 +146,24 @@ export default function (pi: ExtensionAPI) {
 
       const poll = setInterval(() => tui.requestRender(), 3000);
 
-      const mcpStatus = (): string => {
+      // Both read the whole session or tool list. Every frame would redo that work, so each result lasts briefly.
+      const fresh = <T>(ms: number, read: () => T) => {
+        let at = -Infinity;
+        let value: T;
+        const get = (): T => {
+          const now = performance.now();
+          if (now - at >= ms) {
+            value = read();
+            at = now;
+          }
+          return value;
+        };
+        return Object.assign(get, { reset: () => { at = -Infinity; } });
+      };
+      const contextUsage = fresh(500, () => ctx.getContextUsage());
+      usageChanged = contextUsage.reset;
+
+      const mcpStatus = fresh(1000, (): string => {
         if (servers.length === 0) return "";
         const live = new Set(
           pi.getAllTools().flatMap((t) => /^mcp__(.+?)__/.exec(t.name)?.[1] ?? []),
@@ -148,7 +173,7 @@ export default function (pi: ExtensionAPI) {
         return Date.now() - startedAt < MCP_GRACE_MS
           ? dim(`mcp connecting ${servers.length - down.length}/${servers.length}`)
           : theme.fg("warning", `mcp down: ${down.map((s) => s.name).join(", ")}`);
-      };
+      });
 
       // The tail of a path that fits `room` columns: `…/projects/temp`, or just the last directory.
       const fitPath = (path: string, room: number): string => {
@@ -168,11 +193,12 @@ export default function (pi: ExtensionAPI) {
         dispose() {
           unsub();
           rerender = () => {};
+          usageChanged = () => {};
           clearInterval(poll);
         },
         invalidate() {},
         render(width: number): string[] {
-          const usage = ctx.getContextUsage();
+          const usage = contextUsage();
           const model = ctx.model;
           const level = pi.getThinkingLevel();
           const win = usage?.contextWindow ?? model?.contextWindow;

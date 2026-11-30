@@ -238,10 +238,20 @@ export default function (pi: ExtensionAPI) {
   let liveOutput = 0;
   let liveOutputEstimated = false;
 
+  // Estimating walks the whole response, so a stream without reported usage re-estimates at most every 100ms.
+  let estimatedAt = Number.NEGATIVE_INFINITY;
   const setLiveOutput = (message: Parameters<typeof estimateTokens>[0] & { role: "assistant" }): void => {
     const reported = message.usage.output;
-    liveOutput = reported || estimateTokens(message);
-    liveOutputEstimated = reported === 0 && liveOutput > 0;
+    if (reported) {
+      liveOutput = reported;
+      liveOutputEstimated = false;
+      return;
+    }
+    const now = performance.now();
+    if (now - estimatedAt < 100) return;
+    estimatedAt = now;
+    liveOutput = estimateTokens(message);
+    liveOutputEstimated = liveOutput > 0;
   };
 
   // Change Pi's working text in place so nothing shifts while the tool is running.
@@ -475,7 +485,10 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("message_start", (event) => {
     rows.observe(event);
-    if (event.message.role === "assistant") setLiveOutput(event.message);
+    if (event.message.role === "assistant") {
+      estimatedAt = Number.NEGATIVE_INFINITY;
+      setLiveOutput(event.message);
+    }
   });
   pi.on("message_update", (event) => {
     const { message } = event;

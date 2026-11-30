@@ -67,8 +67,11 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
   let signature: string | undefined;
   // Segments at or after this index belong to the run in progress and are not folded yet.
   let liveFrom = Number.POSITIVE_INFINITY;
+  // Bumped whenever anything a row draws from may have changed, so rows can reuse their last frame.
+  let version = 0;
 
   const observeRender = (name: string, ctx: RenderObservation, result?: { content: unknown; details: unknown }): void => {
+    version++;
     let call = calls.get(ctx.toolCallId);
     if (!call) {
       call = { id: ctx.toolCallId, name, args: {}, status: "pending", cwd: ctx.cwd, output: "" };
@@ -157,10 +160,11 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     return out;
   };
 
-  const rebuild = (): void => {
+  // Whether the segments changed.
+  const rebuild = (): boolean => {
     const items = [...committed, ...streaming];
     const sig = items.map((i) => (i.t === "call" ? i.id : "|")).join(",");
-    if (sig === signature) return;
+    if (sig === signature) return false;
     signature = sig;
     segmentOf = new Map();
     segmentCount = 0;
@@ -175,6 +179,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
       segment.ids.push(item.id);
       segmentOf.set(item.id, segment);
     }
+    return true;
   };
 
   const inLiveSegment = (id: string): boolean => {
@@ -195,6 +200,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
   return {
     view,
     observeRender,
+    version: (): number => version,
     hasCommitted: (message: MessageLike): boolean =>
       message.timestamp !== undefined && committedMessages.has(message.timestamp),
     // Whether this assistant message's thinking draws inside the tool row above it instead of in the message.
@@ -209,15 +215,18 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     startExecution(id: string) {
       const call = calls.get(id);
       if (call) call.startedAt ??= now();
+      version++;
     },
     finishExecution(id: string, isError: boolean, durationMs: number | undefined): boolean {
       const call = calls.get(id);
       if (!call) return false;
+      version++;
       call.status = isError ? "fail" : "ok";
       if (durationMs !== undefined) call.durationMs = durationMs;
       return true;
     },
     restoreBranch(entries: readonly BranchEntry[]) {
+      version++;
       thoughts.clear();
       thoughtsAfter.clear();
       committedMessages.clear();
@@ -233,10 +242,12 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
       rebuild();
     },
     startRun() {
+      version++;
       rebuild();
       liveFrom = segmentCount;
     },
     settleRun() {
+      version++;
       liveFrom = Number.POSITIVE_INFINITY;
       for (const call of calls.values()) if (isActive(call)) call.status = "fail";
       committed = committed.filter((item) => item !== LIVE_THINKING_BREAK);
@@ -246,15 +257,17 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     startMessage(message: MessageLike, liveThinking: boolean) {
       if (message.role === "assistant") streaming = itemsOfMessage(message, liveThinking);
       else committed.push(...itemsOfMessage(message));
+      version++;
       rebuild();
     },
     updateAssistant(message: MessageLike, liveThinking: boolean) {
       streaming = itemsOfMessage(message, liveThinking);
-      rebuild();
+      if (rebuild()) version++;
     },
     finishAssistant(message: MessageLike, liveThinking: boolean) {
       commitMessage(message, itemsOfMessage(message, liveThinking && levelOf("thinking") === "inline"));
       streaming = [];
+      version++;
       rebuild();
     },
   };

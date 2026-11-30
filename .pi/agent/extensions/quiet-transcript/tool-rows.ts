@@ -2,7 +2,7 @@ import type { KeybindingHints, Theme, ToolRenderers } from "@earendil-works/pi-c
 import { type Component, Container } from "@earendil-works/pi-tui";
 import type { ToolPresentation } from "./api.ts";
 import { createCallRenderer } from "./call-renderer.ts";
-import { createCallStore } from "./call-store.ts";
+import { createCallStore, isActive } from "./call-store.ts";
 import { type Config, type Level, TOOL_VIEWS, type ToolView } from "./config.ts";
 
 type Message = { role?: string; content?: unknown };
@@ -37,20 +37,40 @@ export const createToolRows = (options: {
   const toolView = (expanded: boolean): ToolView => expanded ? "expanded" : highlights ? "highlights" : "collapsed";
   const liveThinking = () => options.inlineThinking() && running;
 
+  // A row draws the same lines until the store changes, unless a call it shows is still running (its time ticks).
+  const settled = (id: string): boolean => {
+    const call = calls.view.getCall(id);
+    if (!call || isActive(call)) return false;
+    if (levelOf(call.name) === "persistent") return true;
+    const segment = calls.view.getSegment(id);
+    return !!segment && !segment.live && !segment.ids.some((i) => { const c = calls.view.getCall(i); return !c || isActive(c); });
+  };
+
+  type Frame = { key: readonly unknown[]; lines: string[] };
+  const sameKey = (a: readonly unknown[], b: readonly unknown[]) => a.every((v, i) => v === b[i]);
+
   class Row implements Component {
     theme: Theme | undefined;
     expanded = false;
     pad = 1;
     readonly id: string;
+    private frame: Frame | undefined;
 
     constructor(id: string) { this.id = id; }
 
     render(width: number): string[] {
       if (!this.theme) return [];
-      return renderer.drawCall(this.id, { th: this.theme, width, pad: " ".repeat(this.pad), keyText }, toolView(this.expanded));
+      const view = toolView(this.expanded);
+      const key = [calls.version(), renderer, this.theme, keyText, width, this.pad, view];
+      if (this.frame && sameKey(this.frame.key, key)) return this.frame.lines;
+      const lines = renderer.drawCall(this.id, { th: this.theme, width, pad: " ".repeat(this.pad), keyText }, view);
+      this.frame = settled(this.id) ? { key, lines } : undefined;
+      return lines;
     }
 
-    invalidate(): void {}
+    invalidate(): void {
+      this.frame = undefined;
+    }
   }
 
   const empty = new Container();
