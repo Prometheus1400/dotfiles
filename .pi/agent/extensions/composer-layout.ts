@@ -56,7 +56,7 @@ export default function (pi: ExtensionAPI) {
           const docked = isWorking();
           const statusRows = renderStatus.call(status, width);
           const parts = children.map((child) => child.render?.(width) ?? []);
-          const segments = layoutDock(children, parts, docked ? statusRows : [], !docked && isDockBlank(statusRows.at(-1)));
+          const segments = layoutDock(children, parts, docked ? statusRows : [], !docked && isDockBlank(statusRows.at(-1)), width);
           // Use the same positions for paint and mouse dispatch.
           above.mouseLayout = {
             width,
