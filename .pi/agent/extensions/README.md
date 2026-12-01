@@ -16,7 +16,6 @@ Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load 
 | [codemode-view](#codemode-view) | Transcript | Formatted, highlighted codemode scripts under quiet-transcript rows |
 | [code-blocks](#code-blocks) | Transcript | Fenced code block style and table header color |
 | [image-chips](#image-chips) | Transcript | Pasted image paths become `[Image N]` chips and attachments |
-| [transcript-timestamps](#transcript-timestamps) | Transcript | Clock time and response latency beside messages; `/stamp` |
 | [trim-output](#trim-output) | Transcript | Drops invisible trailing spaces from rendered lines |
 | [toast](#toast) | Transcript | Transient bottom-right notices; `/toast` |
 | [composer](#composer-helper-not-an-extension) | Composer | Helper only: decorator host and focus helpers |
@@ -30,7 +29,7 @@ Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load 
 | [clear](#clear) | Composer | `/clear` as an alias for `/new` |
 | [cursor-footer](#cursor-footer) | Footer & status | Footer: model, context %, statuses, cwd, branch, MCP health |
 | [dashboard](#dashboard) | Footer & status | Boxed startup header |
-| [turn-usage](#turn-usage) | Footer & status | Per-turn token, cache, time summary above the composer |
+| [turn-usage](#turn-usage) | Footer & status | Per-turn token, cache, time summary and CPU / RAM readout above the composer |
 | [stock](#stock) | Footer & status | `/stock` intraday chart widget |
 | [work-dock](#work-dock) | Dock & agents | Shared roster of live agents and processes below the composer |
 | [work-dock-processes](#work-dock-processes) | Dock & agents | Publishes `pi-processes` processes to the dock |
@@ -46,7 +45,7 @@ Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load 
 | [shell-guard](#shell-guard) | Misc | Approval prompt for destructive shell commands |
 | [no-update-nag](#no-update-nag) | Misc | Silences startup update checks |
 
-Helper-only directories (no default export, imported by the extensions that own them): `composer/`, `composer-layout/`, `native-transcript/`, `toast/`, `transcript-stamp/`, and the non-`index.ts` files inside each extension directory. `processes.json` is data, covered under [work-dock-processes](#work-dock-processes).
+Helper-only directories (no default export, imported by the extensions that own them): `composer/`, `composer-layout/`, `native-transcript/`, `toast/`, and the non-`index.ts` files inside each extension directory. `processes.json` is data, covered under [work-dock-processes](#work-dock-processes).
 
 Two names to keep apart: `dashboard.ts` is the startup header; the `/dashboard` command comes from [review](#review).
 
@@ -85,6 +84,7 @@ Leaving Expanded through Pi's own toggle lands on Collapsed.
 | `lead` | `icon`, `dot`, `icon+dot`, `bar` | `icon` | – |
 | `levels` | `{ [tool]: level }`, see below | see below | see below |
 | `skillReads` | `true` labels `SKILL.md` reads as `skill` (display only; uses the `read` level) | `false` | `true` |
+| `inlineKeep` | number of recent `inline-until-done` tool calls to keep open during a run (at least 1) | `3` | – |
 | `diffLines` | preview cap for edit blocks | `20` | `8` |
 | `writeLines` | preview cap for write blocks | `8` | – |
 
@@ -96,7 +96,7 @@ Invalid values fall back to the default.
 | --- | --- |
 | `persistent` | The call keeps its own block after the run and separates the summaries on either side |
 | `inline` | Block stays open until the run settles, then folds into the summary |
-| `inline-until-done` | Open while running and until the next call appears or the run settles, then folds |
+| `inline-until-done` | Running calls and the `inlineKeep` most recent calls at this level stay open during the run. New calls at this level fold older finished calls into the summary. All calls fold when the run settles |
 | `minimal` | Folded into the shared summary |
 | `hidden` | Not shown |
 | `native` | Pi's own renderer for that tool |
@@ -105,17 +105,19 @@ Invalid values fall back to the default.
 
 Default levels: `edit`, `write`, `ask_user_question` → `inline`; `thinking` → `inline-until-done`.
 
-Set here: `edit` and `write` `persistent`; `todo` `hidden`; `thinking`, `web_search`, `bash` `inline-until-done`; `ask_user_question`, `codemode` `inline`.
+Set here: `edit`, `write`, and `ask_user_question` `persistent`; `todo` `hidden`; `thinking`, `web_search`, `bash`, and `codemode` `inline-until-done`.
+
+Bash blocks wrap the command under their header: up to 2 rows and the last 5 output rows, or in Expanded the whole command and the last 12 output rows.
 
 Related Pi settings in use: `hideThinkingBlock: true` (Pi's own thinking block is hidden; `levels.thinking` draws thinking inline instead).
 
 ### codemode-view
 
-`codemode-view/index.ts`. Publishes a Quiet Transcript presentation for the `codemode` tool: the script (formatted with prettier once its call is complete, syntax highlighted) and the nested tool calls under the row header. Highlights previews successful scripts; Expanded shows the whole script, every nested call, and the full output.
+`codemode-view/index.ts`. Publishes a Quiet Transcript presentation for the `codemode` tool: the script (formatted with prettier once its call is complete, syntax highlighted) and the nested tool calls under the row header. Live blocks show the last five output rows, like Bash. Highlights previews successful scripts; Expanded shows the whole script, every nested call, and the full output.
 
 - Setup: `npm install` in `codemode-view/` (prettier). Without it, scripts are shown unformatted.
 - Disable: delete `codemode-view/`; codemode rows revert to header plus output.
-- Uses the `levels.codemode` setting from quiet-transcript (set here: `inline`).
+- Uses the `levels.codemode` setting from quiet-transcript (set here: `inline-until-done`).
 
 ### code-blocks
 
@@ -139,14 +141,6 @@ Related Pi settings in use: `hideThinkingBlock: true` (Pi's own thinking block i
 - Transcript previews are drawn only when Pi's `terminal.showImages` is on (set here: `false`, so only chip labels show); `terminal.imageWidthCells` (set here: `60`) sets preview width.
 - Disable: delete `image-chips/`.
 
-### transcript-timestamps
-
-`transcript-timestamps.ts` + `transcript-stamp/layout.ts` (helper) + `native-transcript/insertion.ts` (shared helper). Clock time on user and assistant messages, optionally with the time to the first assistant text. Latency is saved in the session as `local-transcript-timestamp` entries.
-
-- Commands: `/stamp [timestamps|latency] [on|off]`; with no valid argument it reports the current state.
-- Settings: stored in `~/.pi/agent/transcript-timestamps.json` (not in dotfiles), not `settings.json`. Keys `showTimestamps` (default `true`) and `showLatency` (default `false`). Currently both `false`.
-- Disable: delete the file, or `/stamp timestamps off`.
-
 ### trim-output
 
 `trim-output.ts`. Removes trailing plain spaces (that show nothing) from every rendered line, to cut terminal output on full redraws. Leaves lines with backgrounds, inverse, underline, strike, or images alone. Patches `tui.render`. No settings.
@@ -169,7 +163,7 @@ Several of these attach through the shared decorator host in `composer/api.ts`; 
 
 ### composer-layout
 
-`composer-layout.ts` + `composer-layout/` (`roles.ts`, `dock-spacing.ts`, helpers). Lays out widgets above the composer in shared slots (`dockFill`, `dockActivity`, `dockTurnSummary`, `dockQueue`) and moves Pi's live working line into that dock. TUI only. Patches sibling render functions; a zero-row widget under the editor is how it finds them. Used by md-viewer, agents, work-dock-processes, turn-usage, steer-queue.
+`composer-layout.ts` + `composer-layout/` (`roles.ts`, `dock-spacing.ts`, helpers). Lays out widgets above the composer in shared slots (`dockFill`, `dockActivity`, `dockTurnSummary`, `dockQueue`; `dockTrailing` text joins the turn summary row when it fits) and moves Pi's live working line into that dock. TUI only. Patches sibling render functions; a zero-row widget under the editor is how it finds them. Used by md-viewer, agents, work-dock-processes, turn-usage, steer-queue.
 
 - Disable: delete `composer-layout.ts` (widgets then stack in Pi's default order). Delete `composer-layout/` only if you also remove everything that imports `roles.ts`.
 
@@ -243,7 +237,11 @@ Context % turns yellow at 70% and red at 90%. When a router model answers with a
 
 ### turn-usage
 
-`turn-usage.ts`. After each run, a dim line above the composer: `12K in · 1.2K out · cache 80% · 4.2s · 3m ago`, shortened to fit. Clears when the next run starts; after an abort or on resume it shows only the age of the last user message. No settings.
+`turn-usage.ts`. After each run, a dim line above the composer: `12K in · 1.2K out · cache 80% · 4.2s · 3m ago`, shortened to fit. Clears when the next run starts; after an abort or on resume it shows only the age of the last user message.
+
+A dim, right-aligned `cpu 12% · ram 34% (42/124G)` readout shares the turn summary row when both fit, and takes its own row otherwise. It is hidden while a turn is running. It turns the warning colour at 90% CPU or RAM. Reads `/proc` on Linux (RAM counts reclaimable cache as free) and Node's `os` counters elsewhere.
+
+- Settings (`turnUsage.systemStats`): `false` hides the readout (default on). An object sets `intervalSeconds` (default `2`, minimum `1`) and `show`, which picks and orders readouts from `"cpu"`, `"ram"`, `"load"` (default `["cpu", "ram"]`).
 
 ### stock
 
@@ -257,7 +255,7 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 `work-dock/index.ts` (+ `api.ts`, `inspector.ts`, `process-activity.ts`). Collects rows from published providers and shows counts like `2 agents · 1 process` below the composer. RPC clients get the collapsed counts only.
 
-- Keys: with the composer empty, **↓** or **←** opens the roster. `↑`/`↓` select, **Enter** inspects the row (if the provider supports it), **Esc** goes back, `Ctrl+C`/`Ctrl+D` close.
+- With the composer empty, **↓** or **←** opens the roster. Use **↑**/**↓** to select, **Enter** to inspect, and **x** to stop the selected item. You’ll see a toast if the item doesn’t support stopping. **Esc**, `Ctrl+C`, and `Ctrl+D` close the roster.
 - Inspector keys: `Tab` (or `←`/`→`) switches Output / Details, `↑`/`↓`, `PageUp`/`PageDown`, `Ctrl+U`/`Ctrl+D`, `Home`/`End` scroll (scrolling up pauses following; `End` resumes), `Ctrl+O` toggles the provider's view when offered, `Esc` goes back.
 - No settings. Delete the directory and `agents` / `work-dock-processes` lose their dock (both import `work-dock/api.ts`; delete or edit them too).
 
@@ -275,10 +273,11 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 - Tools registered: `agent`, `agent_message`, `agent_status`, `agent_stop`, `agent_reply`, `contact_supervisor`. Children get a subset (`contact_supervisor` for asking the parent; `agent` only while below `maxDepth`). Children have built-in `bash` but do not load or share `pi-processes`.
 - Commands: `/agents` browses runs and definitions (`←`/`→`/`Tab` switch tab, `↑`/`↓` select, `Enter` opens a run, `Esc` closes).
 - Definitions: Markdown files with front matter (`name`, `description`, optional `model`, `thinking`, `deny`) in `~/.pi/agent/agents/` and, in trusted projects, `<repo>/.pi/agents/`. A built-in `delegate` agent always exists. Duplicate names within one scope are dropped with a warning.
-- Settings: `~/.pi/agent/extensions/agents/config.json` (not `settings.json`; absent by default):
+- Settings: `~/.pi/agent/agents.json` (not `settings.json`; absent by default):
 
 | Key | Default |
 | --- | --- |
+| `defaultModel` | unset (children use the parent's model); `provider/model` or a unique model ID. Precedence: the call's `model`, the definition's `model`, then this |
 | `maxLiveRuns` | `4`, across the session including waiting and nested runs |
 | `maxDepth` | `2` (main session is depth `0`) |
 | `activityWidget.outputLayout` | `off`; `stacked` shows a preview under each run, `inline` one line at the row end |
@@ -300,7 +299,7 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 ### review
 
-`review/index.ts` + modules (server, web UI, tests). Starts a loopback web dashboard for the current session: context-window usage and composition, and code (unstaged, commit ref, GitHub PR) and Markdown review with draft comments sent back to Pi. Footer status `dashboard · <state> · Open ↗` links to it. Full usage in [review/README.md](review/README.md).
+`review/index.ts` + modules (server, web UI, tests). Starts a loopback web dashboard for the current session: context-window usage and composition, and code (unstaged, commit ref, GitHub PR) and Markdown review with draft comments sent back to Pi. Footer status `dashboard · <state> · Open ↗` links to Markdown (`review.page` = `context`, `code` or `markdown` picks the page). Full usage in [review/README.md](review/README.md).
 
 - Commands: `/dashboard` and `/review` start (or show) the server; `url` prints the full URL (keep it private; it grants access); `stop` closes it.
 - Settings (`review`, optional; not set here): `theme` (`mocha` default, `graphite`, `paper`, `system`), `markdownTheme` (`cursor` default, `inherit`, `graphite`, `mocha`, `paper`).
@@ -324,7 +323,7 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 ### session-prs
 
-`session-prs/index.ts` + `events.ts`, `view.ts`. Registers a `pr` tool (`track`, `untrack`, `refresh`) that the agent calls with a PR URL or `owner/repo#N`, and shows tracked PRs as quiet rows, e.g. `PR · owner/repo#42 ↗ · open · CI passed · Title`. Open PRs are polled once a minute; a merged/closed PR, newly failing CI, or requested changes queues a `session-prs.status.v1` message for the next turn. A successful bash `gh pr create` is tracked automatically. Details in [session-prs/README.md](session-prs/README.md).
+`session-prs/index.ts` + `events.ts`, `view.ts`, `status-notice.ts`. Registers a `pr` tool (`track`, `untrack`, `refresh`) that the agent calls with a PR URL or `owner/repo#N`, and shows tracked PRs as quiet rows, e.g. `PR · owner/repo#42 ↗ · open · CI passed · approved · Title`. Open PRs are polled once a minute; a merged or closed PR queues a `session-prs.status.v1` message for the next turn, shown as `▸ pr · merged · owner/repo#42 · Title`. A successful bash `gh pr create` is tracked automatically. Details in [session-prs/README.md](session-prs/README.md).
 
 - Commands: `/prs` or `/prs refresh` fetches status; `/prs clear` dismisses the widget on the current branch.
 - Setup: `gh` authenticated for the PR's host. Tracking is stored in session entries.
