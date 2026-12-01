@@ -1,6 +1,6 @@
 import { ciOutcome, clean, type Metadata } from './view.ts';
 
-export type PrEvent = 'merged' | 'closed' | 'ci-failed' | 'changes-requested';
+export type PrEvent = 'merged' | 'closed';
 
 export const urlPattern = /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9][0-9]*$/;
 const shorthand = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)#([1-9][0-9]*)$/;
@@ -19,16 +19,9 @@ export const prLabel = (url: string): string => {
   return `${owner}/${repo}#${number}`;
 };
 
-/** Events that `next` shows relative to `prev`. Terminal states always report; the rest need a known prior snapshot. */
-export const detectEvents = (prev: Metadata | undefined, next: Metadata): PrEvent[] => {
-  if (next.state === 'MERGED') return ['merged'];
-  if (next.state === 'CLOSED') return ['closed'];
-  const events: PrEvent[] = [];
-  if (!prev) return events;
-  if (ciOutcome(next.statusCheckRollup) === 'failed' && ciOutcome(prev.statusCheckRollup) !== 'failed') events.push('ci-failed');
-  if (next.reviewDecision === 'CHANGES_REQUESTED' && prev.reviewDecision !== 'CHANGES_REQUESTED') events.push('changes-requested');
-  return events;
-};
+/** The terminal state a PR has reached, if any. */
+export const detectEvent = ({ state }: Metadata): PrEvent | undefined =>
+  state === 'MERGED' ? 'merged' : state === 'CLOSED' ? 'closed' : undefined;
 
 export const eventMessage = (url: string, event: PrEvent): string => {
   const label = prLabel(url);
@@ -36,8 +29,6 @@ export const eventMessage = (url: string, event: PrEvent): string => {
   switch (event) {
     case 'merged': return `${label} was merged. It is no longer polled. ${untrack}`;
     case 'closed': return `${label} was closed without merging. It is no longer polled. ${untrack}`;
-    case 'ci-failed': return `CI failed on ${label}. Inspect the failing checks if you own this PR.`;
-    case 'changes-requested': return `Changes were requested on ${label}. Review the feedback if you own this PR.`;
   }
 };
 

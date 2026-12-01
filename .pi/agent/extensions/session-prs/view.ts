@@ -8,7 +8,7 @@ export type Metadata = {
   state?: string;
   isDraft?: boolean;
   statusCheckRollup?: { conclusion?: string; state?: string }[];
-  reviewDecision?: string;
+  reviewDecision?: string | null;
 };
 
 export const clean = (value: unknown) => typeof value === 'string'
@@ -35,6 +35,12 @@ const ciField = (checks: Metadata['statusCheckRollup']): Field | undefined => {
   if (outcome === 'pending') return ['dim', 'CI pending'];
 };
 
+const reviewField = (decision: Metadata['reviewDecision']): Field | undefined => {
+  if (decision === 'APPROVED') return ['success', 'approved'];
+  if (decision === 'CHANGES_REQUESTED') return ['warning', 'changes requested'];
+  if (decision === 'REVIEW_REQUIRED') return ['muted', 'review required'];
+};
+
 export function renderPrRow(url: string, metadata?: Metadata, width = Infinity, theme?: Pick<ExtensionContext['ui']['theme'], 'fg'>): string {
   if (width < 1) return '';
   const fg = (color: Color, text: string) => theme?.fg(color, text) ?? text;
@@ -50,18 +56,21 @@ export function renderPrRow(url: string, metadata?: Metadata, width = Infinity, 
   let room = width - visibleWidth(row);
   const state = metadata?.isDraft && metadata.state === 'OPEN' ? 'draft' : clean(metadata?.state).toLowerCase();
   const ci = ciField(metadata?.statusCheckRollup);
+  const review = reviewField(metadata?.reviewDecision);
   const fields: Field[] = [];
   if (state) fields.push([state === 'merged' ? 'success' : 'muted', state]);
   if (ci) fields.push(ci);
-  const cost = ([, text]: Field) => visibleWidth(separator + text);
-  // Keep a failure visible when there is only room for one status field.
-  const fitting = ci?.[0] === 'error' && cost(ci) <= room && fields.reduce((sum, field) => sum + cost(field), 0) > room
-    ? [ci] : fields;
-  for (const field of fitting) {
-    if (cost(field) > room) continue;
-    row += sep + fg(...field);
-    room -= cost(field);
+  if (review) fields.push(review);
+  // Budget for failed checks and requested changes first, but keep the usual display order.
+  const priority = ([color]: Field) => color === 'error' ? 0 : color === 'warning' ? 1 : 2;
+  const fitting = new Set<Field>();
+  for (const field of fields.toSorted((a, b) => priority(a) - priority(b))) {
+    const cost = visibleWidth(separator + field[1]);
+    if (cost > room) continue;
+    fitting.add(field);
+    room -= cost;
   }
+  for (const field of fields) if (fitting.has(field)) row += sep + fg(...field);
   const title = clean(metadata?.title);
   if (title && room > visibleWidth(separator) + 1) {
     row += sep + fg('muted', truncateToWidth(title, Math.min(160, room - visibleWidth(separator)), '…'));
