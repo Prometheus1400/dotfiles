@@ -9,6 +9,39 @@ type OutputLine = { text: string; type: "stdout" | "stderr" };
 const live = new Set(["running", "terminating", "terminate_timeout"]);
 const tailLines = 500;
 
+type KillResult = { ok: true } | { ok: false; reason?: string };
+type KillPayload = {
+  id: string;
+  signal: "SIGTERM" | "SIGKILL";
+  timeoutMs: number;
+  reply(result: KillResult): void;
+};
+
+function requestProcessStop(events: ExtensionAPI["events"], id: string, signal: KillPayload["signal"], timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve(false);
+    }, timeoutMs + 2000);
+    timer.unref?.();
+    const reply = (result: KillResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (result.ok) resolve(true);
+      else reject(new Error(result.reason ?? "Could not kill process"));
+    };
+    try {
+      events.emit("processes:command:kill", { id, signal, timeoutMs, reply } satisfies KillPayload);
+    } catch (error) {
+      clearTimeout(timer);
+      reject(error);
+    }
+  });
+}
+
 export default function processesProvider(pi: ExtensionAPI) {
   let dispose: (() => void) | undefined;
   pi.on("session_start", (_event, ctx) => {
@@ -36,6 +69,12 @@ export default function processesProvider(pi: ExtensionAPI) {
       async inspect(processId, viewContext) {
         const process = processes.find(({ id }) => id === processId);
         if (process) await inspect(process, viewContext);
+      },
+      async kill(processId) {
+        const process = processes.find(({ id }) => id === processId);
+        if (!process || !live.has(process.status)) return false;
+        const force = process.status === "terminate_timeout";
+        return requestProcessStop(pi.events, process.id, force ? "SIGKILL" : "SIGTERM", force ? 200 : 3000);
       },
     });
     const retry = setTimeout(() => {

@@ -6,9 +6,10 @@ export class TimeoutError extends Error {}
 
 // Every request gets a deadline, so a connection that stalls (for example in a port forwarder)
 // surfaces as an error instead of a page stuck loading. Read-only requests are retried once.
-export function createSessionFetch(capability, { timeoutMs = requestTimeoutMs } = {}) {
+// `epoch` is the session the page was served under, when the page carries one.
+export function createSessionFetch(capability, { timeoutMs = requestTimeoutMs, epoch: initial } = {}) {
   const authorization = { Authorization: `Bearer ${capability}` };
-  let epoch, reloading = false;
+  let epoch = initial ? Promise.resolve(initial) : undefined, reloading = false;
   const timed = async (url, { signal, retry, ...options }) => {
     const deadline = AbortSignal.timeout(timeoutMs);
     try {

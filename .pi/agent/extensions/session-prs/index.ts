@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process';
 import { StringEnum } from '@earendil-works/pi-ai';
-import { truncateToWidth, Text } from '@earendil-works/pi-tui';
+import { truncateToWidth } from '@earendil-works/pi-tui';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
-import { detectEvents, eventMessage, parsePrTarget, prLabel, summarize, urlPattern, type PrEvent } from './events.ts';
+import { detectEvent, eventMessage, parsePrTarget, prLabel, summarize, urlPattern, type PrEvent } from './events.ts';
 import { renderPrRow, type Metadata } from './view.ts';
+import { renderPrStatus, type PrStatusDetails } from './status-notice.ts';
 
 const TRACK = 'session-prs.track.v1';
 const UNTRACK = 'session-prs.untrack.v1';
@@ -71,16 +72,19 @@ export default function sessionPrs(pi: ExtensionAPI) {
     if (nudged.has(key)) return;
     nudged.add(key);
     pi.sendMessage(
-      { customType: STATUS, content: eventMessage(url, event), display: true, details: { url, event } },
+      {
+        customType: STATUS, content: eventMessage(url, event), display: true,
+        details: { url, event, title: meta.get(url)?.title } satisfies PrStatusDetails,
+      },
       { deliverAs: 'nextTurn' },
     );
   };
 
   const apply = (url: string, data: Metadata, notify: boolean) => {
-    const previous = meta.get(url);
     meta.set(url, data);
     draw();
-    if (notify) for (const event of detectEvents(previous, data)) nudge(url, event);
+    const event = notify ? detectEvent(data) : undefined;
+    if (event) nudge(url, event);
   };
 
   /** Fetches current status for a tracked PR. Resolves false when GitHub could not be read. */
@@ -143,7 +147,7 @@ export default function sessionPrs(pi: ExtensionAPI) {
     label: 'PR',
     description: [
       'Track pull requests for this session. Tracked PRs show in a status widget for the user and are polled every minute;',
-      'when one is merged or closed, or CI fails or changes are requested, a status message arrives in the transcript.',
+      'when one is merged or closed, a status message arrives in the transcript.',
       'Actions: track (url) starts tracking an existing PR; untrack (url) stops; refresh (url optional) fetches current state, CI and review status for one tracked PR or all of them.',
       'Call track right after creating or being handed any PR you own or are shepherding, and untrack once it is merged or closed.',
     ].join(' '),
@@ -181,8 +185,7 @@ export default function sessionPrs(pi: ExtensionAPI) {
     },
   });
 
-  pi.registerMessageRenderer(STATUS, (message, { outputPad }, theme) =>
-    new Text(theme.fg('dim', 'PR · ') + theme.fg('muted', String(message.content)), outputPad, 0));
+  pi.registerMessageRenderer<PrStatusDetails>(STATUS, renderPrStatus);
 
   pi.registerCommand('prs', {
     description: '[refresh|clear] — Refresh session PRs or dismiss the widget',

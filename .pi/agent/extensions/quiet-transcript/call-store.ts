@@ -22,8 +22,8 @@ export type CallView = {
   readonly getThought: (id: string) => string | undefined;
   // Thinking from a later message that folds back into this call because no reply text came between them.
   readonly getThoughtAfter: (id: string) => string | undefined;
-  // Whether no visible call follows this one in the transcript yet.
-  readonly isLatest: (id: string) => boolean;
+  // Whether the call is among the `count` most recent inline-until-done calls.
+  readonly isRecent: (id: string, count: number) => boolean;
   readonly getSegment: (id: string) => { readonly ids: readonly string[]; readonly live: boolean } | undefined;
 };
 
@@ -197,11 +197,14 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     getCall: (id) => calls.get(id),
     getThought: (id) => thoughts.get(id),
     getThoughtAfter: (id) => thoughtsAfter.get(id),
-    isLatest(id) {
+    isRecent(id, count) {
+      let seen = 0;
       for (const items of [streaming, committed]) {
         for (let i = items.length - 1; i >= 0; i--) {
           const item = items[i]!;
-          if (item.t === "call" && levelOf(item.name) !== "hidden") return item.id === id;
+          if (item.t !== "call" || levelOf(item.name) !== "inline-until-done") continue;
+          if (item.id === id) return seen < count;
+          if (++seen >= count) return false;
         }
       }
       return false;

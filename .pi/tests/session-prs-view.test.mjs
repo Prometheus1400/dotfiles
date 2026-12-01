@@ -18,6 +18,22 @@ test('PR rows use semantic theme roles and label state without relying on color'
   assert.equal(stripTerminalSequences(renderPrRow(url, { state: 'MERGED', isDraft: true })), 'PR · acme/repo#42 ↗ · merged');
 });
 
+test('PR rows show GitHub review decisions as compact status fields', () => {
+  const render = reviewDecision => stripTerminalSequences(renderPrRow(url, { state: 'OPEN', reviewDecision, title }));
+  assert.equal(render('APPROVED'), `PR · acme/repo#42 ↗ · open · approved · ${title}`);
+  assert.equal(render('REVIEW_REQUIRED'), `PR · acme/repo#42 ↗ · open · review required · ${title}`);
+  assert.equal(render('CHANGES_REQUESTED'), `PR · acme/repo#42 ↗ · open · changes requested · ${title}`);
+  for (const noDecision of [null, '', 'UNKNOWN']) {
+    assert.equal(render(noDecision), `PR · acme/repo#42 ↗ · open · ${title}`);
+  }
+});
+
+test('requested changes stay visible on a narrow row when checks are not failing', () => {
+  const row = renderPrRow(url, { ...failed, statusCheckRollup: [{ state: 'PENDING' }], reviewDecision: 'CHANGES_REQUESTED' }, 40);
+  assert.equal(stripTerminalSequences(row), 'PR · acme/repo#42 ↗ · changes requested');
+  assert.equal(getOsc8LinkAtColumn(row, 5), url);
+});
+
 test('narrow PR rows drop secondary details before losing the clickable identity', () => {
   const at = width => stripTerminalSequences(renderPrRow(url, failed, width));
   assert.equal(at(34), 'PR · acme/repo#42 ↗ · CI failed');

@@ -10,6 +10,7 @@ export type Config = {
   readonly levels: Readonly<Record<string, Level>>;
   readonly highlights: ReadonlyMap<string, boolean>;
   readonly skillReads: boolean;
+  readonly inlineKeep: number;
   readonly diffLines: number;
   readonly writeLines: number;
 };
@@ -44,6 +45,7 @@ export const readConfig = (raw: unknown): Config => {
     levels,
     highlights,
     skillReads: o.skillReads === true,
+    inlineKeep: Math.max(1, num(o.inlineKeep, 3)),
     diffLines: num(o.diffLines, 20),
     writeLines: num(o.writeLines, 8),
   };

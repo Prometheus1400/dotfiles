@@ -8,6 +8,8 @@ export type ActivitySettings = {
 };
 
 export type AgentSettings = {
+  /** Model for agents whose request and definition name none; the parent's model when absent. */
+  defaultModel?: string;
   maxDepth: number;
   maxLiveRuns: number;
   activityWidget: ActivitySettings;
@@ -35,7 +37,12 @@ export const parseAgentSettings = (value: unknown): AgentSettings => {
   if (layout !== "off" && layout !== "inline" && layout !== "stacked") {
     throw new Error('activityWidget.outputLayout must be "off", "inline", or "stacked"');
   }
+  const { defaultModel } = config;
+  if (defaultModel !== undefined && (typeof defaultModel !== "string" || !defaultModel.trim())) {
+    throw new Error("defaultModel must be a nonempty string");
+  }
   return {
+    ...(defaultModel === undefined ? {} : { defaultModel: defaultModel.trim() }),
     maxDepth: integer(config.maxDepth, "maxDepth", 2, 1),
     maxLiveRuns: integer(config.maxLiveRuns, "maxLiveRuns", 4, 1),
     activityWidget: {
@@ -46,7 +53,7 @@ export const parseAgentSettings = (value: unknown): AgentSettings => {
 };
 
 export const loadAgentSettings = (agentDir: string): AgentSettings => {
-  const path = join(agentDir, "extensions", "agents", "config.json");
+  const path = join(agentDir, "agents.json");
   try {
     return parseAgentSettings(JSON.parse(readFileSync(path, "utf8")));
   } catch (error) {

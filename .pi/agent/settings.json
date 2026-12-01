@@ -48,10 +48,10 @@
       "write": "persistent",
       "todo": "hidden",
       "thinking": "inline-until-done",
-      "ask_user_question": "inline",
+      "ask_user_question": "persistent",
       "web_search": "inline-until-done",
       "bash": "inline-until-done",
-      "codemode": "inline"
+      "codemode": "inline-until-done"
     },
     "diffLines": 8
   },

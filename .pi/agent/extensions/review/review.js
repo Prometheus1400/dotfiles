@@ -29,9 +29,10 @@ const tag = (text, style = '') => `<span class="tag ${style}">${esc(text)}</span
 const tabs = (items, current, action) => items.map(([id, label, symbol]) => button(action, label, symbol, '', `data-value="${id}" aria-pressed="${id === current}"`)).join('');
 const where = a => a.kind === 'file' ? `${a.path} · file` : `${a.path} · ${a.kind === 'diff' ? `${a.side} ` : ''}L${a.start}${a.end === a.start ? '' : `–${a.end}`}`;
 const capability = location.hash.slice(1);
-const sessionFetch = createSessionFetch(capability);
+const sessionFetch = createSessionFetch(capability, { epoch: document.querySelector('meta[name=pi-session]')?.content });
 $('context-link').hash = capability;
 $('context-link').search = location.search;
+$('code-link').hash = $('markdown-link').hash = capability;
 // The query is `?<launch folder>[&ws=<worktree>][&md=<doc>]`, so a reload or a shared link reopens the same view.
 const [dirPart = '', ...viewParts] = location.search.slice(1).split('&');
 const dir = decodeURIComponent(dirPart);
@@ -80,7 +81,14 @@ const viewed = () => state.visited.get(state.current?.key) ?? new Set();
 const selectedPath = () => data()?.mode === 'markdown' ? data().path : activeFile()?.path;
 const pendingMessage = () => state.messages.find(m => m.state === 'queued' || m.state === 'running');
 const codeMode = () => state.mode === 'code';
-const filePaths = () => codeMode() ? data()?.files?.map(f => f.path) ?? [] : state.docs;
+const changedPaths = new WeakMap();
+const filePaths = () => {
+  const snap = data();
+  if (!codeMode()) return state.docs;
+  if (!snap?.files) return [];
+  if (!changedPaths.has(snap)) changedPaths.set(snap, snap.files.map(f => f.path));
+  return changedPaths.get(snap);
+};
 const currentPath = () => codeMode() ? state.file : state.path;
 const folderKey = path => JSON.stringify([state.workspace?.id, state.mode, path]);
 function connected(text, live) { $('connection').textContent = text; $('signal').dataset.connected = String(live); }
@@ -113,12 +121,15 @@ function renderToolbar() {
     ${button('rescan', '', 'refresh', 'icon-btn', 'aria-label="Rescan worktrees" title="Rescan worktrees"')}
     ${state.mode === 'code' ? `<label class="control">${icon('layers')}<select id="source" aria-label="Change source">${[['unstaged','Unstaged changes'],['commit','Commit'],['pr','Pull request']].map(([id,label]) => opt(id,label,state.source)).join('')}</select></label>` : ''}
     ${state.mode === 'code' && state.source !== 'unstaged' ? `<form id="ref-form" class="row"><input class="ref" aria-label="${state.source === 'pr' ? 'Pull request number' : 'Commit ref'}" ${state.source === 'pr' ? 'inputmode="numeric" pattern="[1-9][0-9]*" required' : ''} id="ref" maxlength="180" value="${esc(state.refs[state.source])}" placeholder="${state.source === 'pr' ? 'PR number' : 'HEAD'}"><button class="btn" type="submit">Load</button></form>` : ''}`;
-  $('modes').hidden = !w;
-  $('modes').innerHTML = tabs([['code','Code','diff'], ['markdown','Markdown','doc']], state.mode, 'mode');
-  if (w && !w.git) $('modes').querySelector('[data-value=code]').disabled = true;
+  $('code-link').hidden = !!w && !w.git;
+  for (const [link, mode] of [[$('code-link'), 'code'], [$('markdown-link'), 'markdown']]) {
+    if (state.mode === mode) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
+  }
 }
 $('navigation-controls').innerHTML = `${button('toggle-files','Files','panel','btn','aria-controls="files-panel"')}${button('find-file','Find file','search','btn','title="Find file (Ctrl/⌘+K or /)" aria-keyshortcuts="Control+K Meta+K /"')}${button('toggle-rail','Review','rail','btn','aria-controls="rail-panel"')}`;
 $('appearance-control').innerHTML = button('appearance','','sun','icon-btn','aria-label="Appearance" title="Appearance"');
+$('files-edge').innerHTML = icon('panel');
+$('rail-edge').innerHTML = icon('rail');
 function syncFilePanel() {
   const hidden = preferences.filesHidden === true;
   $('layout').toggleAttribute('data-files-hidden', hidden);
@@ -126,6 +137,7 @@ function syncFilePanel() {
   const toggle = $('navigation-controls').querySelector('[data-act=toggle-files]');
   toggle.setAttribute('aria-expanded', String(!hidden));
   toggle.title = hidden ? 'Show file panel' : 'Hide file panel';
+  $('files-edge').hidden = !hidden;
 }
 syncFilePanel();
 // The draft count stays on the toggle so collapsing the panel doesn't hide pending drafts.
@@ -136,6 +148,7 @@ function syncRailPanel() {
   const toggle = $('navigation-controls').querySelector('[data-act=toggle-rail]');
   toggle.setAttribute('aria-expanded', String(!hidden));
   toggle.title = hidden ? 'Show review panel' : 'Hide review panel';
+  $('rail-edge').hidden = !hidden;
   toggle.innerHTML = `${icon('rail')}Review${count ? ` ${tag(String(count), 'amber')}` : ''}`;
 }
 syncRailPanel();
@@ -143,6 +156,9 @@ function pathLabel(path, withDir) {
   const {dir, name} = fileInfo(path);
   return `<span class="file-label"><span>${esc(name)}</span>${withDir && dir ? `<small>${esc(dir)}</small>` : ''}</span>`;
 }
+let fillFolder = () => {};
+let lastTree = { paths: null, tree: null };
+const treeFor = paths => lastTree.paths === paths ? lastTree.tree : (lastTree = { paths, tree: fileTree(paths) }).tree;
 function renderSidebar() {
   const w = state.workspace, paths = filePaths(), current = currentPath();
   const scroll = $('files')?.scrollTop ?? 0;
@@ -152,12 +168,20 @@ function renderSidebar() {
   const list = preferences.fileView === 'list';
   drafts().forEach(d => counts.set(d.anchor.path, (counts.get(d.anchor.path) ?? 0) + 1));
   const file = (path, withDir) => `<button type="button" class="file-row" data-act="file" data-value="${esc(path)}" aria-current="${current === path}" title="${esc(path)}">${icon('doc')}${pathLabel(path, withDir)}${counts.has(path) ? `<span class="count" title="Draft comments">${counts.get(path)}</span>` : codeMode() && seen.has(path) ? `<span class="check" title="Viewed">${icon('check')}</span>` : ''}</button>`;
+  // Collapsed folders render their contents when first opened, so large trees stay cheap to draw.
   const grouped = (node, depth) => [...node.folders.values()].map(folder => {
     const expanded = folderStates.get(folderKey(folder.path)) ?? (depth === 0 || current?.startsWith(folder.path));
-    return `<details ${expanded ? 'open' : ''}><summary data-act="folder" data-value="${esc(folder.path)}" title="${esc(folder.path)}">${icon('chevron')}${icon('folder')}<span>${esc(folder.name)}</span></summary><div class="folder-items">${grouped(folder, depth + 1)}</div></details>`;
+    return `<details ${expanded ? 'open' : ''}><summary data-act="folder" data-value="${esc(folder.path)}" data-depth="${depth}" title="${esc(folder.path)}">${icon('chevron')}${icon('folder')}<span>${esc(folder.name)}</span></summary><div class="folder-items" ${expanded ? '' : 'data-lazy'}>${expanded ? grouped(folder, depth + 1) : ''}</div></details>`;
   }).join('') + node.files.map(({path}) => file(path, false)).join('');
-  const rows = list ? paths.map(path => file(path, true)).join('') : grouped(fileTree(paths), 0);
-  $('sidebar').innerHTML = `<div class="file-panel-head"><div class="label">${codeMode() ? 'Changed files' : 'Documents'} · ${paths.length}</div><div class="tabs" aria-label="File navigator view">${tabs([['tree','Tree',null], ['list','List',null]], list ? 'list' : 'tree', 'file-view')}</div></div>
+  const tree = list ? undefined : treeFor(paths);
+  fillFolder = (path, depth, items) => {
+    let node = tree;
+    for (const part of path.split('/').slice(0, -1)) node = node?.folders.get(part);
+    if (node) items.innerHTML = grouped(node, depth + 1);
+    items.removeAttribute('data-lazy');
+  };
+  const rows = list ? paths.map(path => file(path, true)).join('') : grouped(tree, 0);
+  $('sidebar').innerHTML = `<div class="file-panel-head"><div class="label-row">${button('toggle-files','','panel','icon-btn','aria-label="Hide file panel" title="Hide file panel" aria-controls="files-panel" aria-expanded="true"')}<div class="label">${codeMode() ? 'Changed files' : 'Documents'} · ${paths.length}</div></div><div class="tabs" aria-label="File navigator view">${tabs([['tree','Tree',null], ['list','List',null]], list ? 'list' : 'tree', 'file-view')}</div></div>
     <nav class="file-nav" id="files" aria-label="Files">${rows || '<span class="hint">No files to show</span>'}</nav>
     <div class="sidebar-note"><strong>${w?.git ? 'Worktree' : 'Folder'}</strong><br>${esc(w?.root)}${codeMode() && data() ? `<br>${seen.size} of ${paths.length} viewed` : ''}</div>`;
   $('files').scrollTop = scroll;
@@ -168,7 +192,7 @@ function renderRail() {
   const message = state.messages.at(-1);
   const busy = !!pendingMessage();
   syncRailPanel();
-  $('rail').innerHTML = `<div class="rail-head"><h2>Review to Pi</h2>${tag(`${count} ${count === 1 ? 'draft' : 'drafts'}`, count ? 'amber' : '')}</div>
+  $('rail').innerHTML = `<div class="rail-head"><h2>Review to Pi</h2>${tag(`${count} ${count === 1 ? 'draft' : 'drafts'}`, count ? 'amber' : '')}${button('toggle-rail','','rail','icon-btn','aria-label="Hide review panel" title="Hide review panel" aria-controls="rail-panel" aria-expanded="true"')}</div>
     <p class="hint">Drafts stay in this Pi session. Nothing is posted to GitHub.</p>
     ${stale ? `<div class="snap-alert">${stale} ${stale === 1 ? 'draft needs' : 'drafts need'} reattaching or removing before sending.</div>` : ''}
     <div class="thread-list">${drafts().map(d => `<div class="thread-summary"><button type="button" class="thread-item" data-act="jump" data-value="${d.id}"><span class="thread-title"><strong>${esc(where(d.anchor))}</strong>${tag(d.stale ? 'Stale' : 'Draft', d.stale ? 'stale' : 'amber')}</span><span class="thread-body">${esc(d.body)}</span></button>
@@ -281,46 +305,110 @@ function reconcile(d) {
   const quote = quoteFor(d.anchor);
   return quote !== undefined && quote === d.quote && quote.length < 4000 ? { ...d, snapshot: data().id } : { ...d, stale: true };
 }
-async function load({ refresh = false, documents = false } = {}) {
+// `keep` leaves the current view on screen, dimmed and inert, until the next one is ready.
+async function load({ refresh = false, documents = false, keep = refresh } = {}) {
   if (state.pending) return;
   controller?.abort();
   controller = new AbortController();
   const { signal } = controller;
   const previous = state.current?.data.id;
+  const kept = keep && !!state.current;
   state.current = null;
   state.error = '';
   state.loading = true;
   state.reattach = null;
   resetSelection();
-  render();
+  if (kept) busy(true); else render();
   const w = state.workspace;
   if (!w) return;
   try {
+    // A remembered document loads alongside the document list instead of after it.
+    const fetchSnapshot = target => (!refresh && takePrefetch(w, target)) || api('snapshot', {workspace:w.id, target, cached:!refresh}, signal);
+    const early = state.mode === 'markdown' && state.path && (documents || refresh) ? Object.assign(fetchSnapshot(currentTarget()), {path: state.path}) : undefined;
+    early?.catch(() => {});
     if (state.mode === 'markdown' && (documents || refresh)) {
       state.docs = await api('documents', {workspace:w.id, fresh:!!refresh}, signal);
       if (signal.aborted) return;
       if (!state.docs.includes(state.path)) state.path = state.docs[0] ?? null;
     }
     syncView();
-    const target = state.mode === 'code' ? { mode: 'code', source: state.source, ref: state.refs[state.source] ?? '' } : { mode: 'markdown', path: state.path };
-    if (target.mode === 'markdown' ? !target.path : target.source === 'pr' && !target.ref) return;
-    const result = await api('snapshot', {workspace:w.id, target}, signal);
+    const target = currentTarget();
+    if (!target) return;
+    const result = await (early && state.path === early.path ? early : fetchSnapshot(target));
     if (signal.aborted) return;
     state.current = result;
     const snap = result.data;
     if (snap.mode === 'code' && !snap.files.some(f => f.path === state.file)) state.file = snap.files[0]?.path;
     result.drafts = result.drafts.map(reconcile);
     if (refresh) toast(previous === snap.id ? 'Snapshot is up to date.' : 'Snapshot refreshed.');
+    // A remembered snapshot shows at once; confirm it against the worktree right after.
+    if (result.cached) queueMicrotask(() => void sync());
   } catch (error) {
     if (!signal.aborted) state.error = error.message;
   } finally {
     if (!signal.aborted) {
       state.loading = false;
+      busy(false);
       render();
       $('finder')?.dispatchEvent(new Event('input'));
     }
   }
 }
+function busy(on) {
+  $('main').inert = on;
+  if (on) $('main').setAttribute('aria-busy', 'true'); else $('main').removeAttribute('aria-busy');
+}
+// Hovering a document starts loading it, so the click usually finds it ready.
+const prefetched = new Map();
+const prefetchKey = (w, target) => target.mode === 'markdown' ? `${w.id}\0${target.path}` : undefined;
+function prefetch(path) {
+  const w = state.workspace, target = { mode: 'markdown', path };
+  const key = prefetchKey(w, target);
+  if (!w || codeMode() || path === state.path || prefetched.has(key)) return;
+  const request = api('snapshot', {workspace:w.id, target, cached:true});
+  request.catch(() => prefetched.delete(key));
+  prefetched.set(key, request);
+  if (prefetched.size > 6) prefetched.delete(prefetched.keys().next().value);
+  setTimeout(() => { if (prefetched.get(key) === request) prefetched.delete(key); }, 15_000);
+}
+function takePrefetch(w, target) {
+  const key = prefetchKey(w, target), request = key && prefetched.get(key);
+  if (request) prefetched.delete(key);
+  return request;
+}
+$('sidebar').addEventListener('pointerover', e => {
+  const row = e.target.closest?.('.file-row[data-act=file]');
+  if (row) prefetch(row.dataset.value);
+});
+function currentTarget() {
+  const target = state.mode === 'code' ? { mode: 'code', source: state.source, ref: state.refs[state.source] ?? '' } : { mode: 'markdown', path: state.path };
+  return (target.mode === 'markdown' ? !target.path : target.source === 'pr' && !target.ref) ? undefined : target;
+}
+// Unstaged changes and Markdown follow the worktree; commits and PRs update when Pi finishes a message.
+const followsWorktree = () => state.mode === 'markdown' || state.source === 'unstaged';
+let syncing = false;
+const userBusy = () => state.loading || state.pending || state.reattach || state.selection || $('dialog').open || !!getSelection()?.toString();
+async function sync() {
+  const current = state.current, w = state.workspace, target = currentTarget();
+  if (syncing || !current || !w || !target || document.hidden || userBusy()) return;
+  syncing = true;
+  try {
+    const result = await api('snapshot', {workspace:w.id, target, known:current.data.id});
+    if (state.current !== current || result.unchanged || result.data.id === current.data.id || userBusy()) return;
+    const snap = result.data;
+    if (snap.mode === 'code' && !snap.files.some(f => f.path === state.file)) state.file = snap.files[0]?.path;
+    const before = current.drafts.filter(d => d.stale).length;
+    state.current = result;
+    result.drafts = result.drafts.map(reconcile);
+    const stale = state.current.drafts.filter(d => d.stale).length;
+    render();
+    if (stale > before) toast(`${stale} ${stale === 1 ? 'draft needs' : 'drafts need'} reattaching after the file changed.`);
+  } catch {
+    // A later tick or Refresh retries; the connection status reports outages.
+  } finally { syncing = false; }
+}
+setInterval(() => { if (followsWorktree()) void sync(); }, 3000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void sync(); });
 function fileAnchor() { return { kind: 'file', path: selectedPath() }; }
 function mdAnchor(index, selection = '') {
   const block = data().blocks[index];
@@ -359,7 +447,11 @@ function openFile(path) {
     folderStates.set(folderKey(folder), true);
   }
   if (codeMode()) { state.file = path; render(); }
-  else if (state.path !== path || !data()) { state.path = path; void load(); }
+  else if (state.path !== path || !data()) {
+    state.path = path;
+    for (const row of $('sidebar').querySelectorAll('.file-row[aria-current]')) row.setAttribute('aria-current', String(row.dataset.value === path));
+    void load({keep:true});
+  }
   else renderSidebar();
 }
 function openFinder() {
@@ -558,6 +650,9 @@ function syncView() {
   const search = `?${[dirPart, ...view].join('&')}`;
   if (search !== location.search) history.replaceState(history.state, '', `${search}${location.hash}`);
   $('context-link').search = search;
+  const named = view.filter(part => part.startsWith('ws='));
+  $('code-link').search = `?${[dirPart, ...named, 'view=code'].join('&')}`;
+  $('markdown-link').search = `?${[dirPart, ...named, `md=${encodeURIComponent(path ?? '').replaceAll('%2F', '/')}`].join('&')}`;
 }
 function setWorkspace(w, view = savedViews()[w.id]) {
   state.workspace = w;
@@ -567,6 +662,15 @@ function setWorkspace(w, view = savedViews()[w.id]) {
   renderToolbar();
   void load({documents:true});
 }
+// Code and Markdown are pages of the dashboard that switch in place; modified clicks still open a new tab.
+for (const [id, mode] of [['code-link', 'code'], ['markdown-link', 'markdown']]) $(id).addEventListener('click', e => {
+  if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  if (state.pending || state.mode === mode || !state.workspace) return;
+  state.mode = mode;
+  renderToolbar();
+  void load({documents:true});
+});
 document.addEventListener('change', e => {
   if (e.target.id === 'wrap-lines') {
     savePreference('wrapLines', e.target.checked);
@@ -607,6 +711,8 @@ document.addEventListener('click', async e => {
     const details = btn.parentElement;
     details.open = !details.open;
     folderStates.set(folderKey(value), details.open);
+    const items = details.querySelector(':scope > .folder-items');
+    if (details.open && items.hasAttribute('data-lazy')) fillFolder(value, Number(btn.dataset.depth), items);
     return;
   }
   if (act === 'rescan') {
@@ -616,7 +722,6 @@ document.addEventListener('click', async e => {
     } catch (error) { toast(error.message); }
     return;
   }
-  if (act === 'mode') { state.mode = value; renderToolbar(); void load({documents:true}); $('modes').querySelector('[aria-pressed=true]').focus(); return; }
   if (act === 'refresh') { void load({refresh:true}); return; }
   if (act === 'messages') { modal('Conversation in Pi', '<div id="conversation"></div>'); paintMessages(); return; }
   if (act === 'file') {
@@ -647,21 +752,44 @@ async function poll() {
   try {
     const messages = await api('messages');
     if (JSON.stringify(messages) !== JSON.stringify(state.messages)) {
+      const finished = messages.some(m => (m.state === 'answered' || m.state === 'failed') && state.messages.find(o => o.id === m.id)?.state !== m.state);
       state.messages = messages;
+      if (finished) void sync();
       renderRail(); paintMessages();
     }
     connected(pendingMessage() ? `Pi session · ${pendingMessage().state}` : 'Pi session connected', true);
   } catch { connected('Pi session disconnected', false); }
   setTimeout(poll, pendingMessage() ? 1000 : 3000);
 }
+// The worktree list and appearance defaults from this tab's last visit, so a reload or a return from
+// Context starts loading the view without waiting for them; the fresh copies replace them when they arrive.
+const bootKey = 'pi-dashboard.boot';
+function rememberedBoot() {
+  try { const value = JSON.parse(sessionStorage.getItem(bootKey) ?? 'null'); return Array.isArray(value?.workspaces) && value.workspaces.length ? value : undefined; } catch { return undefined; }
+}
+function openLinkedView() {
+  // A view in the URL wins over the remembered one for its worktree.
+  const named = linkedView.get('ws'), linked = named === null ? state.workspaces[0] : state.workspaces.find(w => w.name === named);
+  const fromUrl = linked && (linkedView.has('md') ? { mode: 'markdown', path: linkedView.get('md') || null } : named !== null || linkedView.get('view') === 'code' ? { mode: 'code' } : undefined);
+  if (linked && fromUrl) setWorkspace(linked, fromUrl); else setWorkspace(state.workspaces[0]);
+}
+let started = false;
 async function start() {
-  try {
-    [state.workspaces, appearanceDefaults] = await Promise.all([api('workspaces'), api('appearance')]);
+  const remembered = started ? undefined : rememberedBoot();
+  started = true;
+  if (remembered) {
+    state.workspaces = remembered.workspaces; appearanceDefaults = remembered.appearance ?? {};
     applyAppearance();
-    // A view in the URL wins over the remembered one for its worktree.
-    const named = linkedView.get('ws'), linked = named === null ? state.workspaces[0] : state.workspaces.find(w => w.name === named);
-    const fromUrl = linked && (linkedView.has('md') ? { mode: 'markdown', path: linkedView.get('md') || null } : named !== null ? { mode: 'code' } : undefined);
-    if (linked && fromUrl) setWorkspace(linked, fromUrl); else setWorkspace(state.workspaces[0]);
+    openLinkedView();
+  }
+  try {
+    const [workspaces, defaults] = await Promise.all([api('workspaces'), api('appearance')]);
+    try { sessionStorage.setItem(bootKey, JSON.stringify({ workspaces, appearance: defaults })); } catch {}
+    appearanceDefaults = defaults;
+    applyAppearance();
+    const current = remembered && workspaces.find(w => w.id === state.workspace?.id);
+    state.workspaces = workspaces;
+    if (current) { state.workspace = current; renderToolbar(); } else openLinkedView();
     void poll();
   } catch (error) {
     connected('Not connected', false);

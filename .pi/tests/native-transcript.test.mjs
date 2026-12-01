@@ -4,7 +4,6 @@ import { InteractiveMode, UserMessageComponent, getMarkdownTheme, initTheme } fr
 import { Container, Text, resetCapabilitiesCache, setCapabilities, stripTerminalSequences } from '@earendil-works/pi-tui';
 import { mountTranscriptImages } from '../agent/extensions/image-chips/transcript.ts';
 import { registerTranscriptDecoration } from '../agent/extensions/native-transcript/insertion.ts';
-import { mountTranscriptStamps } from '../agent/extensions/transcript-stamp/layout.ts';
 
 const noop = () => {};
 const rows = (component) => component.render(48).map(stripTerminalSequences);
@@ -23,6 +22,7 @@ function makeChat(getShowImages = () => false) {
       getShowImages,
       getImageWidthCells: () => 32,
       getNotices: () => ({}),
+      getShowCacheMissNotices: () => false,
     } } },
     editor: { addToHistory: (text) => history.push(text) },
     footer: { invalidate: noop },
@@ -95,41 +95,24 @@ test('a failing decorator does not prevent native insertion or other decorations
   assert.throws(() => chat.addMessageToChat(message), /native failed/);
 });
 
-for (const first of ['images', 'stamps']) {
-  test(`native image and stamp decorators work alone after unloading ${first} first`, (t) => {
-    initTheme('dark', false);
-    const original = InteractiveMode.prototype.addMessageToChat;
-    const mount = {
-      images: () => mountTranscriptImages(paint),
-      stamps: () => mountTranscriptStamps(paint, String),
-    };
-    const offFirst = mount[first]();
-    t.after(offFirst);
-    const shared = InteractiveMode.prototype.addMessageToChat;
-    const offSecond = mount[first === 'images' ? 'stamps' : 'images']();
-    t.after(offSecond);
-    assert.equal(InteractiveMode.prototype.addMessageToChat, shared);
-    const { chat } = makeChat();
-    chat.addMessageToChat(imageOnly);
-    const [native, preview] = chat.chatContainer.children;
-    assert.ok(native instanceof UserMessageComponent);
-    const stamped = rows(native);
-    assert.match(stamped.join('\n'), /\[Image 1\]/);
-    assert.match(stamped.at(-1), /1234 $/);
-    assert.deepEqual(rows(preview), []);
+test('the native image decorator restores Pi after unloading', (t) => {
+  initTheme('dark', false);
+  const original = InteractiveMode.prototype.addMessageToChat;
+  const off = mountTranscriptImages(paint);
+  t.after(off);
+  const { chat } = makeChat();
+  chat.addMessageToChat(imageOnly);
+  const [native, preview] = chat.chatContainer.children;
+  assert.ok(native instanceof UserMessageComponent);
+  assert.match(rows(native).join('\n'), /\[Image 1\]/);
+  assert.deepEqual(rows(preview), []);
 
-    chat.chatContainer.clear();
-    offFirst();
-    assert.equal(InteractiveMode.prototype.addMessageToChat, shared);
-    chat.addMessageToChat(imageOnly);
-    assert.equal(chat.chatContainer.children.length, first === 'images' ? 0 : 2);
-    assert.doesNotMatch(rows(chat.chatContainer).join('\n'), /1234/);
-    chat.addMessageToChat({ role: 'user', content: 'Plain text', timestamp: 1234 });
-    assert.equal(rows(chat.chatContainer).join('\n').includes('1234'), first === 'images');
-    offSecond();
-    assert.equal(InteractiveMode.prototype.addMessageToChat, original);
-  });
-}
+  chat.chatContainer.clear();
+  off();
+  assert.equal(InteractiveMode.prototype.addMessageToChat, original);
+  chat.addMessageToChat(imageOnly);
+  assert.equal(chat.chatContainer.children.length, 0);
+});
 
 test('live and replayed user attachments render previews with nonduplicated fallbacks', async (t) => {
   initTheme('dark', false);

@@ -1,8 +1,9 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { isKeyRelease, matchesKey, truncateToWidth, visibleWidth, type TUI } from "@earendil-works/pi-tui";
+import { isKeyRelease, isKeyRepeat, matchesKey, truncateToWidth, visibleWidth, type TUI } from "@earendil-works/pi-tui";
 import { stripVTControlCharacters } from "node:util";
 import { CHANGED, COLLECT, type CollectProviders, type DockProvider, type DockRow } from "./api.ts";
 import { getComposer, getFocus, type Composer } from "../composer/focus.ts";
+import { showToast } from "../toast/api.ts";
 
 const SEP = " · ";
 const clean = (text: string) => stripVTControlCharacters(text).replace(/[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, " ").replace(/\s+/gu, " ").trim();
@@ -80,6 +81,22 @@ const mount = (pi: ExtensionAPI, ctx: ExtensionContext) => {
     let composer: Composer | undefined;
     let expanded = false;
     let inspecting = false;
+    const killing = new Set<string>();
+    const kill = async ({ key, row, provider }: Row) => {
+      if (killing.has(key)) return;
+      killing.add(key);
+      const label = clean(row.label) || clean(provider.singular);
+      const notify = (message: string, tone: "warning" | "error") => {
+        if (mounted) showToast(pi.events, { title: "Work Dock", key: "work-dock:kill", message, tone });
+      };
+      try {
+        if (!provider.kill || await provider.kill(row.id, ctx) === false) notify(`Kill is not available for ${label}.`, "warning");
+      } catch (error) {
+        notify(`Could not kill ${label}: ${clean(error instanceof Error ? error.message : String(error))}`, "error");
+      } finally {
+        killing.delete(key);
+      }
+    };
     const canOpen = () => {
       const current = getComposer(tui);
       return !!current && ctx.ui.getEditorText() === "" && current.getText() === "" &&
@@ -119,6 +136,10 @@ const mount = (pi: ExtensionAPI, ctx: ExtensionContext) => {
         if (matchesKey(data, "up")) selected = Math.max(0, selected - 1);
         else if (matchesKey(data, "down")) selected = Math.min(rows.length - 1, selected + 1);
         else if (matchesKey(data, "enter")) { const row = rows[selected]; if (row) void inspect(row); }
+        else if (matchesKey(data, "x")) {
+          const row = rows[selected];
+          if (expanded && !inspecting && !isKeyRepeat(data) && row) void kill(row);
+        }
         else if (matchesKey(data, "escape")) close();
         else if (matchesKey(data, "ctrl+c") || matchesKey(data, "ctrl+d")) {
           const editor = composer;
@@ -152,7 +173,7 @@ const mount = (pi: ExtensionAPI, ctx: ExtensionContext) => {
         });
         const inspectHint = rows[selected]?.provider.inspect ? " · Enter inspect" : "";
         const scroll = rows.length > limit ? `${selected + 1}/${rows.length} · ` : "";
-        return [theme.fg("text", "main"), ...lines, theme.fg("dim", `${scroll}↑↓ select${inspectHint} · Esc back`)]
+        return [theme.fg("text", "main"), ...lines, theme.fg("dim", `${scroll}↑↓ select${inspectHint} · x kill · Esc back`)]
           .map((line) => truncateToWidth(line, width));
       },
     };

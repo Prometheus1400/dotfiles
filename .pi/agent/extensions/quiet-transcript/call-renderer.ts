@@ -77,6 +77,7 @@ const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim();
 const OUTPUT_ROWS = 12;
 const READ_PREVIEW_ROWS = 3;
 const HIGHLIGHT_ROWS = 6;
+const SHORT_OUTPUT_ROWS = 5;
 const outputRail = (th: Theme, last: boolean): string => th.fg("borderMuted", last ? "╰ " : "│ ");
 
 const sep = (th: Theme): string => th.fg("borderMuted", " · ");
@@ -122,16 +123,17 @@ export const createCallRenderer = (
   const levelOf = (name: string) => toolLevel(config, name);
   const showsLiveBlock = (c: Call): boolean => {
     const level = levelOf(c.name);
-    return level === "inline" || (level === "inline-until-done" && (isActive(c) || transcript.isLatest(c.id)));
+    return level === "inline" ||
+      (level === "inline-until-done" && (isActive(c) || transcript.isRecent(c.id, config.inlineKeep)));
   };
 
-  // Standalone live blocks split the compact runs on either side.
-  const liveGroups = (ids: readonly string[]): string[][] => {
+  // Standalone blocks split the compact runs on either side.
+  const splitGroups = (ids: readonly string[], isBlock: (c: Call) => boolean): string[][] => {
     const out: string[][] = [];
     let run: string[] | undefined;
     for (const id of ids) {
       const call = transcript.getCall(id);
-      if (call && showsLiveBlock(call)) {
+      if (call && isBlock(call)) {
         out.push([id]);
         run = undefined;
       } else {
@@ -405,6 +407,34 @@ export const createCallRenderer = (
     return withRight(d, title + args + tail, right);
   };
 
+  // A shell call's header shows the whole command, wrapped under where it starts.
+  // Outside Expanded the command shows at most COMMAND_ROWS rows. The rail runs down the continuation rows and ends
+  // on the last one when no output follows.
+  const COMMAND_ROWS = 2;
+  const wrappedCommandHeader = (d: Draw, c: Call, indent: string, full: boolean, more: boolean): string[] => {
+    const { th } = d;
+    const title = `${indent}${leadFor(th, c)} ${toolTitle(th, c)}  `;
+    const meta = metaOf(c);
+    const tail = meta ? th.fg("error", `  · ${meta}`) : "";
+    const right = rightOf(th, c);
+    const command = stripTerminalSequences(str(c.args.command) ?? "").trim().replaceAll("\t", "  ");
+    const room = leftRoom(d, right) - visibleWidth(d.pad + title);
+    if (!command || room < 8) return [callHeader(d, c, indent)];
+    const wrapped = command.split("\n").flatMap((line) => wrapTextWithAnsi(highlight(line, "bash"), room));
+    const rows = full || wrapped.length <= COMMAND_ROWS ? wrapped : wrapped.slice(0, COMMAND_ROWS);
+    if (rows.length < wrapped.length) rows[rows.length - 1] = truncateToWidth(rows.at(-1)!, room - 2, "") + th.fg("dim", " …");
+    const align = " ".repeat(Math.max(0, visibleWidth(title) - visibleWidth(indent) - 2));
+    const lines = rows.map((row, i) => {
+      const last = i === rows.length - 1;
+      const text = row + (last ? tail : "");
+      return i === 0
+        ? withRight(d, title + text, right)
+        : fit(d, `${indent}${outputRail(th, last && !more)}${align}${text}`);
+    });
+    // In Expanded a blank rail row separates a multi-row command from its output, as for codemode.
+    return full && rows.length > 1 && more ? [...lines, fit(d, `${indent}${outputRail(th, false)}`)] : lines;
+  };
+
   const summaryTitle = (th: Theme, icon: string, label?: string): string =>
     th.fg("muted", label ? `${icon} ${label}` : icon);
 
@@ -616,8 +646,11 @@ export const createCallRenderer = (
     const output = view === "highlights" && body.length && c.status !== "fail" ? "" : stripTerminalSequences(c.output).trimEnd().replaceAll("\t", "  ");
     const room = Math.max(1, d.width - visibleWidth(d.pad + indent) - 2);
     const lines = output ? wrapTextWithAnsi(output, room) : [];
-    const cap = maxRows ?? (kindOf(c.name) === "read" && c.status !== "fail" ? READ_PREVIEW_ROWS : OUTPUT_ROWS);
-    const tail = full ? lines : lines.slice(-cap);
+    const kind = kindOf(c.name);
+    const cap = maxRows ?? (kind === "read" && c.status !== "fail" ? READ_PREVIEW_ROWS
+      : kind === "bash" || kind === "codemode" ? SHORT_OUTPUT_ROWS : OUTPUT_ROWS);
+    // Expanded bash shows the whole command and the tail of its output.
+    const tail = full && kind !== "bash" ? lines : lines.slice(-(full ? OUTPUT_ROWS : cap));
     const hidden = lines.length - tail.length;
     // A blank rail row separates the body from the output.
     const rest = tail.length || hidden > 0;
@@ -625,7 +658,9 @@ export const createCallRenderer = (
       fit(d, `${indent}${outputRail(th, i === all.length - 1 && !rest)}${l}`));
     return [
       // The body draws the call itself, so the header skips its one-line summary.
-      callHeader(d, c, indent, !body.length),
+      ...(kind === "bash" && !body.length
+        ? wrappedCommandHeader(d, c, indent, full, tail.length > 0)
+        : [callHeader(d, c, indent, !body.length)]),
       ...bodyRows,
       ...(hidden > 0 ? [fit(d, `${indent}${outputRail(th, false)}${th.fg("dim", `… ${hidden} earlier lines`)}`)] : []),
       ...tail.map((l, i) => fit(d, `${indent}${outputRail(th, i === tail.length - 1)}${th.fg(c.status === "fail" ? "error" : "muted", l)}`)),
@@ -870,7 +905,7 @@ export const createCallRenderer = (
     }
 
     if (showsLiveBlock(self)) return standalone();
-    const run = liveGroups(ids).find((g) => g.includes(id)) ?? [id];
+    const run = splitGroups(ids, showsLiveBlock).find((g) => g.includes(id)) ?? [id];
     if (run[0] !== id) return [];
     return runLines(d, getCalls(run), view);
   };

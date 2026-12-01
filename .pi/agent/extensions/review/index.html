@@ -7,6 +7,9 @@
   <link rel="stylesheet" href="/review.css">
   <link rel="stylesheet" href="/themes.css">
   <link rel="stylesheet" href="/context.css">
+  <link rel="modulepreload" href="/appearance.js">
+  <link rel="modulepreload" href="/session.js">
+  <link rel="modulepreload" href="/navigation.js">
   <script type="module" src="/review.js"></script>
 </head>
 <body>
@@ -14,16 +17,18 @@
   <div class="brand"><span class="mark" aria-hidden="true">π</span> Pi Dashboard</div>
   <div class="top-actions"><div class="status"><span class="dot" id="signal" aria-hidden="true"></span><span id="connection">Connecting to Pi…</span></div><div class="row" id="appearance-control"></div></div>
 </header>
-<nav class="dashboard-nav" aria-label="Dashboard pages"><a id="context-link" href="/context">Context</a><a href="/" aria-current="page">Review</a></nav>
+<nav class="dashboard-nav" aria-label="Dashboard pages"><a id="context-link" href="/context">Context</a><a id="code-link" href="/">Code</a><a id="markdown-link" href="/">Markdown</a></nav>
 <section class="toolbar" aria-label="Review target">
   <div class="target" id="target"></div>
-  <div class="toolbar-actions"><nav class="tabs" aria-label="Review mode" id="modes" hidden></nav><div class="row" id="navigation-controls"></div></div>
+  <div class="toolbar-actions"><div class="row" id="navigation-controls"></div></div>
 </section>
 <div class="layout" id="layout">
   <aside class="sidebar" id="files-panel" aria-label="File navigation"><div class="sidebar-inner" id="sidebar"></div></aside>
   <main id="main" tabindex="-1"><p class="hint">Loading worktrees…</p></main>
   <aside class="rail" id="rail-panel" aria-label="Review comments"><div class="rail-inner" id="rail"></div></aside>
 </div>
+<button type="button" class="edge-tab edge-files" id="files-edge" data-act="toggle-files" aria-label="Show file panel" title="Show file panel" aria-controls="files-panel" hidden></button>
+<button type="button" class="edge-tab edge-rail" id="rail-edge" data-act="toggle-rail" aria-label="Show review panel" title="Show review panel" aria-controls="rail-panel" hidden></button>
 <div id="selection"></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <dialog id="dialog"></dialog>

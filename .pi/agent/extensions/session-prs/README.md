@@ -1,6 +1,6 @@
 # Session PRs
 
-Tracks pull requests for a Pi session through a `pr` tool the agent calls, shows them in a quiet widget, and tells the agent when one needs attention. Rows look like `PR · owner/repo#42 ↗ · open · CI passed · Title`. On narrow terminals the title and secondary details give way to the clickable PR number.
+Tracks pull requests for a Pi session through a `pr` tool the agent calls, shows them in a quiet widget, and tells the agent when one needs attention. Rows look like `PR · owner/repo#42 ↗ · open · CI passed · approved · Title`. When GitHub reports a review decision, the row shows `approved`, `review required`, or `changes requested`. On narrow terminals the title and secondary details give way to the clickable PR number.
 
 ## `pr` tool
 
@@ -14,11 +14,9 @@ The tool description and prompt guidelines tell the agent to track right after c
 
 ## Status messages
 
-Open PRs (and PRs of unknown state) are polled once a minute in the terminal, on session start, and when navigating `/tree`. Merged and closed PRs are not polled. A `session-prs.status.v1` message is queued for the next turn (it never starts a turn on its own) when:
+Open PRs (and PRs of unknown state) are polled once a minute in the terminal, on session start, and when navigating `/tree`. Merged and closed PRs are not polled. A `session-prs.status.v1` message is queued for the next turn (it never starts a turn on its own) when a PR is merged or closed. The message tells the agent to call `pr untrack`, and each is sent once per session, including across reloads. CI and review changes only update the widget.
 
-* a PR is merged or closed — the message tells the agent to call `pr untrack`; each is sent once per session, including across reloads
-* CI starts failing on a PR whose earlier status was known
-* changes are requested on a PR whose earlier review status was known
+In the transcript it renders as a Quiet Transcript notice, `▸ pr · merged · owner/repo#42 · Title`, and expanding it shows the URL. The agent receives the full text.
 
 If GitHub is unreachable the widget keeps its last known status.
 

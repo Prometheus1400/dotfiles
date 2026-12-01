@@ -19,6 +19,8 @@ export type DockProvider = {
   snapshot(): readonly DockRow[];
   subscribe(onChange: () => void): () => void;
   inspect?(rowId: string, ctx: ExtensionContext): void | Promise<void>;
+  /** Return false if this row does not support kill; throw if the action fails. */
+  kill?(rowId: string, ctx: ExtensionContext): boolean | void | Promise<boolean | void>;
 };
 export type CollectProviders = { add(provider: DockProvider): void };
 

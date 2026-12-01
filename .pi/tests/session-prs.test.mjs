@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { detectEvents, parsePrTarget, summarize } from '../agent/extensions/session-prs/events.ts';
+import { detectEvent, parsePrTarget, summarize } from '../agent/extensions/session-prs/events.ts';
 import extension from '../agent/extensions/session-prs/index.ts';
 
 const url = 'https://github.com/acme/repo/pull/42';
@@ -16,13 +16,11 @@ test('parsePrTarget', () => {
   assert.equal(parsePrTarget('nope'), undefined);
 });
 
-test('detectEvents', () => {
-  assert.deepEqual(detectEvents(undefined, { state: 'MERGED' }), ['merged']);
-  assert.deepEqual(detectEvents(undefined, { state: 'CLOSED' }), ['closed']);
-  assert.deepEqual(detectEvents(undefined, { state: 'OPEN', statusCheckRollup: fail }), []);
-  assert.deepEqual(detectEvents({ state: 'OPEN', statusCheckRollup: pass }, { state: 'OPEN', statusCheckRollup: fail }), ['ci-failed']);
-  assert.deepEqual(detectEvents({ state: 'OPEN', statusCheckRollup: fail }, { state: 'OPEN', statusCheckRollup: fail }), []);
-  assert.deepEqual(detectEvents({ state: 'OPEN' }, { state: 'OPEN', reviewDecision: 'CHANGES_REQUESTED' }), ['changes-requested']);
+test('detectEvent', () => {
+  assert.equal(detectEvent({ state: 'MERGED' }), 'merged');
+  assert.equal(detectEvent({ state: 'CLOSED' }), 'closed');
+  assert.equal(detectEvent({ state: 'OPEN', statusCheckRollup: fail }), undefined);
+  assert.equal(detectEvent({ state: 'OPEN', reviewDecision: 'CHANGES_REQUESTED' }), undefined);
   assert.match(summarize(url, { title: 'T', state: 'OPEN', statusCheckRollup: pass, reviewDecision: 'APPROVED' }), /acme\/repo#42 · open · CI passed · review: approved · T/);
 });
 
@@ -48,7 +46,7 @@ const harness = (state) => {
 const tick = () => new Promise(r => setTimeout(r, 150));
 
 test('track, refresh, untrack via tool', async () => {
-  const h = harness({ state: 'OPEN', statusCheckRollup: pass });
+  const h = harness({ state: 'OPEN', statusCheckRollup: pass, reviewDecision: 'REVIEW_REQUIRED' });
   try {
     await h.handlers.session_start({}, h.ctx);
     const t = h.tool();
@@ -56,9 +54,11 @@ test('track, refresh, untrack via tool', async () => {
     const tracked = await t.execute('1', { action: 'track', url: 'acme/repo#42' });
     assert.match(tracked.content[0].text, /Tracking acme\/repo#42 · open · CI passed/);
     assert.deepEqual(h.entries.map(e => e.customType), ['session-prs.track.v1']);
-    h.setState({ state: 'OPEN', statusCheckRollup: fail });
+    assert.match(h.widgets.at(-1)[0], /open · CI passed · review required/);
+    h.setState({ state: 'OPEN', statusCheckRollup: fail, reviewDecision: 'APPROVED' });
     const refreshed = await t.execute('2', { action: 'refresh' });
     assert.match(refreshed.content[0].text, /CI failed/);
+    assert.match(h.widgets.at(-1)[0], /open · CI failed · approved/);
     assert.equal(h.messages.length, 0);
     const untracked = await t.execute('3', { action: 'untrack', url });
     assert.match(untracked.content[0].text, /Stopped tracking/);

@@ -30,9 +30,12 @@ Use a unique provider ID and stable row IDs within that provider. Return only
 rows that belong in the live roster, in display order. Update state before
 notifying subscribers. A `parentId` refers to another row from the same
 provider. An optional `inspect(rowId, ctx)` opens the provider's detail view;
-if it opens an overlay, await dismissal so the dock can restore focus. Call
-the function returned by `publishDockProvider` if you need to withdraw the
-provider. RPC clients get the collapsed counts only.
+if it opens an overlay, await dismissal so the dock can restore focus.
+An optional `kill(rowId, ctx)` runs the provider's stop action. Return
+`false` if the row does not support it, return normally on success, and
+throw on failure. The dock shows a toast for unsupported actions and failures.
+Call the function returned by `publishDockProvider` to withdraw the provider.
+RPC clients get the collapsed counts only.
 
 ## Quiet Transcript: publish presentation hints
 

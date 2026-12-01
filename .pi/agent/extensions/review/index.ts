@@ -20,20 +20,33 @@ function appearanceDefaults(pi: ExtensionAPI) {
   };
 }
 
-export default function (pi: ExtensionAPI) {
+const pages = { context: 'Context', code: 'Code', markdown: 'Markdown' } as const;
+type Page = keyof typeof pages;
+const isPage = (value: unknown): value is Page => typeof value === 'string' && Object.hasOwn(pages, value);
+// `review.page` in settings.json picks the page the status link opens; Markdown by default.
+function dashboardPage(pi: ExtensionAPI): Page {
+  const page = ((pi.getSettings() as Record<string, unknown>).review as Record<string, unknown> | undefined)?.page;
+  return isPage(page) ? page : 'markdown';
+}
+
+export default async function (pi: ExtensionAPI) {
   let live: ReviewServer | undefined;
   let opening: Promise<ReviewServer> | undefined;
   let shuttingDown = false;
   const context = createContextView();
-  // The link opens Review; Context is one click away in the page header.
-  const linkFor = (cwd: string) => live?.url.replace('/#', `/?${encodeURIComponent(basename(cwd) || cwd)}#`);
+  const linkFor = (cwd: string, page: Page) => {
+    const dir = encodeURIComponent(basename(cwd) || cwd);
+    const query = page === 'code' ? `${dir}&view=code` : page === 'markdown' ? `${dir}&md=` : dir;
+    return live?.url.replace('/#', `${page === 'context' ? '/context' : '/'}?${query}#`);
+  };
+  let unmountTranscript: (() => void) | undefined;
   pi.on('context_with_system', event => { if (live) context.observe(event.messages); });
   pi.on('session_tree', () => { context.reset(); });
   pi.on('session_compact', () => { context.clearObservation(); });
 
   function paint(ctx: ExtensionContext) {
     if (!ctx.hasUI) return;
-    const url = linkFor(ctx.cwd);
+    const url = linkFor(ctx.cwd, dashboardPage(pi));
     const latest = live?.delivery?.latest();
     const label = latest ? `${latest.kind === 'ask' ? 'Question' : 'Review'} ${latest.state === 'running' || latest.state === 'answered' ? 'sent' : latest.state}` : 'Ready';
     if (ctx.mode !== 'tui') {
@@ -87,7 +100,7 @@ export default function (pi: ExtensionAPI) {
       if (!ctx.hasUI) return;
       const action = args.trim();
       if (action === 'stop') { await (await release(ctx))?.close(); return; }
-      if (action === 'url') { ctx.ui.notify(linkFor(ctx.cwd) ?? `Run /${page} to start the dashboard.`, 'info'); return; }
+      if (action === 'url') { ctx.ui.notify(linkFor(ctx.cwd, dashboardPage(pi)) ?? `Run /${page} to start the dashboard.`, 'info'); return; }
       if (action) { ctx.ui.notify(`Usage: /${page}, /${page} url, or /${page} stop`, 'warning'); return; }
       if (shuttingDown) return;
       if (live) { paint(ctx); return; }
@@ -110,6 +123,7 @@ export default function (pi: ExtensionAPI) {
   pi.on('agent_settled', event => { live?.delivery?.agentSettled(event.aborted); });
   pi.on('session_shutdown', async (event, ctx) => {
     shuttingDown = true;
+    unmountTranscript?.();
     const server = await release(ctx);
     if (!server) return;
     if (event.reason !== 'new') { await server.close(); return; }
@@ -120,4 +134,9 @@ export default function (pi: ExtensionAPI) {
     timer.unref();
     processState[handoffKey] = { server, target: event.targetSessionFile, timer };
   });
+  // Pi's modules are only resolvable inside Pi, so load the transcript renderer here rather than at import time.
+  unmountTranscript = (await import('./transcript.ts').catch(error => {
+    if ((error as { code?: string }).code === 'ERR_MODULE_NOT_FOUND') return undefined;
+    throw error;
+  }))?.mountReviewTranscript(pi);
 }
