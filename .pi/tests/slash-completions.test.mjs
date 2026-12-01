@@ -5,14 +5,13 @@ import md from '../agent/extensions/md-viewer/index.ts';
 import stash from '../agent/extensions/prompt-stash.ts';
 import review from '../agent/extensions/review/index.ts';
 import stock from '../agent/extensions/stock.ts';
-import stamp from '../agent/extensions/transcript-timestamps.ts';
 
 const commands = [];
 const pi = {
-  on() {}, registerShortcut() {}, registerEntryRenderer() {},
+  on() {}, registerShortcut() {}, registerEntryRenderer() {}, registerMessageRenderer() {},
   registerCommand: (name, options) => commands.push({ name, ...options }),
 };
-for (const extension of [md, stash, review, stock, stamp]) extension(pi);
+for (const extension of [md, stash, review, stock]) extension(pi);
 const provider = new CombinedAutocompleteProvider(commands, process.cwd());
 const suggest = line => provider.getSuggestions([line], 0, line.length, { signal: new AbortController().signal });
 const values = async line => (await suggest(line))?.items.map(item => item.value) ?? [];
@@ -30,10 +29,7 @@ test('/md suggests actions and style presets without restricting file paths', as
   assert.deepEqual(await values('/md notes/README.md'), []);
 });
 
-test('/stamp and /stock suggest supported options', async () => {
-  assert.deepEqual(await values('/stamp '), ['timestamps on', 'timestamps off', 'latency on', 'latency off']);
-  assert.equal(await complete('/stamp timestamps of'), '/stamp timestamps off');
-  assert.equal(await complete('/stamp  latency of'), '/stamp latency off');
+test('/stock suggests supported options', async () => {
   assert.equal(await complete('/stock  OF'), '/stock off');
   assert.deepEqual(await values('/stock AAPL'), []);
 });

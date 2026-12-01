@@ -40,3 +40,11 @@ test('retries a stalled read once and reports a stalled write as a timeout', asy
   await assert.rejects(pending, (error: Error) => error.name === 'AbortError');
   assert.equal(seen.get('/api/documents'), 1);
 });
+
+test('uses the epoch the page was served with instead of asking for one', async t => {
+  const seen = await stallingServer(t);
+  const sessionFetch = createSessionFetch('cap', { timeoutMs: 150, epoch: 'page' });
+  const read = await sessionFetch('workspaces');
+  assert.deepEqual(await read.json(), { path: '/api/workspaces', epoch: 'page' });
+  assert.equal(seen.get('/api/session'), undefined);
+});

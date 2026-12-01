@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, readdir, realpath, stat } from 'node:fs/promises';
-import { basename, extname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, extname, isAbsolute, join, posix, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import hljs from 'highlight.js/lib/common';
 import { marked, Renderer } from 'marked';
@@ -113,7 +113,7 @@ const within = (root: string, path: string) => {
   const rel = relative(root, path);
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 };
-async function readWorkingFile(root: string, path: string, limit: number) {
+async function readWorkingBytes(root: string, path: string, limit: number) {
   const requested = join(root, path);
   const resolved = await realpath(requested).catch(() => undefined);
   if (!resolved || !within(root, resolved) || resolved !== requested) throw new Error('File is missing or is a symbolic link.');
@@ -130,16 +130,59 @@ async function readWorkingFile(root: string, path: string, limit: number) {
       n += bytesRead;
     }
     if (n !== stat.size) throw new Error('File changed while reading. Refresh to retry.');
-    const bytes = buffer.subarray(0, n);
-    if (bytes.includes(0)) throw new Error('Binary file.');
-    try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }
-    catch { throw new Error('File is not UTF-8 text.'); }
+    return buffer.subarray(0, n);
   } finally { await handle.close(); }
+}
+async function readWorkingFile(root: string, path: string, limit: number) {
+  const bytes = await readWorkingBytes(root, path, limit);
+  if (bytes.includes(0)) throw new Error('Binary file.');
+  try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }
+  catch { throw new Error('File is not UTF-8 text.'); }
+}
+
+// Images are inlined as data URIs: the browser can't send the dashboard's bearer token with <img src>.
+const imageTypes: Record<string, string> = {
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.avif': 'image/avif',
+};
+const imageLimit = 4 * 1024 * 1024, imagesLimit = 12 * 1024 * 1024;
+export type ImageSources = ReadonlyMap<string, string>;
+
+/** Workspace-relative path for a Markdown image reference, or undefined for remote, absolute, or escaping ones. */
+export function imagePath(document: string, href: string): string | undefined {
+  if (/^[a-z][a-z\d+.-]*:|^\/\/|^\//i.test(href)) return undefined;
+  let decoded: string;
+  try { decoded = decodeURI(href.replace(/[?#].*$/, '')); } catch { return undefined; }
+  const path = posix.normalize(posix.join(posix.dirname(document.split(sep).join('/')), decoded));
+  return path && path !== '.' && !path.startsWith('../') && path !== '..' && imageTypes[extname(path).toLowerCase()] ? path : undefined;
+}
+
+async function loadImages(workspace: Workspace, document: string, source: string): Promise<Map<string, string>> {
+  const hrefs = new Set<string>();
+  marked.walkTokens(marked.lexer(source, markdownOptions), token => { if (token.type === 'image') hrefs.add(token.href); });
+  const images = new Map<string, string>();
+  let remaining = imagesLimit;
+  for (const href of hrefs) {
+    const path = imagePath(document, href);
+    if (!path || remaining <= 0) continue;
+    try {
+      const bytes = await readWorkingBytes(workspace.root, path.split('/').join(sep), Math.min(imageLimit, remaining));
+      remaining -= bytes.length;
+      images.set(href, `data:${imageTypes[extname(path).toLowerCase()]};base64,${bytes.toString('base64')}`);
+    } catch { /* Missing or oversized images render as their alt text. */ }
+  }
+  return images;
 }
 
 const markdownOptions = { gfm: true, breaks: false };
-function markdownRenderer() {
+const escapeAttr = (value: string) => value.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+function markdownRenderer(images: ImageSources) {
   const renderer = new Renderer();
+  renderer.image = ({ href, title, text }) => {
+    const src = images.get(href);
+    const alt = escapeAttr(text);
+    if (!src) return `<span class="image-missing">[image: ${alt || escapeAttr(href)}]</span>`;
+    return `<img src="${src}" alt="${alt}"${title ? ` title="${escapeAttr(title)}"` : ''}>`;
+  };
   const plainCode = renderer.code.bind(renderer);
   let budget = 96 * 1024;
   renderer.code = token => {
@@ -154,20 +197,22 @@ function markdownRenderer() {
   return renderer;
 }
 const sanitize = (html: string) => sanitizeHtml(html, {
-  allowedTags: [...sanitizeHtml.defaults.allowedTags, 'del', 's', 'input'],
-  allowedAttributes: { a: ['href', 'title', 'target', 'rel'], code: ['class'], span: ['class'], ol: ['start'], input: ['type', 'disabled', 'checked'] },
-  allowedClasses: { code: ['hljs', /^language-[\w+-]+$/], span: [/^hljs-[\w-]+$/, /^[\w-]+_+$/] },
-  allowedSchemes: ['http', 'https', 'mailto'], allowProtocolRelative: false,
+  allowedTags: [...sanitizeHtml.defaults.allowedTags, 'del', 's', 'input', 'img'],
+  allowedAttributes: { a: ['href', 'title', 'target', 'rel'], code: ['class'], span: ['class'], ol: ['start'], input: ['type', 'disabled', 'checked'], img: ['src', 'alt', 'title'] },
+  allowedClasses: { code: ['hljs', /^language-[\w+-]+$/], span: [/^hljs-[\w-]+$/, /^[\w-]+_+$/, 'image-missing'] },
+  allowedSchemes: ['http', 'https', 'mailto'], allowedSchemesByTag: { img: ['data'] }, allowProtocolRelative: false,
   transformTags: {
     a: sanitizeHtml.simpleTransform('a', { target: '_blank', rel: 'noopener noreferrer' }),
     input: (_tag, attrs) => ({ tagName: 'input', attribs: { type: 'checkbox', disabled: '', ...(attrs.checked !== undefined ? {checked: ''} : {}) } }),
   },
-  exclusiveFilter: frame => frame.tag === 'a' && !/^(?:https?:\/\/|mailto:)/i.test(frame.attribs.href ?? '') ? 'excludeTag' : false,
+  exclusiveFilter: frame => frame.tag === 'a' && !/^(?:https?:\/\/|mailto:)/i.test(frame.attribs.href ?? '') ? 'excludeTag'
+    // Only images the renderer inlined survive; raw HTML <img> and remote sources are dropped.
+    : frame.tag === 'img' && !/^data:image\//.test(frame.attribs.src ?? ''),
 });
 
-export function renderBlocks(source: string): Block[] {
+export function renderBlocks(source: string, images: ImageSources = new Map()): Block[] {
   const tokens = marked.lexer(source, markdownOptions);
-  const options = { ...markdownOptions, renderer: markdownRenderer() };
+  const options = { ...markdownOptions, renderer: markdownRenderer(images) };
   const blocks: Block[] = [];
   let offset = 0, line = 1;
   for (const token of tokens) {
@@ -265,8 +310,10 @@ function highlightedLines(source: string, language: string): string[] {
   }).split('\n');
 }
 
-function highlightDiffs(files: Change[]) {
-  let budget = 512 * 1024;
+// Highlighting is the costliest step of a snapshot; yield between chunks so the server keeps answering other requests.
+const yieldEvery = 32 * 1024;
+async function highlightDiffs(files: Change[], signal: AbortSignal) {
+  let budget = 512 * 1024, sinceYield = 0;
   for (const file of files) for (const side of ['new', 'old'] as const) {
     const path = side === 'old' ? file.oldPath ?? file.path : file.path;
     const language = extname(path).slice(1).toLowerCase();
@@ -277,6 +324,12 @@ function highlightDiffs(files: Change[]) {
       const source = rows.map(row => row.text).join('\n');
       if (source.length > Math.min(budget, 64 * 1024)) continue;
       budget -= source.length;
+      sinceYield += source.length;
+      if (sinceYield > yieldEvery) {
+        sinceYield = 0;
+        await new Promise(resolve => setImmediate(resolve));
+        signal.throwIfAborted();
+      }
       const lines = highlightedLines(source, language);
       if (lines.length !== rows.length) continue;
       rows.forEach((row, i) => { row.html ??= lines[i]; });
@@ -284,11 +337,14 @@ function highlightDiffs(files: Change[]) {
   }
 }
 
-export async function snapshot(workspace: Workspace, target: Target, signal: AbortSignal): Promise<Snapshot> {
+// `reuse` returns an already-built snapshot with the same ID, skipping highlighting and rendering.
+export async function snapshot(workspace: Workspace, target: Target, signal: AbortSignal, reuse: (id: string) => Snapshot | undefined = () => undefined): Promise<Snapshot> {
   if (target.mode === 'code') {
     if (!workspace.git) throw new Error('Select a Git worktree for code review.');
     const data = await codeChanges(workspace, target, signal);
     const id = digest([workspace.id, target, data]);
+    const built = reuse(id);
+    if (built) return built;
     let remaining = 24_000;
     for (const file of data.files) {
       let rows = 0;
@@ -302,12 +358,15 @@ export async function snapshot(workspace: Workspace, target: Target, signal: Abo
         return true;
       });
     }
-    highlightDiffs(data.files);
+    await highlightDiffs(data.files, signal);
     return { id, mode: 'code', ...data };
   }
   if (!(await isDocument(workspace, target.path, signal))) throw new Error('This document isn’t available in the selected worktree.');
   const source = (await readWorkingFile(workspace.root, target.path, 384 * 1024)).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-  const blocks = renderBlocks(source);
-  const id = digest([workspace.id, target, source]);
+  const images = await loadImages(workspace, target.path, source);
+  const id = digest([workspace.id, target, source, [...images.values()].map(digest)]);
+  const built = reuse(id);
+  if (built) return built;
+  const blocks = renderBlocks(source, images);
   return { id, mode: 'markdown', path: target.path, source, blocks, title: 'Review rendered Markdown', description: 'Select a passage or comment on a whole block.', revision: 'working tree' };
 }

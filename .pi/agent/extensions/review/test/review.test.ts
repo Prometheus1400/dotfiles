@@ -215,7 +215,7 @@ test('protects review APIs, scopes files, and persists drafts until session shut
   const {base,raw,api} = client(server.url);
   const page = await raw('/');
   assert.equal(page.status, 200);
-  assert.equal(page.headers.get('connection'), 'close');
+  assert.equal(page.headers.get('connection'), 'keep-alive');
   assert.equal((await raw('/api/workspaces', undefined, {authorization:'Bearer bad'})).status, 401);
   assert.equal((await raw('/api/workspaces', undefined, {Origin:'https://different.example'})).status, 403);
   const badHost = await new Promise<number | undefined>(resolve => request(new URL('/api/workspaces', base), {headers:{Host:'elsewhere.invalid'}}, r=>{r.resume(); resolve(r.statusCode);}).end());
@@ -306,7 +306,7 @@ test('dashboard and review share a listener, keep review delivery, and revoke th
     setStatus:(key:string,text?:string)=>{assert.equal(key,'pi-dashboard'); status=text;},
     setWidget:(_key:string,content?:string[])=>{widget=content;},
   }};
-  review({getSettings:()=>({review:{theme:'mocha',markdownTheme:'paper',ignored:'not sent'}}), registerCommand:(name:string, {handler}: {handler:(...args: any[])=>any})=>handlers.set(name,handler), on:(name:string,fn:(...args: any[])=>any)=>handlers.set(name,fn), sendUserMessage:(text:string,options:unknown)=>{assert.deepEqual(options,{deliverAs:'followUp'}); sends.push(text);}} as unknown as Parameters<typeof review>[0]);
+  review({getSettings:()=>({review:{theme:'mocha',markdownTheme:'paper',ignored:'not sent',page:'nope'}}), registerCommand:(name:string, {handler}: {handler:(...args: any[])=>any})=>handlers.set(name,handler), on:(name:string,fn:(...args: any[])=>any)=>handlers.set(name,fn), sendUserMessage:(text:string,options:unknown)=>{assert.deepEqual(options,{deliverAs:'followUp'}); sends.push(text);}} as unknown as Parameters<typeof review>[0]);
   const run = handlers.get('review')!, dashboard = handlers.get('dashboard')!;
   t.after(() => dashboard('stop',ctx));
   await dashboard('',ctx);
@@ -317,9 +317,9 @@ test('dashboard and review share a listener, keep review delivery, and revoke th
   assert.ok(url);
   assert.equal(widget, undefined);
   assert.equal(new URL(url).pathname, '/');
-  assert.equal(new URL(url).search, '?repo');
+  assert.equal(new URL(url).search, '?repo&md=');
   await dashboard('url',ctx);
-  assert.equal(notifications.at(-1),url);
+  assert.equal(notifications.at(-1), url);
   await run('',{...ctx,mode:'rpc'});
   assert.deepEqual(widget, ['Dashboard · Ready', url]);
   await run('',ctx);
@@ -422,4 +422,36 @@ test('fresh sessions keep the URL but isolate drafts, inspection grants, and del
   assert.ok(fresh.sends[0]?.includes(`[${message.id}]`));
   await fresh.shutdown('quit');
   await assert.rejects(next.raw('/'));
+});
+
+test('pages carry the session epoch and link assets by content hash', async t => {
+  const {root} = await fixture(t);
+  const server = await startReviewServer(root, idlePi);
+  t.after(server.close);
+  const base = new URL(server.url);
+  const page = await (await fetch(new URL('/', base))).text();
+  assert.equal(page.match(/name="pi-session" content="(\w+)"/)?.[1], await client(server.url).epoch());
+  const script = page.match(/src="(\/review\.js\?v=[\w-]+)"/)?.[1];
+  assert.ok(script);
+  const versioned = await fetch(new URL(script, base));
+  assert.match(versioned.headers.get('cache-control') ?? '', /immutable/);
+  assert.match(await versioned.text(), /from '\.\/session\.js\?v=[\w-]+'/);
+  const plain = await fetch(new URL('/review.js', base));
+  assert.equal(plain.headers.get('cache-control'), 'no-cache');
+  assert.equal((await fetch(new URL('/review.js', base), {headers:{'If-None-Match':plain.headers.get('etag')!}})).status, 304);
+});
+
+test('keeps a directory on the same port and falls back to a free one when it is taken', async t => {
+  const { root } = await fixture(t);
+  const { preferredPorts } = await import('../server.ts');
+  const ports = preferredPorts('/work/a');
+  assert.deepEqual(ports, preferredPorts('/work/a'));
+  assert.equal(new Set(ports).size, ports.length);
+  assert.equal(ports.at(-1), 0);
+  assert.ok(ports.slice(0, -1).every(p => p >= 30000 && p < 32768));
+  const first = await startReviewServer(root, idlePi);
+  const second = await startReviewServer(root, idlePi);
+  t.after(() => { void first.close(); void second.close(); });
+  assert.equal(Number(new URL(first.url).port), preferredPorts(root)[0]);
+  assert.notEqual(new URL(first.url).port, new URL(second.url).port);
 });

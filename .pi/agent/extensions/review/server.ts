@@ -1,6 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { promisify } from 'node:util';
+import { constants as zlib, gzip } from 'node:zlib';
 import { createReviewDelivery, DeliveryRejected, type DeliveryPort, type ReviewDelivery } from './delivery.ts';
 import { diffQuote, type Side } from './diff.ts';
 import { discover, documents, snapshot, type Snapshot, type Target, type Workspace } from './sources.ts';
@@ -128,6 +130,8 @@ function createReviewSession(...[cwd, port, defaults = {}, context]: SessionBind
     sendJson(res, status, value);
   }
   const snapshots = new Map<string, Cached>();
+  // The newest snapshot ID for each target key.
+  const latest = new Map<string, string>();
   const drafts = new Map<string, Draft[]>();
   const delivery = createReviewDelivery(port);
   let submittedTarget: string | undefined;
@@ -204,14 +208,23 @@ function createReviewSession(...[cwd, port, defaults = {}, context]: SessionBind
     if (req.url === '/api/snapshot') {
       const workspace = await getWorkspace(body.workspace), target = parseTarget(body.target);
       const key = createHash('sha256').update(JSON.stringify([workspace.id, target])).digest('hex').slice(0, 24);
+      // Opening a page may show the last snapshot of this target at once; the page then syncs in the background.
+      const recent = body.cached === true ? snapshots.get(latest.get(key) ?? '') : undefined;
+      if (recent) {
+        const list = drafts.get(key) ?? [];
+        return reply(res, 200, { key, data: recent.data, drafts: list, version: draftVersion(list), cached: true });
+      }
       const cancelled = new AbortController();
       res.once('close', () => cancelled.abort());
-      const data = await bounded(() => snapshot(workspace, target, AbortSignal.any([abort.signal, cancelled.signal])));
+      const data = await bounded(() => snapshot(workspace, target, AbortSignal.any([abort.signal, cancelled.signal]), id => snapshots.get(id)?.data));
       ensureActive();
       if (!snapshots.has(data.id) && snapshots.size >= 8) snapshots.delete(snapshots.keys().next().value!);
       snapshots.delete(data.id);
       snapshots.set(data.id, { key, workspace, target, data });
+      latest.set(key, data.id);
       const list = drafts.get(key) ?? [];
+      // A caller that already has this snapshot only needs to know it is current.
+      if (body.known === data.id) return reply(res, 200, { key, unchanged: true, drafts: list, version: draftVersion(list) });
       return reply(res, 200, { key, data, drafts: list, version: draftVersion(list) });
     }
     if (req.url !== '/api/drafts' && req.url !== '/api/send') throw new HttpError(404, 'Not found.');
@@ -264,33 +277,63 @@ function createReviewSession(...[cwd, port, defaults = {}, context]: SessionBind
   }
 
   return {
+    epoch,
     handle,
     delivery,
     dispose: () => {
       abort.abort();
       delivery.dispose();
-      snapshots.clear(); drafts.clear(); submittedTarget = undefined;
+      snapshots.clear(); latest.clear(); drafts.clear(); submittedTarget = undefined;
     },
   };
 }
 
+const tagOf = (data: Buffer) => createHash('sha256').update(data).digest('base64url').slice(0, 16);
+// Rewrite asset references to carry their content hash. Leaf modules come first so an importer's hash covers its imports.
+async function versionedAssets() {
+  const files: string[] = Object.values(assets).map(([file]) => file);
+  const raw = new Map<string, string>(await Promise.all(files.map(async file => [file, (await readFile(new URL(file, import.meta.url))).toString('utf8')] as const)));
+  const done = new Map<string, Buffer>();
+  const version = (file: string): Buffer => {
+    const cached = done.get(file);
+    if (cached) return cached;
+    const text = raw.get(file)!.replace(/(from '\.\/|(?:href|src)="\/)([\w-]+\.(?:js|css))(?=['"])/g, (match, lead: string, name: string) =>
+      raw.has(name) && name !== file ? `${lead}${name}?v=${tagOf(version(name))}` : match);
+    const data = Buffer.from(text);
+    done.set(file, data);
+    return data;
+  };
+  return files.map(version);
+}
+
+// A directory keeps the same port across restarts, so a port forward to it only needs setting up once. The
+// range sits below the OS's ephemeral ports, so it doesn't collide with other programs' random ports; a
+// taken port moves to the next, and the last resort is any free port.
+const portBase = 30000, portSpan = 2700, portTries = 8;
+export function preferredPorts(root: string): number[] {
+  const start = createHash('sha256').update(root).digest().readUInt32BE(0) % portSpan;
+  return [...Array.from({ length: portTries }, (_, i) => portBase + (start + i) % portSpan), 0];
+}
+const listen = (server: Server, port: number) => new Promise<void>((resolve, reject) => {
+  server.once('error', reject);
+  server.listen({ host: '127.0.0.1', port }, () => { server.off('error', reject); resolve(); });
+});
+
 export async function startReviewServer(...binding: SessionBinding): Promise<ReviewServer> {
   const capability = randomBytes(24).toString('base64url');
   const auth = Buffer.from(`Bearer ${capability}`);
-  const assetData = await Promise.all(Object.values(assets).map(([file]) => readFile(new URL(file, import.meta.url))));
+  const assetData = await versionedAssets();
+  const assetTags = assetData.map(data => `"${tagOf(data)}"`);
   let session: ReturnType<typeof createReviewSession> | undefined = createReviewSession(...binding);
   function detach() {
     session?.dispose();
     session = undefined;
   }
   async function handle(req: IncomingMessage, res: ServerResponse) {
-    // One request per connection: port forwarders (such as Rex) pool upstream sockets and don't notice when
-    // an idle keep-alive socket is closed, so a request sent on it hangs.
-    res.setHeader('Connection', 'close');
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
     const { host, origin } = req.headers;
     // Port forwarders can present a different loopback address to the browser.
     const authority = host?.match(loopbackAuthority);
@@ -301,7 +344,18 @@ export async function startReviewServer(...binding: SessionBinding): Promise<Rev
     }
     if (req.method === 'GET' && page && Object.hasOwn(assets, page)) {
       const index = Object.keys(assets).indexOf(page);
-      res.writeHead(200, { 'Content-Type': assets[page as keyof typeof assets][1] }).end(assetData[index]);
+      const [, type] = assets[page as keyof typeof assets];
+      const html = type.startsWith('text/html');
+      // Pages carry the session epoch, so the browser skips a round trip to ask for it.
+      const epoch = html ? session?.epoch : undefined;
+      const body = epoch ? Buffer.from(assetData[index]!.toString('utf8').replace('<meta charset="utf-8">', `<meta charset="utf-8">\n  <meta name="pi-session" content="${epoch}">`)) : assetData[index]!;
+      const etag = epoch ? `"${tagOf(body)}"` : assetTags[index]!;
+      // Pages link assets by content hash, so a versioned asset never changes; pages themselves revalidate.
+      const versioned = !html && new URLSearchParams(req.url?.split('?')[1]).get('v') === assetTags[index]!.slice(1, -1);
+      res.setHeader('Cache-Control', versioned ? 'private, max-age=31536000, immutable' : 'no-cache');
+      res.setHeader('ETag', etag);
+      if (req.headers['if-none-match'] === etag) { res.writeHead(304).end(); return; }
+      send(res, 200, { 'Content-Type': type }, body).catch(() => res.destroy());
       return;
     }
     const header = Buffer.from(req.headers.authorization ?? '');
@@ -317,11 +371,19 @@ export async function startReviewServer(...binding: SessionBinding): Promise<Rev
       }
     });
   });
-  server.maxConnections = 24;
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen({ host: '127.0.0.1', port: 0 }, () => { server.off('error', reject); resolve(); });
-  });
+  // Port forwarders (such as Rex) pool upstream sockets and don't notice when an idle one is closed, so a
+  // request sent on it hangs. Never time out idle connections; opening one through a tunnel costs far more
+  // than a request on an open one.
+  server.keepAliveTimeout = 0;
+  server.maxConnections = 64;
+  for (const port of preferredPorts(binding[0])) {
+    try {
+      await listen(server, port);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error;
+    }
+  }
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Could not determine the review server address.');
   return {
@@ -336,6 +398,16 @@ export async function startReviewServer(...binding: SessionBinding): Promise<Rev
   };
 }
 
+// Snapshots run to megabytes and port forwarders such as Rex carry them over the network, so compress them.
+const gzipFloor = 16 * 1024;
+const compress = promisify(gzip);
+// Compression runs on the libuv thread pool so a large snapshot doesn't stall other requests.
+async function send(res: ServerResponse, status: number, headers: Record<string, string>, body: Buffer) {
+  const accepts = /\bgzip\b/.test(String(res.req?.headers['accept-encoding'] ?? ''));
+  if (!accepts || body.length < gzipFloor) { res.writeHead(status, headers).end(body); return; }
+  const packed = await compress(body, { level: zlib.Z_BEST_SPEED });
+  if (!res.destroyed) res.writeHead(status, { ...headers, 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' }).end(packed);
+}
 function sendJson(res: ServerResponse, status: number, value: unknown) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(value));
+  send(res, status, { 'Content-Type': 'application/json; charset=utf-8' }, Buffer.from(JSON.stringify(value))).catch(() => res.destroy());
 }

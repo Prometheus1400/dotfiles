@@ -32,3 +32,15 @@ dialog{background:var(--panel);border:1px solid #414955;border-radius:12px;color
 @media(max-width:990px){.layout{--file-width:171px;--rail-width:210px}.sidebar{padding-inline:6px}.rail{padding-inline:9px}.hero{flex-wrap:wrap}.controls{justify-content:flex-start}.card-bar{flex-wrap:wrap}.ln{padding-right:4px}.diff{--diff-gutter:27px;--diff-sign:15px;--split-gutter:25px;--split-sign:13px}}
 @media(max-width:810px){.layout{grid-template-columns:var(--file-width) minmax(0,1fr)}.layout[data-files-hidden]{grid-template-columns:minmax(0,1fr)}.layout[data-files-hidden] .rail{grid-column:1}.rail{grid-column:2;border-left:0;border-top:1px solid var(--line);padding:15px}.sidebar{grid-row:span 2}.rail-inner{position:static;max-height:none}.toolbar{gap:7px}.hero{margin-bottom:15px}.top .status>span:nth-child(2){display:none}}
 @media(max-width:550px){.layout{display:block}.sidebar{padding:8px 12px;border-right:0;border-bottom:1px solid var(--line)}.sidebar-inner{position:static;gap:5px}.file-nav{max-height:32dvh}.sidebar-note{display:none}.top{height:52px}.toolbar{flex-wrap:wrap;padding-inline:12px}.top{padding-inline:12px}.target{gap:5px}.top .badge{display:none}.top .ghost{padding-inline:4px}main{padding-top:14px;padding-bottom:22px}.card-bar .tabs button{padding-inline:6px}.source{padding-right:4px}.diff{--diff-font-size:11px}.document .block-add{opacity:1}}
+.document img{display:block;max-width:100%;height:auto;margin:0 0 12px;border-radius:4px}.document .image-missing{color:var(--muted);font-style:italic}
+
+#main[aria-busy=true]{opacity:.6;cursor:progress;transition:opacity .15s .12s}
+
+.label-row{display:flex;align-items:center;gap:6px;min-width:0}
+.rail-head .icon-btn{margin-left:auto}
+.edge-tab{position:fixed;top:30vh;z-index:5;width:22px;height:44px;padding:0;display:grid;place-items:center;background:var(--panel);color:var(--muted);border:1px solid var(--line);cursor:pointer}
+.edge-tab[hidden]{display:none}
+.edge-tab:hover{background:var(--lift);color:inherit}
+.edge-files{left:0;border-left:0;border-radius:0 8px 8px 0}
+.edge-rail{right:0;border-right:0;border-radius:8px 0 0 8px}
+.edge-tab svg{width:14px;height:14px}

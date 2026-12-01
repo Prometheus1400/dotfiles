@@ -3,9 +3,16 @@ import { createSessionFetch } from './session.js';
 
 const $ = id => document.getElementById(id);
 const capability = location.hash.slice(1);
-const sessionFetch = createSessionFetch(capability);
-$('review-link').hash = capability;
-$('review-link').search = location.search;
+const sessionFetch = createSessionFetch(capability, { epoch: document.querySelector('meta[name=pi-session]')?.content });
+// Code and Markdown links return to the view the review page last recorded in the query.
+{
+  const [folder, ...rest] = location.search.slice(1).split('&');
+  const pick = keys => rest.filter(part => !keys.some(key => part.startsWith(`${key}=`)));
+  const md = rest.find(part => part.startsWith('md='));
+  $('code-link').search = `?${[folder, ...pick(['md', 'view']), 'view=code'].join('&')}`;
+  $('markdown-link').search = `?${[folder, ...pick(['md', 'view']), md ?? 'md='].join('&')}`;
+  $('code-link').hash = $('markdown-link').hash = capability;
+}
 // The query starts with the launch folder's name; the review page appends its view after `&`.
 const dir = decodeURIComponent(location.search.slice(1).split('&')[0]);
 if (dir) document.title = `${dir} · ${document.title}`;
