@@ -25,7 +25,9 @@ test("runtime and preview settings have validated defaults and overrides", () =>
   assert.deepEqual(parseAgentSettings({ maxLiveRuns: 7, maxDepth: 3, activityWidget: { outputLayout: "inline", stackedPreviewLines: 5 } }), {
     maxDepth: 3, maxLiveRuns: 7, activityWidget: { outputLayout: "inline", stackedPreviewLines: 5 },
   });
-  for (const invalid of [{ maxLiveRuns: 0 }, { maxDepth: 2.5 }, { activityWidget: { stackedPreviewLines: 6 } }, { activityWidget: { outputLayout: "hidden" } }, { activityWidget: null }]) {
+  assert.equal(parseAgentSettings({ defaultModel: " p/m " }).defaultModel, "p/m");
+  assert.equal("defaultModel" in parseAgentSettings({}), false);
+  for (const invalid of [{ defaultModel: "" }, { defaultModel: 3 }, { maxLiveRuns: 0 }, { maxDepth: 2.5 }, { activityWidget: { stackedPreviewLines: 6 } }, { activityWidget: { outputLayout: "hidden" } }, { activityWidget: null }]) {
     assert.throws(() => parseAgentSettings(invalid));
   }
 });

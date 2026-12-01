@@ -67,7 +67,8 @@ export default function agents(pi: ExtensionAPI) {
             break;
         }
       },
-      spawn: (request) => createChild(request, agentDir, (deny): ExtensionFactory => (childPi) => {
+      spawn: (request) => createChild(
+        { ...request, definition: { ...request.definition, model: request.definition.model ?? settings.defaultModel } }, agentDir, (deny): ExtensionFactory => (childPi) => {
         registerAgentTools(childPi, {
           runtime: () => instance, definitions: () => loaded.definitions, parentId: request.run.id,
           deny, canLaunch: request.run.depth < settings.maxDepth, ask: request.ask,
@@ -85,6 +86,7 @@ export default function agents(pi: ExtensionAPI) {
       })),
       subscribe: instance.registry.subscribe,
       inspect: (id, inspector) => inspectAgent(inspector, source, id),
+      kill(id) { instance.stop(id); },
     });
     current = { runtime: instance, async dispose() { dock(); activity(); await instance.shutdown(); } };
   });
