@@ -25,9 +25,10 @@ end
 
 local function available_sessions(ctx)
   local sessions, seen = {}, {}
-  local function include(result)
+  local function include(result, server)
     for _, session in ipairs(result and result.sessions or {}) do
       if not seen[session.session_id] then
+        session.server = server
         table.insert(sessions, session)
         seen[session.session_id] = #sessions
       end
@@ -49,12 +50,25 @@ local function available_sessions(ctx)
   end
   for _, server in ipairs(rex.servers()) do
     if server == ctx.server then
-      include(current)
+      include(current, server)
     else
-      include(rex.server(server).call("session.list", {}))
+      include(rex.server(server).call("session.list", {}), server)
     end
   end
   return sessions, seen
+end
+
+-- session.select is restricted to the current host in this Rex build.
+-- Native cycling follows the app's host/session order across machines.
+local function go_to_session(ctx, sessions, available, target)
+  local from, to = available[ctx.session_id], available[target]
+  if not from or not to then return end
+  local steps = (to - from) % #sessions
+  local direction = "next"
+  if steps > #sessions / 2 then
+    direction, steps = "previous", #sessions - steps
+  end
+  for _ = 1, steps do rex.client.queue("session." .. direction) end
 end
 
 rex.action{
@@ -90,25 +104,13 @@ rex.action{
         if session.session_id ~= ctx.session_id then target = session.session_id end
       end
     end
-    if target then
-      -- session.select is restricted to the current host in this Rex build.
-      -- Native cycling follows the app's host/session order across machines.
-      local from, to = available[ctx.session_id], available[target]
-      if not from then return end
-      local steps = (to - from) % #sessions
-      local direction = "next"
-      if steps > #sessions / 2 then
-        direction, steps = "previous", #sessions - steps
-      end
-      for _ = 1, steps do rex.client.queue("session." .. direction) end
-    end
+    if target then go_to_session(ctx, sessions, available, target) end
   end,
 }
 
 -- Windows in tmux are tabs in Rex; both count from 1 here.
 bind("c", "client.tab.new")
 bind("n", "client.tab.next")
-bind("p", "client.tab.previous")
 bind("ctrl+n", "client.tab.next")
 bind("ctrl+p", "client.tab.previous")
 for index = 1, 9 do
@@ -116,7 +118,6 @@ for index = 1, 9 do
 end
 bind(",", "client.tab.rename")
 bind("shift+4", "session.rename") -- $
-bind("o", "change_session")
 rex.bind("cmd+k", "change_session")
 bind("l", "last_session")
 bind("shift+9", "cycle_session", { direction = "previous" }) -- (
@@ -195,7 +196,14 @@ rex.action{
     local blocks = assert(rex.session.list_blocks{}).blocks or {}
     local popup
     for _, block in ipairs(blocks) do
-      if block.label == popup_label then popup = block; break end
+      -- Pass Ctrl+P through when the picker owns the focused pane.
+      if block.block_id == ctx.block_id and block.label == "rex-picker-popup" then
+        assert(rex.call("com.superlogical.terminal.write", {
+          session_id = ctx.session_id, block_id = block.block_id, args = { data = "\16" },
+        }))
+        return
+      end
+      if block.label == popup_label then popup = block end
     end
     -- Keep the old shared shell in its current window when upgrading the config.
     if not popup then
@@ -301,6 +309,224 @@ rex.action{
   end,
 }
 bind("g", "lazygit_popup")
+
+-- tmux-picker's views through
+-- ~/scripts/rex-picker, run on the host of the focused session. The picker stays
+-- resident, one per session: after a pick or Esc it minimizes its layer and
+-- starts a fresh fzf, so the next press restores an already drawn picker at its
+-- size. Each call here is a round trip to the session's host, so keep them few.
+local picker_bounds = { 0.15, 0.10, 0.70, 0.80 }
+local picker_label = "rex-picker-popup"
+-- The control bytes fzf binds to each view's switch key.
+local picker_view_keys = { agents = "\5", sessions = "\20", zoxide = "\24" }
+rex.action{
+  name = "picker_popup",
+  title = "Open Picker Popup",
+  args = { view = "string" },
+  run = function(ctx, args)
+    local view = assert(rex.session.view{})
+    local layer_id, picker_id, here
+    for _, window in ipairs(view.windows) do
+      local active = window.window_id == view.active_window_id
+      if active and window.zoomed_block_id then
+        assert(rex.session.zoom_block{ block_id = window.zoomed_block_id, zoom = false })
+      end
+      for _, layer in ipairs(window.layers or {}) do
+        for _, block in ipairs(layer.kind == "floating" and layer.blocks or {}) do
+          if block.label == picker_label and (active or not picker_id) then
+            layer_id, picker_id, here = layer.layer_id, block.block_id, active
+          end
+        end
+      end
+    end
+    if picker_id then
+      -- Switch the view while hidden so the stale list never shows.
+      assert(rex.call("com.superlogical.terminal.write", {
+        session_id = ctx.session_id,
+        block_id = picker_id,
+        args = { data = picker_view_keys[args.view] or picker_view_keys.agents },
+      }))
+      if here then
+        assert(rex.session.set_layer_state{ layer_id = layer_id, state = "normal", focus = true })
+        return
+      end
+      -- Layers can't change windows, but blocks can. Moving the picker beside a
+      -- placeholder in a new floating layer, rather than beside a tiled pane,
+      -- leaves this window's layout alone; closing the placeholder lets the
+      -- picker fill the layer.
+      local placeholder = assert(rex.session.new_layer{
+        bounds = picker_bounds,
+        layout = { block = {
+          flavor = "com.superlogical.terminal.shell",
+          label = "rex-picker-placeholder",
+          options = { command = { "sleep", "60" }, shell = "none", exit = { on_completion = true } },
+        } },
+      }).block_ids[1]
+      assert(rex.session.move_block{ block_id = picker_id, anchor_block_id = placeholder, ratio = 0.02 })
+      assert(rex.call("block.close", { session_id = ctx.session_id, block_id = placeholder }))
+      assert(rex.session.focus_block{ block_id = picker_id })
+      return
+    end
+    local launch = [[
+picker="$HOME/scripts/rex-picker"
+if [ -x "$picker" ]; then exec "$picker" --resident "$1"; fi
+echo "rex-picker is not installed on this host"; sleep 2
+]]
+    assert(rex.session.new_layer{
+      bounds = picker_bounds,
+      focus = true,
+      layout = { block = {
+        flavor = "com.superlogical.terminal.shell",
+        label = picker_label,
+        options = {
+          command = { "/bin/sh", "-c", launch, "rex-picker", args.view },
+          shell = "none",
+          exit = { on_completion = true },
+        },
+      } },
+    })
+  end,
+}
+-- The native picker, without fzf: rex.ui.pick shows on the app, while the rows come
+-- from ~/scripts/rex-picker on the session's host. Actions run on the server that
+-- holds the session, which for a remote host is a call through ctx.server, so
+-- pick_items and pick_apply run there and pick_view asks them.
+local picker_titles = { agents = "Agents", sessions = "Sessions" }
+local picker_run = [[
+set -u
+picker="$HOME/scripts/rex-picker"
+[ -x "$picker" ] || { echo "rex-picker is not installed on this host" >&2; exit 1; }
+if [ "$1" = items ]; then exec "$picker" items "$2"; fi
+# The optional action context follows the target; other commands keep their ABI.
+verb="$1" first="$2" session="$3" client="$4" second="$5"
+if [ "$verb" = action ]; then
+  set -- "$verb" "$first" "$second" "${6:-session}" "${7:-sessions}"
+else
+  set -- "$verb" "$first" "$second"
+fi
+# Let a slow picker command finish after the call gives up on it.
+out="$(mktemp)"
+REX_SESSION="$session" REX_PICKER_CLIENT="$client" nohup "$picker" "$@" >"$out" 2>&1 </dev/null &
+pid=$!
+i=0
+while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 80 ]; do sleep 0.1; i=$((i + 1)); done
+if kill -0 "$pid" 2>/dev/null; then rm -f "$out"; exit 0; fi
+wait "$pid" || { rc=$?; cat "$out" >&2; rm -f "$out"; exit "$rc"; }
+rm -f "$out"
+]]
+
+local function picker_exec(ctx, ...)
+  local command = { "/bin/sh", "-c", picker_run, "rex-picker", ... }
+  return rex.exec(command, { timeout = 9 })
+end
+
+rex.action{
+  name = "pick_items",
+  title = "Picker Items",
+  args = { view = "string" },
+  run = function(ctx, args)
+    local result = picker_exec(ctx, "items", args.view)
+    if result and result.ok then return { items = rex.json.decode(result.stdout) } end
+    return { error = (result and result.stderr ~= "" and result.stderr) or "rex-picker items failed" }
+  end,
+}
+rex.action{
+  name = "pick_apply",
+  title = "Picker Apply",
+  args = { command = "string", first = "string", second = "string", kind = "string", view = "string" },
+  run = function(ctx, args)
+    local result = picker_exec(ctx, args.command, args.first, ctx.session_id or "", ctx.client_id or "",
+      args.second, args.kind, args.view)
+    if result and result.ok then return {} end
+    return { error = (result and result.stderr ~= "" and result.stderr) or "rex-picker failed" }
+  end,
+}
+
+local function on_session_host(ctx, name, args)
+  if name == "pick_apply" then
+    args.kind = args.kind or "session"
+    args.view = args.view or "sessions"
+  end
+  local call = { action = name, session_id = ctx.session_id, args = args }
+  local reply, err
+  if ctx.server then
+    reply, err = rex.server(ctx.server).call("client.action", call)
+  else
+    reply, err = rex.call("client.action", call)
+  end
+  if not reply then return nil, err end
+  local result = reply.result or {}
+  return result, result.error
+end
+
+local function picker_error(message)
+  rex.ui.pick{
+    title = "rex-picker: " .. tostring(message):gsub("^tmux%-picker: ", ""):gsub("%s+$", ""),
+    items = { { id = "dismiss", title = "Dismiss", icon = "gear" } },
+  }
+end
+
+rex.action{
+  name = "pick_view",
+  title = "Pick From View",
+  args = { view = "string" },
+  run = function(ctx, args)
+    local listing, err = on_session_host(ctx, "pick_items", { view = args.view })
+    if not listing or not listing.items then return picker_error(err or "no items") end
+    local answer = rex.ui.pick{
+      title = picker_titles[args.view] or args.view,
+      items = listing.items,
+      allow_other = true,
+    }
+    if not answer then return end
+    local apply
+    if type(answer) == "table" then
+      apply = { command = "query", first = args.view, second = answer.text or "" }
+    else
+      local kind, target = answer:match("^([^\t]*)\t(.*)$")
+      apply = { command = "accept", first = kind, second = target }
+    end
+    local _, failure = on_session_host(ctx, "pick_apply", apply)
+    if failure then picker_error(failure) end
+  end,
+}
+bind("e", "pick_view", { view = "agents" })
+
+-- A site module can add bindings and decorate the session picker.
+local decorate_sessions
+local has_local, configure_local = pcall(require, "picker_local")
+if has_local then
+  decorate_sessions = configure_local(bind, on_session_host, picker_error, picker_view_keys)
+else
+  bind("p", "client.tab.previous")
+end
+
+-- Cmd+K stays Rex's own switcher, with its blocks and activity tabs.
+rex.action{
+  name = "session_picker",
+  title = "Pick Session",
+  run = function(ctx)
+    local sessions, available = available_sessions(ctx)
+    local items = {}
+    for _, session in ipairs(sessions) do
+      items[#items + 1] = {
+        id = session.session_id,
+        title = session.label or session.session_id,
+        icon = "terminal",
+        detail = session.session_id == ctx.session_id and "current" or (session.server or "this Mac"),
+      }
+    end
+    if decorate_sessions then decorate_sessions(sessions, items) end
+    local answer = rex.ui.pick{ title = "Sessions", items = items }
+    if type(answer) ~= "string" or answer == ctx.session_id then return end
+    remember_session(ctx)
+    remember_session(ctx, answer)
+    go_to_session(ctx, sessions, available, answer)
+  end,
+}
+bind("o", "session_picker")
+-- The fzf popups, kept resident, for when a preview is wanted.
+bind("shift+e", "picker_popup", { view = "agents" })
 
 bind("[", "pane.copy_mode.enter")
 

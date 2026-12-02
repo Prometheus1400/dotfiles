@@ -35,11 +35,16 @@ source "$ITEM_DIR/front_app.sh"
 # Right (add order = right-to-left; clock lands at the far right)
 source "$ITEM_DIR/clock.sh"
 source "$ITEM_DIR/calendar.sh"
+time_items=(calendar clock)
+source "$PLUGIN_DIR/event-settings.sh"
+if sketchybar_events_ready && [[ -r "$ITEM_DIR/events.sh" ]]; then
+	source "$ITEM_DIR/events.sh"
+	time_items=(calevent "${time_items[@]}")
+fi
 source "$ITEM_DIR/volume.sh"
 source "$ITEM_DIR/battery.sh"
 source "$ITEM_DIR/ram.sh"
 source "$ITEM_DIR/cpu.sh"
-# source "$ITEM_DIR/vpn.sh"
 
 # Islands (brackets) — added after the items exist
 ISLAND_PROPS=(
@@ -56,7 +61,7 @@ ISLAND_PROPS=(
 
 sketchybar --add bracket spaces '/space\..*/' --set spaces "${ISLAND_PROPS[@]}"
 sketchybar --add bracket sysisland cpu ram battery sound --set sysisland "${ISLAND_PROPS[@]}"
-sketchybar --add bracket timeisland calendar clock --set timeisland "${ISLAND_PROPS[@]}"
+sketchybar --add bracket timeisland "${time_items[@]}" --set timeisland "${ISLAND_PROPS[@]}"
 
 #################### Finalizing Setup ####################
 

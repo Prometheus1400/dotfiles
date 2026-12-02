@@ -24,19 +24,19 @@ test("routed label names the latest model and the mix when it is not uniform", (
 test("MCP servers without tools are connecting during the grace period, then down", () => {
   const servers = [
     { name: "web-search", key: "web_search" },
-    { name: "glean", key: "glean" },
+    { name: "calendar", key: "calendar" },
   ];
   const pi = { getAllTools: () => [{ name: "mcp__web_search__search" }] } as never;
   assert.deepEqual(mcpHealth(servers, pi, 1000, 15_000), { kind: "connecting", live: 1, total: 2 });
-  assert.deepEqual(mcpHealth(servers, pi, 20_000, 15_000), { kind: "down", names: ["glean"] });
+  assert.deepEqual(mcpHealth(servers, pi, 20_000, 15_000), { kind: "down", names: ["calendar"] });
   assert.deepEqual(mcpHealth(servers.slice(0, 1), pi, 20_000, 15_000), { kind: "up" });
 });
 
 test("session row drops statuses, then shrinks the cwd, before the left side", () => {
-  const row = { left: "Opus 200K High · 12.0%", statuses: "mcp down: glean", cwd: "/repo/a/b/c/project", branch: "main" };
+  const row = { left: "Opus 200K High · 12.0%", statuses: "mcp down: calendar", cwd: "/repo/a/b/c/project", branch: "main" };
   const wide = sessionRow(row, 100, theme);
   assert.equal(visibleWidth(wide), 100);
-  assert.match(wide, /mcp down: glean · \/repo\/a\/b\/c\/project · main$/);
+  assert.match(wide, /mcp down: calendar · \/repo\/a\/b\/c\/project · main$/);
   const narrow = sessionRow(row, 50, theme);
   assert.doesNotMatch(narrow, /mcp/);
   assert.match(narrow, /…\/[a-z/]*project · main$/);

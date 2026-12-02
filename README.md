@@ -17,6 +17,16 @@ Per-extension commands, keys, settings, and setup are in the
 APIs (Work Dock providers, Quiet Transcript hints, composer widget roles), see
 [Composing Pi extensions](.pi/agent/extensions/COMPOSITION.md).
 
+## Optional desktop services
+
+To show upcoming events in SketchyBar, install Python 3 and Homebrew's
+`ical-buddy`, then set `SKETCHYBAR_EVENT_CALENDAR` to the calendar name in
+`~/.config/sketchybar/events.local.sh` or in SketchyBar's environment.
+
+On a Linux host with Rex and systemd, `mkdir -p ~/.local/state/rex-snapshot`
+before enabling `rex-snapshot.service`. Run `~/scripts/rex-snapshot linger`
+if the user service should stay up after logout.
+
 ## tmux picker
 
 The picker is maintained in [Prometheus1400/tmux-picker](https://github.com/Prometheus1400/tmux-picker)

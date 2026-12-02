@@ -24,6 +24,11 @@ vim.o.splitright = true
 vim.opt.conceallevel = 1
 vim.o.winborder = "rounded"
 vim.opt.cmdheight = 0
+-- Experimental message + cmdline UI. Replaces the hit-enter prompt.
+local has_ui2, ui2 = pcall(require, "vim._core.ui2")
+if has_ui2 then
+  ui2.enable()
+end
 
 vim.diagnostic.config({
   virtual_text = true,

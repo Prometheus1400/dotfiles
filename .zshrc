@@ -36,35 +36,44 @@ else
 fi
 
 # plugins
+zinit ice wait"0" lucid atload'source $HOME/.zshrc.d/zsh-highlight-overrides.sh'
 zinit light zsh-users/zsh-syntax-highlighting
 zinit ice wait"1" lucid; zinit light zsh-users/zsh-autosuggestions
 zinit ice wait"1" lucid; zinit light ptavares/zsh-direnv
 fpath+=~/.zsh/completions
 autoload -Uz compinit
-# Reuse completion definitions instead of rebuilding them for every pane.
-# Keep compinit's normal checks for insecure directories and new completions.
-compinit -d "${ZDOTDIR:-$HOME}/.zcompdump-${ZSH_VERSION}"
+# Reuse the dump. Skip the insecure-dir audit when it is less than a day old.
+() {
+  setopt localoptions extendedglob
+  local dump="${ZDOTDIR:-$HOME}/.zcompdump-${ZSH_VERSION}"
+  if [[ ! -r $dump || -n $dump(#qN.mh+24) ]]; then
+    compinit -d "$dump"
+  else
+    compinit -C -d "$dump"
+  fi
+}
 zinit ice wait"1" lucid; zinit light Aloxaf/fzf-tab
 
 # zinit ice as"command" from"gh-r" bpick"atuin-*.tar.gz" mv"atuin*/atuin -> atuin" \
 #     atclone"./atuin init zsh > init.zsh; ./atuin gen-completions --shell zsh > _atuin" \
 #     atpull"%atclone" src"init.zsh"
-if type -p atuin > /dev/null; then
+if (( $+commands[atuin] )); then
+    zinit ice wait"0" lucid atload'bindkey "^R" atuin-search'
     zinit light atuinsh/atuin
 fi
 
 ZVM_VI_ESCAPE_BINDKEY=jj
 zinit ice depth"1" lucid; zinit light jeffreytse/zsh-vi-mode
 function zvm_after_init() {
-    # need this so atuin keybind doesn't get overridden by zvm
-    bindkey '^R' atuin-search
+    # Atuin may still be turbo-loading; atload also binds this.
+    bindkey '^R' atuin-search 2>/dev/null || true
 }
 
-# Oh My Zsh snippets
-zinit snippet OMZP::aws
-zinit snippet OMZP::colored-man-pages
-zinit snippet OMZP::git
-zinit snippet OMZP::sudo
+# Oh My Zsh snippets (after first prompt; aws completions are the expensive one)
+zinit ice wait"0" lucid; zinit snippet OMZP::aws
+zinit ice wait"0" lucid; zinit snippet OMZP::colored-man-pages
+zinit ice wait"0" lucid; zinit snippet OMZP::git
+zinit ice wait"0" lucid; zinit snippet OMZP::sudo
 
 # History
 HISTFILE=~/.zsh_history
@@ -93,12 +102,14 @@ prependToPath() {
 appendToPath() {
     PATH="$PATH:$1"
 }
-# order will be homebrew, rust, go, normal, conda
-prependToPath "$HOME/go/bin"
-prependToPath "$HOME/.cargo/bin"
-prependToPath "/opt/homebrew/bin"
-prependToPath "$HOME/.fzf/bin"
-appendToPath "$HOME/miniconda3/bin"
+# Skip missing dirs to avoid extra command-lookup checks.
+[[ -d "$HOME/go/bin" ]] && prependToPath "$HOME/go/bin"
+[[ -r $HOME/.zshrc.d/startup-path ]] && source "$HOME/.zshrc.d/startup-path"
+[[ -d "$HOME/.local/bin" ]] && prependToPath "$HOME/.local/bin"
+[[ -d "$HOME/.cargo/bin" ]] && prependToPath "$HOME/.cargo/bin"
+[[ -d /opt/homebrew/bin ]] && prependToPath "/opt/homebrew/bin"
+[[ -d "$HOME/.fzf/bin" ]] && prependToPath "$HOME/.fzf/bin"
+[[ -d "$HOME/miniconda3/bin" ]] && appendToPath "$HOME/miniconda3/bin"
 
 # exports
 export FZF_TMUX_OPTS='-p80%,60%'
@@ -106,22 +117,72 @@ export FZF_DEFAULT_OPTS=" \
     --color=bg+:#313244,spinner:#f5e0dc,hl:#f38ba8 \
     --color=fg:#cdd6f4,header:#f38ba8,info:#cba6f7,pointer:#f5e0dc \
     --color=marker:#f5e0dc,fg+:#cdd6f4,prompt:#cba6f7,hl+:#f38ba8"
-export EDITOR="nvim"     
+export EDITOR="nvim"
 export K9S_EDITOR="nvim"    # option for k9s
 export KUBE_EDITOR="nvim"   # option for k9s
 export XDG_CONFIG_HOME="$HOME/.config"
 export ZVM_VI_EDITOR="nvim"
 
 # Source all .sh files from ~/.zshrc.d
-if [ -d "$HOME/.zshrc.d" ]; then
-  for file in "$HOME/.zshrc.d"/*.sh; do
-    [ -r "$file" ] && source "$file"
-  done
-fi
+for file in "$HOME/.zshrc.d"/*.sh(N); do
+  [[ -r $file ]] && source "$file"
+done
 
 # Shell integrations
-# Bypass the fzf-tmux alias when generating shell integration code.
-eval "$(command fzf --zsh)"
-eval "$(zoxide init zsh)"
+# Fzf's widgets need ZLE; bypass the fzf-tmux alias when generating them.
+if [[ -t 0 && -o zle ]] && (( $+commands[fzf] )); then
+  eval "$(command fzf --zsh)"
+fi
+(( $+commands[zoxide] )) && eval "$(zoxide init zsh)"
+(( $+functions[_shell_before_conda] )) && _shell_before_conda
+
+# >>> conda initialize >>>
+# !! Contents within this block are managed by 'conda init' !!
+if [[ -x "$HOME/miniconda3/bin/conda" ]]; then
+  __conda_setup="$("$HOME/miniconda3/bin/conda" 'shell.zsh' 'hook' 2> /dev/null)"
+  if [ $? -eq 0 ]; then
+      eval "$__conda_setup"
+  else
+      if [ -f "$HOME/miniconda3/etc/profile.d/conda.sh" ]; then
+          . "$HOME/miniconda3/etc/profile.d/conda.sh"
+      else
+          export PATH="$HOME/miniconda3/bin:$PATH"
+      fi
+  fi
+  unset __conda_setup
+fi
+# <<< conda initialize <<<
 
 alias ca="agent --yolo"
+(( $+functions[_shell_after_conda] )) && _shell_after_conda
+
+# bun completions
+[ -s "$HOME/.bun/_bun" ] && source "$HOME/.bun/_bun"
+
+# bun
+export BUN_INSTALL="$HOME/.bun"
+[[ -d "$BUN_INSTALL/bin" ]] && PATH="$BUN_INSTALL/bin:$PATH"
+
+if command -v wt >/dev/null 2>&1; then eval "$(command wt config shell init zsh)"; fi
+
+export NVM_DIR="$HOME/.config/nvm"
+if [[ -s "$NVM_DIR/nvm.sh" ]]; then
+  _load_nvm() {
+    unset -f nvm node npm npx _load_nvm
+    . "$NVM_DIR/nvm.sh"
+    [[ -s "$NVM_DIR/bash_completion" ]] && . "$NVM_DIR/bash_completion"
+  }
+  nvm()  { _load_nvm; nvm "$@"; }
+  node() { _load_nvm; command node "$@"; }
+  npm()  { _load_nvm; command npm "$@"; }
+  npx()  { _load_nvm; command npx "$@"; }
+fi
+
+# Nix daemon integration, when installed.
+if [ -e '/nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh' ]; then
+  . '/nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh'
+fi
+
+if [[ -d "$HOME/.opencode/bin" ]]; then
+  PATH="$HOME/.opencode/bin:$PATH"
+fi

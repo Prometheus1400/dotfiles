@@ -17,8 +17,9 @@
 # Workflow
 
 - Use `agent` with the general-purpose `delegate` by default. Put the assignment, scope, file permissions, and deliverable in `task`, and keep `label` short. Set `agent` to a discovered definition name when that role fits the task.
-- Inherit the parent model by default. For quick read-only scans or mechanical work, consider `openai-codex/gpt-5.6-luna`; for difficult debugging, architecture, or high-stakes review, use `openai-codex/gpt-6.2-sol` if the parent model is lighter. Fall back to the parent model if the override is unavailable.
-- Launch in the background unless the next step cannot proceed without the result; then pass `background: false`. Use `agent_message` to steer or resume a run and `agent_stop` to cancel it. Scope the assignment rather than imposing a time limit.
+- Pick a configured model by task type and set `model` explicitly when it is a better fit. Use a faster model for read-only scans or mechanical work and a stronger one for difficult debugging, architecture, or high-stakes review. Otherwise inherit the parent model. Fall back to the parent if an override is unavailable.
+- Launch subagents in the background, even when the user is waiting on the result. End the turn or keep working; the completion notification brings you back. Reserve `background: false` for nested runs. Use `agent_message` to steer or resume a run and `agent_stop` to cancel it. Scope the assignment rather than imposing a time limit.
+- When you create a PR or are handed one to shepherd, call `pr` with `action: "track"` right away. Call `pr` with `action: "untrack"` once it is merged or closed.
 - A background agent can use `contact_supervisor` when it needs a decision or missing information. Answer it with `agent_reply`, asking the user first when needed. A foreground agent should report that blocker in its result.
 - Give each agent one bounded unit (one bug, one file split, one extension group) so a slow run holds up only that item. Run at most two at once, and never queue dependent work behind a running agent; do it directly instead.
 - Do sequential changes in one area yourself. Delegate independent work that can run in parallel or needs a second perspective.
