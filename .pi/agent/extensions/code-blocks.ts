@@ -1,7 +1,9 @@
 // Markdown tweaks. Table header rows take the heading color. Fenced code blocks lose their ``` rows and
-// get the language as a dim italic label instead.
+// get the language as a dim italic label instead. Mermaid source Pi leaves undrawn (too wide for the pane, or
+// `markdown.mermaid` off) gets syntax colors.
 import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
 import { Markdown, backgroundAnsi, mixColors, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Color } from "@earendil-works/pi-tui";
+import { highlightMermaid } from "./code-blocks/mermaid.ts";
 import { padEnd, underBackground } from "./lib/layout.ts";
 import { liveTheme, wrapMethod } from "./lib/patch.ts";
 import { defaults, flag, group, num, oneOf, readSettings, section } from "./lib/settings.ts";
@@ -19,6 +21,7 @@ export const settings = section(
     ),
     wrap: oneOf(["wrap", "truncate"], "wrap", "Rows wider than the pane `wrap` inside the block or `truncate` with `…`"),
     label: flag(true, "Show the language"),
+    mermaid: flag(true, "Syntax-color Mermaid source that Pi doesn't draw as a diagram"),
     shade: num(0.015, "`bg` style only: how far the background moves from the user message color toward the text color (0 to 1)", {
       min: 0,
       max: 1,
@@ -27,7 +30,9 @@ export const settings = section(
 );
 let options = defaults(settings);
 
-type Token = { type?: string; lang?: string };
+type Token = { type?: string; lang?: string; text?: string };
+
+const language = (token: Token): string => (token.lang ?? "").trim().split(/\s+/)[0] ?? "";
 
 // pi indents each code row by two columns and leaves long rows for the page to wrap, which would put
 // the continuation at the left edge, outside the block. Fit rows here so each keeps its prefix.
@@ -43,8 +48,11 @@ const paint = (lines: string[], token: Token, width: number, theme: Theme): stri
   if (lines.length < 2) return lines;
   // pi's own rows: opening fence, code, closing fence, and a spacer when more content follows.
   const spacer = lines.at(-1) === "" ? [""] : [];
-  const body = lines.slice(1, spacer.length ? -2 : -1);
-  const lang = options.label ? (token.lang ?? "").trim().split(/\s+/)[0] : "";
+  const source = lines.slice(1, spacer.length ? -2 : -1);
+  // Each of pi's code rows carries the two-column indent `rewrap` strips.
+  const mermaid = options.mermaid && language(token).toLowerCase() === "mermaid" && typeof token.text === "string";
+  const body = mermaid ? highlightMermaid(token.text ?? "", theme).map(row => `  ${row}`) : source;
+  const lang = options.label ? language(token) : "";
   const label = lang ? theme.italic(theme.fg("dim", lang)) : "";
   const edge = (s: string): string => theme.fg("mdCodeBlockBorder", s);
 

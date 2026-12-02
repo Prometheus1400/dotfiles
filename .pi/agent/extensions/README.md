@@ -132,7 +132,7 @@ Related Pi settings in use: `hideThinkingBlock: true` (Pi's own thinking block i
 
 ### code-blocks
 
-`code-blocks.ts`. Fenced code blocks lose their ``` rows and get the language as a dim italic label; Markdown table header rows take the heading color. Patches Pi's Markdown renderer.
+`code-blocks.ts`. Fenced code blocks lose their ``` rows and get the language as a dim italic label; Markdown table header rows take the heading color. Mermaid source that Pi leaves as code (too wide to draw in the pane, or `markdown.mermaid` off) gets syntax colors for diagram types, keywords, arrows, labels, and comments. Patches Pi's Markdown renderer.
 
 - Settings: `settings.json` → `codeBlocks`:
 
@@ -144,6 +144,7 @@ Related Pi settings in use: `hideThinkingBlock: true` (Pi's own thinking block i
 | `style`   | `"rail"` | `"rail"`     | How a block is drawn: `plain` label row then code; `rail` a dim bar down the left edge; `rule` thin lines above and below; `bg` a slightly darker background |
 | `wrap`    | `"wrap"` | `"truncate"` | Rows wider than the pane `wrap` inside the block or `truncate` with `…`                                                                                      |
 | `label`   | `true`   | –            | Show the language                                                                                                                                            |
+| `mermaid` | `true`   | –            | Syntax-color Mermaid source that Pi doesn't draw as a diagram                                                                                                |
 | `shade`   | `0.015`  | –            | `bg` style only: how far the background moves from the user message color toward the text color (0 to 1)                                                     |
 
 <!-- /settings -->
