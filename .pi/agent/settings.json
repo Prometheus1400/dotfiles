@@ -29,6 +29,7 @@
   "editorPaddingX": 1,
   "outputPad": 1,
   "terminal": {
+    "clearOnShrink": false,
     "showTerminalProgress": true,
     "showImages": false,
     "imageWidthCells": 60

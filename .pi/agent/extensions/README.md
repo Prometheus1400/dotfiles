@@ -76,7 +76,7 @@ Leaving Expanded through Pi's own toggle lands on Collapsed.
 | `levels`                 | `{ [tool]: level }`, see below                                                                                                             | see below | see below |
 | `skillReads`             | `true` labels `SKILL.md` reads as `skill` (display only; uses the `read` level)                                                            | `false`   | `true`    |
 | `skillInvocations`       | `true` draws `/skill:name` messages as a `▸ skill: name` row; Ctrl+O or a click opens the skill body on the output rail                    | `true`    | –         |
-| `inlineKeep`             | number of recent `inline-until-done` tool calls to keep open during a run (at least 1)                                                     | `3`       | –         |
+| `inlineKeep`             | number of recent `inline-until-done` tool calls to keep open during a run (at least 1)                                                     | `5`       | –         |
 | `diffLines`              | preview cap for edit blocks                                                                                                                | `20`      | `8`       |
 | `writeLines`             | preview cap for write blocks                                                                                                               | `8`       | –         |
 | `previewRows.output`     | output rows for a generic call                                                                                                             | `12`      | –         |

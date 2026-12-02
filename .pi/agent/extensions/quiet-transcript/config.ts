@@ -36,7 +36,7 @@ export const settings = section(
     lead: oneOf(["icon", "dot", "icon+dot", "bar"], "icon", "Marker at the start of an opened call"),
     skillReads: flag(false, "Label SKILL.md reads as skill calls; display only, uses the read level"),
     skillInvocations: flag(true, "Draw manually invoked skills (/skill:name) as a quiet skill row instead of Pi's boxed message"),
-    inlineKeep: int(3, "Recent inline-until-done calls kept open during a run", { min: 1 }),
+    inlineKeep: int(5, "Recent inline-until-done calls kept open during a run", { min: 1 }),
     diffLines: int(20, "Preview rows for an edit block", { min: 1 }),
     writeLines: int(8, "Preview rows for a write block", { min: 1 }),
     previewRows: group({

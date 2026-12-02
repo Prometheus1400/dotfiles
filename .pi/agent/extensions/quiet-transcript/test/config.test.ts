@@ -7,7 +7,7 @@ test("missing settings take the built-in levels and preview rows", () => {
   assert.equal(config.collapsedView, "compact");
   assert.equal(config.lead, "icon");
   assert.equal(config.skillReads, false);
-  assert.equal(config.inlineKeep, 3);
+  assert.equal(config.inlineKeep, 5);
   assert.equal(config.diffLines, 20);
   assert.equal(config.writeLines, 8);
   assert.deepEqual(config.previewRows, { output: 12, read: 3, highlights: 6, short: 5, thinking: 4, command: 2, body: 12 });
@@ -57,7 +57,7 @@ test("arrays, fractions, and inherited tool names fall back instead of being rea
     highlights: ["nope"],
   });
   assert.equal(value.collapsedView, "compact");
-  assert.equal(value.inlineKeep, 3);
+  assert.equal(value.inlineKeep, 5);
   assert.equal(value.diffLines, 20);
   assert.equal(value.previewRows.output, 12);
   assert.equal(toolLevel(value, "edit"), "persistent");

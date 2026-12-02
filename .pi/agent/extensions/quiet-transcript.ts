@@ -19,7 +19,7 @@
 //   levels: { [toolName]: "persistent" | "inline" | "inline-until-done" | "minimal" | "hidden" | "native" }
 //   inline stays open until the run settles. inline-until-done keeps running calls and the latest inlineKeep calls
 //   open until the run settles. persistent keeps its block; native keeps the tool's renderer.
-//   inlineKeep: recent inline-until-done calls kept open during a run (default 3)
+//   inlineKeep: recent inline-until-done calls kept open during a run (default 5)
 //   levels.thinking uses the same modes; inline-until-done folds when the assistant message finishes.
 //   levels.bash: "native" also keeps Pi's frame for user shell commands (! and !!).
 //   skillReads: label SKILL.md reads as skill calls (display only; uses the read level)

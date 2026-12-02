@@ -71,7 +71,7 @@ test("a one-call window folds the previous preview when a newer eligible call ap
   assert.match(draw("before", "expanded"), /FIRST BODY[\s\S]*FINAL BODY[\s\S]*LAST BODY[\s\S]*NEW BODY/);
 });
 
-test("the default window keeps three eligible calls open only during the current turn", () => {
+test("the default window keeps five eligible calls open only during the current turn", () => {
   const config = readConfig({ levels: { example: "inline-until-done", ordinary: "inline" } });
   const store = createCallStore(name => toolLevel(config, name));
   const { drawCall } = createCallRenderer(config, store.view, new Map());
@@ -80,6 +80,8 @@ test("the default window keeps three eligible calls open only during the current
     tool("b", "example"),
     tool("c", "example"),
     tool("d", "example"),
+    tool("f", "example"),
+    tool("g", "example"),
     tool("x", "ordinary"),
     tool("y", "ordinary"),
   ];
@@ -90,7 +92,7 @@ test("the default window keeps three eligible calls open only during the current
   store.startRun();
   store.startMessage(response, false);
   for (const { id, name } of calls) store.observeRender(name, observation(id, {}), result(`BODY ${id}`));
-  assert.deepEqual(visible(), ["b", "c", "d", "x", "y"]);
+  assert.deepEqual(visible(), ["b", "c", "d", "f", "g", "x", "y"]);
   store.finishAssistant(response, false);
   store.settleRun();
   assert.deepEqual(visible(), []);
