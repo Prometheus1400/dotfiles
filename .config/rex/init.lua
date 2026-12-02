@@ -404,32 +404,42 @@ if [ "$verb" = action ]; then
 else
   set -- "$verb" "$first" "$second"
 fi
-# A slow picker command keeps running after the call gives up on it and prints
-# "pending". Then the command reports its own outcome through pick_notice: a
-# failure always, success when the caller passed a done message. The detached
-# marker and the claim directory make exactly one side report.
-run="$(mktemp -d)"
-(
-  trap '' HUP
-  REX_SESSION="$session" REX_PICKER_CLIENT="$client" "$picker" "$@" >"$run/out" 2>&1
-  echo "$?" >"$run/rc.tmp" && mv "$run/rc.tmp" "$run/rc"
-  if [ -e "$run/detached" ] && mkdir "$run/claim" 2>/dev/null; then
-    if [ "$(cat "$run/rc")" = 0 ]; then message="$done"; else message="rex-picker: $(sed 's/^tmux-picker: //' "$run/out" | tr '\n' ' ')"; fi
-    rm -rf "$run"
-    rex="$(PATH="$HOME/.local/bin:$PATH" command -v rex)" || exit 0
-    [ -z "$message" ] || "$rex" do --timeout 1h pick_notice message="$message"
-  fi
-) >/dev/null 2>&1 </dev/null &
-i=0
-while [ ! -e "$run/rc" ] && [ "$i" -lt 80 ]; do sleep 0.1; i=$((i + 1)); done
-if [ ! -e "$run/rc" ]; then
-  : >"$run/detached"
-  if [ ! -e "$run/rc" ] || ! mkdir "$run/claim" 2>/dev/null; then echo pending; exit 0; fi
+# Rex shows a terminal's OSC 777 notifications, so tell the user through a
+# terminal of the session that asked.
+notify() {
+  rex="$(PATH="$HOME/.local/bin:$PATH" command -v rex)" || return 0
+  block="$("$rex" block ls -s "$session" --json 2>/dev/null | awk -F'"' '
+    $2 == "block_id" { id = $4 }
+    $2 == "creator_name" { creator = $4 }
+    $2 == "placement" && creator == "com.superlogical.terminal" && $4 == "placed" { print id; exit }')"
+  [ -n "$block" ] || return 0
+  pid="$("$rex" block call -b "$block" process 2>/dev/null | sed -n 's/.*"child":{"pid":\([0-9]*\).*/\1/p')"
+  tty="$(ps -o tty= -p "${pid:-0}" 2>/dev/null | tr -d ' ')"
+  [ -n "$tty" ] && [ -w "/dev/$tty" ] || return 0
+  printf '\033]777;notify;%s;%s\007' "$(printf %s "$1" | tr -d '\000-\037;')" \
+    "$(printf %s "$2" | tr '\n' ' ' | tr -d '\000-\037')" >"/dev/$tty"
+}
+# With a done message, the command runs on its own and ends in a notification.
+if [ -n "$done" ]; then
+  (
+    trap '' HUP
+    if out="$(REX_SESSION="$session" REX_PICKER_CLIENT="$client" "$picker" "$@" 2>&1)"; then
+      notify "$done" ""
+    else
+      notify "rex-picker failed" "$(printf %s "$out" | sed 's/^tmux-picker: //')"
+    fi
+  ) >/dev/null 2>&1 </dev/null &
+  exit 0
 fi
-rc="$(cat "$run/rc")"
-[ "$rc" = 0 ] || cat "$run/out" >&2
-rm -rf "$run"
-exit "$rc"
+# Let a slow picker command finish after the call gives up on it.
+out="$(mktemp)"
+REX_SESSION="$session" REX_PICKER_CLIENT="$client" nohup "$picker" "$@" >"$out" 2>&1 </dev/null &
+pid=$!
+i=0
+while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 80 ]; do sleep 0.1; i=$((i + 1)); done
+if kill -0 "$pid" 2>/dev/null; then rm -f "$out"; exit 0; fi
+wait "$pid" || { rc=$?; cat "$out" >&2; rm -f "$out"; exit "$rc"; }
+rm -f "$out"
 ]]
 
 local function picker_exec(ctx, ...)
@@ -454,7 +464,7 @@ rex.action{
   run = function(ctx, args)
     local result = picker_exec(ctx, args.command, args.first, ctx.session_id or "", ctx.client_id or "",
       args.second, args.kind or "session", args.view or "sessions", args.done or "")
-    if result and result.ok then return { pending = result.stdout:match("^pending") ~= nil } end
+    if result and result.ok then return {} end
     return { error = (result and result.stderr ~= "" and result.stderr) or "rex-picker failed" }
   end,
 }
@@ -476,31 +486,11 @@ local function on_session_host(ctx, name, args)
   return result, result.error
 end
 
-local function picker_notice(message)
+local function picker_error(message)
   rex.ui.pick{
-    title = (tostring(message):gsub("%s+$", "")),
+    title = "rex-picker: " .. tostring(message):gsub("^tmux%-picker: ", ""):gsub("%s+$", ""),
     items = { { id = "dismiss", title = "Dismiss", icon = "gear" } },
   }
-end
-
-local function picker_error(message)
-  picker_notice("rex-picker: " .. tostring(message):gsub("^rex%-picker: ", ""):gsub("^tmux%-picker: ", ""))
-end
-
--- Background picker commands report through this when they outlive pick_apply.
-rex.action{
-  name = "pick_notice",
-  title = "Picker Notice",
-  args = { message = "string" },
-  run = function(_, args) picker_notice(args.message) end,
-}
-
--- Run a picker command on the session's host. apply.done, when set, is shown once
--- the command succeeds, now or after it finishes in the background.
-local function picker_apply(ctx, apply)
-  local result, failure = on_session_host(ctx, "pick_apply", apply)
-  if failure then return picker_error(failure) end
-  if apply.done and not (result and result.pending) then picker_notice(apply.done) end
 end
 
 rex.action{
@@ -523,7 +513,8 @@ rex.action{
       local kind, target = answer:match("^([^\t]*)\t(.*)$")
       apply = { command = "accept", first = kind, second = target }
     end
-    picker_apply(ctx, apply)
+    local _, failure = on_session_host(ctx, "pick_apply", apply)
+    if failure then picker_error(failure) end
   end,
 }
 bind("e", "pick_view", { view = "agents" })
@@ -532,7 +523,7 @@ bind("e", "pick_view", { view = "agents" })
 local decorate_sessions
 local has_local, configure_local = pcall(require, "picker_local")
 if has_local then
-  decorate_sessions = configure_local(bind, on_session_host, picker_error, picker_view_keys, picker_apply)
+  decorate_sessions = configure_local(bind, on_session_host, picker_error, picker_view_keys)
 else
   bind("p", "client.tab.previous")
 end
