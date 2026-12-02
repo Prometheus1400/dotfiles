@@ -12,7 +12,8 @@ const pasteEnd = "\x1b[201~";
 const orange = { dark: rgbColor(255, 166, 87), light: rgbColor(163, 76, 0) };
 const reloadKey = Symbol.for("kaleb.image-chips.reload");
 const runtime = globalThis as typeof globalThis & {
-  [reloadKey]?: { sessionId: string; chips: ReturnType<typeof createImageChips>; limits: Config<typeof settings> };
+  // Written by whichever version ran before the reload, so every field is checked before use.
+  [reloadKey]?: Partial<{ sessionId: string; chips: ReturnType<typeof createImageChips>; limits: Config<typeof settings> }>;
 };
 
 export const settings = section(
@@ -91,7 +92,7 @@ export default function imageChips(pi: ExtensionAPI) {
     const previous = runtime[reloadKey];
     if (previous?.sessionId === ctx.sessionManager.getSessionId()) {
       delete runtime[reloadKey];
-      if (event.reason === "reload") {
+      if (event.reason === "reload" && previous.chips && typeof previous.limits === "object" && previous.limits) {
         limits = previous.limits;
         Object.assign(limits, configuredLimits);
         chips = previous.chips;
