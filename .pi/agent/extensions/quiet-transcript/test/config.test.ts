@@ -8,6 +8,7 @@ test("missing settings take the built-in levels and preview rows", () => {
   assert.equal(config.lead, "icon");
   assert.equal(config.skillReads, false);
   assert.equal(config.inlineKeep, 5);
+  assert.equal(config.redrawOnSettle, false);
   assert.equal(config.diffLines, 20);
   assert.equal(config.writeLines, 8);
   assert.deepEqual(config.previewRows, { output: 12, read: 3, highlights: 6, short: 5, thinking: 4, command: 2, body: 12 });

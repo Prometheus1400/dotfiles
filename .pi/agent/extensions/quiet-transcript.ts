@@ -24,6 +24,7 @@
 //   levels.bash: "native" also keeps Pi's frame for user shell commands (! and !!).
 //   skillReads: label SKILL.md reads as skill calls (display only; uses the read level)
 //   skillInvocations: draw /skill:name messages as a quiet skill row (default true)
+//   redrawOnSettle: fully redraw the screen when a run settles (default false)
 //   diffLines, writeLines: preview caps for edit and write blocks
 
 import { AssistantMessageComponent, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -233,8 +234,9 @@ export default function (pi: ExtensionAPI) {
     working.settleRun();
     rows.requestRender();
     // The run's rows just collapsed. A differential render leaves the editor where the taller
-    // transcript ended, mid-screen; a full redraw puts the transcript end, and the editor, at the bottom.
-    tuiHandle?.requestRender(true);
+    // transcript ended, mid-screen; a full redraw puts the transcript end, and the editor, at the bottom,
+    // but rewrites the whole transcript, which is slow in long sessions.
+    if (config.redrawOnSettle) tuiHandle?.requestRender(true);
   });
 
   pi.on("message_start", event => {
