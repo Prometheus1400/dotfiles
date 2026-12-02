@@ -416,7 +416,7 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 - Settings are read when a session starts, so after editing `agents` in `settings.json` (for example `defaultModel`), run `/reload` before launching agents.
 - Child sessions live in memory (`SessionManager.inMemory` in `session.ts`). A transcript is gone once its run is dropped from the retained runs or Pi exits, and nothing records per-request timing, retries, or token counts, so a slow run can only be diagnosed while it is live or from gateway logs.
 - A run that shows `Thinking…` for minutes with no new output is waiting on the model. `agent_status` with `includeOutput` shows its latest output; steer it with `agent_message` or stop it with `agent_stop`.
-- `thinking` has no effect on models whose `models.json` entry sets `compat.supportsReasoningEffort: false`; their reasoning length is up to the model, which can make each step slow.
+- `thinking` has no effect on models whose `models.json` entry sets `compat.supportsReasoningEffort: false`.
 - Needs `work-dock/api.ts` and `quiet-transcript/api.ts`. Disable by deleting `agents/`.
 
 ## Review & files
