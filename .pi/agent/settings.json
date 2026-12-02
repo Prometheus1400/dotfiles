@@ -43,6 +43,7 @@
   "quietTranscript": {
     "collapsedView": "auto",
     "skillReads": true,
+    "redrawOnSettle": true,
     "levels": {
       "edit": "persistent",
       "write": "persistent",
