@@ -21,6 +21,14 @@ export type Activity = {
   lastOutputAt?: number;
   /** Output tokens generated so far; estimated while the provider has not reported usage. */
   outputTokens?: { count: number; estimated: boolean };
+  /** Context use after the latest response; `tokens` and `percent` are null right after a compaction. */
+  context?: { tokens: number | null; contextWindow: number; percent: number | null };
+  /** Assistant responses so far. */
+  turns?: number;
+  /** Completed compactions of the child's context. */
+  compactions?: number;
+  /** Provider retries after transient errors. */
+  retries?: number;
 };
 type RunTiming = { startedAt: number; stateSince: number; lastActivityAt?: number };
 export type Question = { id: string; text: string; context?: string; finish: (answer?: string) => void };

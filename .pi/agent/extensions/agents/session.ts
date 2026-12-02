@@ -42,6 +42,20 @@ export const filterMcpConfig = (config: McpConfig, deny: Denials): McpConfig => 
 
 type ChildContext = Pick<ExtensionContext, "cwd" | "isProjectTrusted" | "model" | "thinkingLevel"> & {
   modelRegistry: Pick<ExtensionContext["modelRegistry"], "getAll">;
+  sessionManager: Pick<ExtensionContext["sessionManager"], "getSessionFile">;
+};
+
+export type Transcripts = "persist" | "memory";
+
+/** The folder for a session's child transcripts: beside its file and named after it, so `/resume` never lists them. */
+export const transcriptDir = (sessionFile: string): string => `${sessionFile.replace(/\.jsonl$/u, "")}.agents`;
+
+const childSessionManager = (cwd: string, transcripts: Transcripts, parentFile: string | undefined, run: { id: string; label: string }) => {
+  if (transcripts === "memory" || !parentFile) return SessionManager.inMemory(cwd);
+  // The session ID is the run ID, so `/agents` can tell saved transcripts from runs it still holds.
+  const manager = SessionManager.create(cwd, transcriptDir(parentFile), { id: run.id, parentSession: parentFile });
+  manager.appendSessionInfo(run.label);
+  return manager;
 };
 
 const resolveModel = (reference: string | undefined, context: ChildContext) => {
@@ -75,6 +89,10 @@ const observeActivity = (session: AgentSession, emit: (activity: Activity) => vo
     count: completed.count + live.count,
     estimated: completed.estimated || live.estimated,
   });
+  const measure = () => {
+    const usage = session.getContextUsage();
+    if (usage) current = { ...current, context: usage };
+  };
   return session.subscribe((event: AgentSessionEvent) => {
     const update = (status: string, text?: string) => {
       const output = text ? previewLines(text) : [];
@@ -91,7 +109,15 @@ const observeActivity = (session: AgentSession, emit: (activity: Activity) => vo
       if (event.assistantMessageEvent.type !== "text_delta") emit(current);
     } else if (event.type === "message_end" && event.message.role === "assistant") {
       completed = withLive(countOf(event.message));
-      current = { ...current, outputTokens: completed };
+      current = { ...current, outputTokens: completed, turns: (current.turns ?? 0) + 1 };
+      measure();
+      emit(current);
+    } else if (event.type === "compaction_end") {
+      if (event.result && !event.aborted) current = { ...current, compactions: (current.compactions ?? 0) + 1 };
+      measure();
+      emit(current);
+    } else if (event.type === "auto_retry_start") {
+      current = { ...current, retries: (current.retries ?? 0) + 1 };
       emit(current);
     }
     switch (event.type) {
@@ -121,12 +147,19 @@ const observeActivity = (session: AgentSession, emit: (activity: Activity) => vo
 const wrapSession = (session: AgentSession): ChildSession => {
   let closed = false;
   let closing: Promise<void> | undefined;
+  let start = session.messages.length;
   return {
     activity: () => modelActivity(session),
+    transcriptFile: session.sessionManager.isPersisted() ? session.sessionManager.getSessionFile() : undefined,
+    lastReply: () =>
+      session.messages
+        .slice(start)
+        .flatMap(message => (message.role === "assistant" ? [contentText(message.content).trim()] : []))
+        .findLast(Boolean) ?? "",
     async prompt(task, onActivity) {
       if (closed) throw new Error("Agent session is closed");
       const unsubscribe = observeActivity(session, onActivity, () => performance.now());
-      const start = session.messages.length;
+      start = session.messages.length;
       try {
         await session.prompt(task, { expandPromptTemplates: false });
         const last = session.messages.slice(start).findLast(message => message.role === "assistant");
@@ -159,9 +192,17 @@ const wrapSession = (session: AgentSession): ChildSession => {
 
 export const createChild = async (
   request: SpawnRequest<ChildContext>,
-  agentDir: string,
-  controls: (deny: Denials) => ExtensionFactory,
-  mcpOptions: McpExtensionOptions = {},
+  {
+    agentDir,
+    controls,
+    transcripts = "persist",
+    mcp: mcpOptions = {},
+  }: {
+    agentDir: string;
+    controls: (deny: Denials) => ExtensionFactory;
+    transcripts?: Transcripts;
+    mcp?: McpExtensionOptions;
+  },
 ): Promise<ChildSession> => {
   const cwd = realpathSync(request.run.cwd);
   if (!statSync(cwd).isDirectory()) throw new Error(`Not a directory: ${cwd}`);
@@ -212,7 +253,7 @@ export const createChild = async (
     agentDir,
     settingsManager: settings,
     resourceLoader: resources,
-    sessionManager: SessionManager.inMemory(cwd),
+    sessionManager: childSessionManager(cwd, transcripts, request.context.sessionManager.getSessionFile(), request.run),
     excludeTools: [...deny.tools],
     model: resolveModel(request.model ?? request.definition.model, request.context),
     thinkingLevel: request.thinking ?? request.definition.thinking ?? request.context.thinkingLevel,

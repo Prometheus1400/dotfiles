@@ -80,9 +80,14 @@ export const registerAgentTools = (
         includeOutput: Type.Optional(
           Type.Boolean({ description: "Include a short preview of the most recent observed output; defaults to false" }),
         ),
+        includeActions: Type.Optional(
+          Type.Boolean({
+            description: "Include the run's latest tool calls, one line each with whether they succeeded; defaults to false",
+          }),
+        ),
       }),
       async execute(_call, params) {
-        return asResult(scope.runtime().status(params.id, params.includeOutput, scope.parentId));
+        return asResult(scope.runtime().status(params.id, params.includeOutput, scope.parentId, params.includeActions));
       },
     });
   }

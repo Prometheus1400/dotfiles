@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AgentSettings } from "./config.ts";
 import type { Definition, Denials, Thinking } from "./definitions.ts";
 import { createRunRegistry, isLive, type Activity, type Attempt, type Outcome, type RunInfo } from "./registry.ts";
-import { describeRunStatus } from "./status.ts";
+import { describeRunStatus, resultStats, withPartial } from "./status.ts";
 import type { TranscriptSource } from "./transcript-view.ts";
 import type { SupervisorAnswer, SupervisorQuestion } from "./supervisor-notice.ts";
 
@@ -10,8 +10,12 @@ export type ChildSession = {
   prompt(task: string, onActivity: (activity: Activity) => void): Promise<string>;
   steer(message: string): Promise<void>;
   activity(): Activity;
+  /** The latest non-empty reply text since the current prompt began, kept when the run fails or is stopped. */
+  lastReply(): string;
   dispose(): Promise<void>;
   readonly transcript: TranscriptSource;
+  /** The child's saved session file; absent when it lives in memory. */
+  readonly transcriptFile?: string;
 };
 
 export type Launch = {
@@ -119,16 +123,23 @@ export const createAgentRuntime = <Context>(options: {
     }
     const work = (async (): Promise<ToolResponse> => {
       let outcome: Outcome;
+      let session: ChildSession | undefined;
       try {
-        const session = registry.live(run.id, run.attempt) ? await getSession() : undefined;
+        session = registry.live(run.id, run.attempt) ? await getSession() : undefined;
         if (!session || !registry.live(run.id, run.attempt)) return { text: "Agent stopped", id: run.id, error: true };
         const result = await session.prompt(task, activity => registry.update(run.id, run.attempt, activity));
         outcome = { state: "done", result };
       } catch (error) {
         outcome = { state: "failed", error: errorText(error) };
       }
-      if (!registry.complete(run.id, run.attempt, outcome)) return { text: "Agent stopped", id: run.id, error: true };
-      const text = outcome.state === "done" ? outcome.result : outcome.error;
+      // Read before completing: a failed run's session is closed once it is recorded.
+      const partial = outcome.state === "failed" ? session?.lastReply() : undefined;
+      const transcriptFile = session?.transcriptFile;
+      if (!registry.complete(run.id, run.attempt, outcome))
+        return { text: withPartial("Agent stopped", session?.lastReply()), id: run.id, error: true };
+      const body = outcome.state === "done" ? outcome.result : withPartial(outcome.error, partial);
+      const stats = resultStats(registry.get(run.id), transcriptFile);
+      const text = stats ? `${body}\n\n${stats}` : body;
       if (run.background) {
         const finished = registry.get(run.id);
         const model = finished && "activity" in finished ? finished.activity?.model : undefined;
@@ -189,8 +200,10 @@ export const createAgentRuntime = <Context>(options: {
       const work = execute(run, async () => run.session, message, signal);
       return run.background ? { text: `Resumed ${run.label}\nRun ID: ${id}`, id } : work;
     },
-    status(id: string, includeOutput = false, parentId?: string): ToolResponse {
-      return { id, text: describeRunStatus(registry.own(id, parentId), registry.now(), includeOutput) };
+    status(id: string, includeOutput = false, parentId?: string, includeActions = false): ToolResponse {
+      const run = registry.own(id, parentId);
+      const actions = includeActions ? ("session" in run ? run.session.transcript.messages() : []) : undefined;
+      return { id, text: describeRunStatus(run, registry.now(), includeOutput, actions) };
     },
     stop(id: string, parentId?: string): ToolResponse {
       const run = registry.own(id, parentId);

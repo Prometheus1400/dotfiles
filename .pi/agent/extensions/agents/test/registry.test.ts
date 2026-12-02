@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseAgentSettings } from "../config.ts";
 import { createRunRegistry } from "../registry.ts";
-import { describeRunStatus } from "../status.ts";
+import { describeRunStatus, recentActions } from "../status.ts";
 
 const setup = (maxLiveRuns = 4, maxDepth = 2, now?: () => number) => {
   const disposed: string[] = [];
@@ -29,7 +29,8 @@ test("runtime and preview settings have validated defaults and overrides", () =>
       maxDepth: 2,
       maxLiveRuns: 4,
       maxRetainedRuns: 20,
-      activityWidget: { maxRuns: 3, outputLayout: "off", stackedPreviewLines: 3 },
+      transcripts: "persist",
+      activityWidget: { maxRuns: 3, outputLayout: "off", stackedPreviewLines: 3, contextThreshold: 70 },
     },
     problems: [],
   });
@@ -38,13 +39,15 @@ test("runtime and preview settings have validated defaults and overrides", () =>
       maxLiveRuns: 7,
       maxDepth: 3,
       maxRetainedRuns: 5,
-      activityWidget: { maxRuns: 2, outputLayout: "inline", stackedPreviewLines: 5 },
+      transcripts: "memory",
+      activityWidget: { maxRuns: 2, outputLayout: "inline", stackedPreviewLines: 5, contextThreshold: 90 },
     }).value,
     {
       maxDepth: 3,
       maxLiveRuns: 7,
       maxRetainedRuns: 5,
-      activityWidget: { maxRuns: 2, outputLayout: "inline", stackedPreviewLines: 5 },
+      transcripts: "memory",
+      activityWidget: { maxRuns: 2, outputLayout: "inline", stackedPreviewLines: 5, contextThreshold: 90 },
     },
   );
   assert.equal(read({ defaultModel: " p/m " }).value.defaultModel, "p/m");
@@ -58,6 +61,8 @@ test("runtime and preview settings have validated defaults and overrides", () =>
     { activityWidget: { stackedPreviewLines: 6 } },
     { activityWidget: { outputLayout: "hidden" } },
     { activityWidget: { maxRuns: 0 } },
+    { activityWidget: { contextThreshold: 101 } },
+    { transcripts: "disk" },
     { maxRetainedRuns: -1 },
     { activityWidget: null },
     { unknown: true },
@@ -162,4 +167,44 @@ test("shutdown disposes late startup and only retains the 20 latest results", as
   await registry.shutdown();
   assert.equal(disposed.length, 22);
   assert.equal(new Set(disposed).size, 22);
+});
+
+test("recent actions list tool calls oldest first with their outcome", () => {
+  const usage = {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 0,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  };
+  const call = (id: string, name: string, args: Record<string, string>) => ({ type: "toolCall" as const, id, name, arguments: args });
+  const result = (id: string, isError: boolean) => ({
+    role: "toolResult" as const,
+    toolCallId: id,
+    toolName: "x",
+    content: [],
+    isError,
+    timestamp: 0,
+  });
+  const messages = [
+    {
+      role: "assistant" as const,
+      content: [
+        call("1", "bash", { command: "npm test" }),
+        call("2", "edit", { path: "src/a.ts" }),
+        call("3", "read", { path: "notes.md" }),
+      ],
+      api: "openai-completions" as const,
+      provider: "fixture",
+      model: "fixture",
+      usage,
+      stopReason: "toolUse" as const,
+      timestamp: 0,
+    },
+    result("1", false),
+    result("2", true),
+  ];
+  assert.deepEqual(recentActions(messages), ["✓ bash: npm test", "✗ edit: src/a.ts", "… read: notes.md"]);
+  assert.deepEqual(recentActions(messages, 1), ["(2 earlier calls)", "… read: notes.md"]);
 });

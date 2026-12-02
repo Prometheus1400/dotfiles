@@ -9,6 +9,7 @@ import { renderAgentCompletion } from "./completion-notice.ts";
 import { parseAgentSettings } from "./config.ts";
 import { loadDefinitions, type Definition } from "./definitions.ts";
 import { isLive } from "./registry.ts";
+import { listSaved } from "./saved.ts";
 import { createAgentRuntime, type AgentRuntime } from "./run.ts";
 import { createChild } from "./session.ts";
 import {
@@ -48,7 +49,12 @@ export default function agents(pi: ExtensionAPI) {
   const quiet = () => requestQuietTranscript(pi.events);
   pi.registerCommand("agents", {
     description: "Browse agent runs and definitions",
-    handler: async (_args, ctx) => browseAgents(ctx, { ...runtime().registry, definitions, quiet }),
+    handler: async (_args, ctx) => {
+      const { registry } = runtime();
+      const retained = new Set(registry.snapshot().map(run => run.id));
+      const saved = await listSaved(ctx.sessionManager.getSessionFile(), retained);
+      await browseAgents(ctx, { ...registry, definitions, quiet, saved, agentDir: getAgentDir() });
+    },
   });
   pi.on("session_start", async (_event, ctx) => {
     await current?.dispose();
@@ -91,18 +97,22 @@ export default function agents(pi: ExtensionAPI) {
       spawn: request =>
         createChild(
           { ...request, definition: { ...request.definition, model: request.definition.model ?? settings.defaultModel } },
-          agentDir,
-          (deny): ExtensionFactory =>
-            childPi => {
-              registerAgentTools(childPi, {
-                runtime: () => instance,
-                definitions: () => loaded.definitions,
-                parentId: request.run.id,
-                deny,
-                canLaunch: request.run.depth < settings.maxDepth,
-                ask: request.ask,
-              });
-            },
+          {
+            agentDir,
+            transcripts: settings.transcripts,
+            controls:
+              (deny): ExtensionFactory =>
+              childPi => {
+                registerAgentTools(childPi, {
+                  runtime: () => instance,
+                  definitions: () => loaded.definitions,
+                  parentId: request.run.id,
+                  deny,
+                  canLaunch: request.run.depth < settings.maxDepth,
+                  ask: request.ask,
+                });
+              },
+          },
         ),
     });
     const source = { ...instance.registry, definitions, quiet };

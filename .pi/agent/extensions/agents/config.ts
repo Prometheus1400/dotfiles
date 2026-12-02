@@ -14,6 +14,11 @@ export const agentSettings = section(
     maxDepth: int(2, "Deepest nesting of agents; the main session is depth 0", { min: 1 }),
     maxLiveRuns: int(4, "Live runs across the session, including waiting and nested runs", { min: 1 }),
     maxRetainedRuns: int(20, "Finished runs kept for inspection and follow-up messages; older ones are dropped", { min: 0 }),
+    transcripts: oneOf(
+      ["persist", "memory"],
+      "persist",
+      "Where child sessions live: persisted beside the parent session's file, or in memory only (always in memory when the parent session is not saved)",
+    ),
     activityWidget: group({
       maxRuns: int(3, "Most runs listed in the activity widget", { min: 1 }),
       outputLayout: oneOf(
@@ -22,6 +27,7 @@ export const agentSettings = section(
         "Where live output from running agents appears in the widget: stacked previews under each run, one inline line, or off",
       ),
       stackedPreviewLines: int(3, "Preview rows per run in the stacked layout", { min: 1, max: 5 }),
+      contextThreshold: int(70, "Context use, in percent, at which a run's row shows it", { min: 0, max: 100 }),
     }),
   }),
 );

@@ -22,10 +22,13 @@ const setup = (prompt: (request: SpawnRequest<null>, task: string, turn: number)
     },
     async spawn(request: SpawnRequest<null>): Promise<ChildSession> {
       let turn = 0;
+      let reply = "";
       return {
         activity: () => activity,
+        lastReply: () => reply,
         async prompt(task, emit) {
           touched.push(task);
+          reply = `working on ${task}`;
           emit({ ...activity, status: "responding", output: [task] });
           return prompt(request, task, ++turn);
         },
@@ -143,4 +146,17 @@ test("a running child receives steering and shuts down quietly", async () => {
   assert.deepEqual(steers, ["Focus on a single test"]);
   await runtime.shutdown();
   assert.deepEqual(notices, []);
+});
+
+test("results close with a stats line, and failures keep the latest reply", async () => {
+  const { runtime } = setup(async (_request, task) => {
+    if (task === "fail") throw new Error("Provider error");
+    return "All green";
+  });
+  const done = await runtime.launch({ ...input, background: false }, { context: null });
+  assert.match(done.text, /^All green\n\n\[Mock · \d+s\]$/);
+  assert.equal(runtime.registry.get(done.id ?? "")?.state, "done");
+  const failed = await runtime.launch({ ...input, task: "fail", background: false }, { context: null });
+  assert.equal(failed.error, true);
+  assert.match(failed.text, /^Provider error\n\nLatest reply before it ended:\nworking on fail\n\n\[Mock · \d+s\]$/);
 });

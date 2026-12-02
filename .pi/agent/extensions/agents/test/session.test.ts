@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -9,7 +9,7 @@ import type { TUI } from "@earendil-works/pi-tui";
 import { stripVTControlCharacters } from "node:util";
 import { DELEGATE, loadDefinitions } from "../definitions.ts";
 import type { Activity } from "../registry.ts";
-import { createChild } from "../session.ts";
+import { createChild, transcriptDir } from "../session.ts";
 import { createTranscriptView } from "../transcript-view.ts";
 
 const fixture = (t: { after(fn: () => void): void }) => {
@@ -124,7 +124,14 @@ test("SDK child isolates extensions and enforces inherited denials after MCP con
   ]);
   const child = await createChild(
     {
-      context: { cwd, isProjectTrusted: () => true, model, modelRegistry: { getAll: () => [model] }, thinkingLevel: "high" },
+      context: {
+        cwd,
+        isProjectTrusted: () => true,
+        model,
+        modelRegistry: { getAll: () => [model] },
+        thinkingLevel: "high",
+        sessionManager: { getSessionFile: () => undefined },
+      },
       run: { id: "test", cwd, label: "hidden label", agent: "delegate", depth: 1, background: true, task: "Try tools" },
       definition: {
         ...DELEGATE,
@@ -135,18 +142,20 @@ test("SDK child isolates extensions and enforces inherited denials after MCP con
       signal: new AbortController().signal,
       ask: async () => "answer",
     },
-    agentDir,
-    () => pi => {
-      api = pi;
-      pi.registerProvider(model.provider, {
-        baseUrl: model.baseUrl,
-        apiKey: "retained-test-value",
-        api: model.api,
-        streamSimple: faux.streamSimple,
-        models: [model],
-      });
+    {
+      agentDir,
+      controls: () => pi => {
+        api = pi;
+        pi.registerProvider(model.provider, {
+          baseUrl: model.baseUrl,
+          apiKey: "retained-test-value",
+          api: model.api,
+          streamSimple: faux.streamSimple,
+          models: [model],
+        });
+      },
+      mcp: mcpOptions,
     },
-    mcpOptions,
   );
   try {
     assert.ok(api);
@@ -176,42 +185,66 @@ test("SDK child isolates extensions and enforces inherited denials after MCP con
   }
 });
 
-test("SDK child observes a live bash call and timestamps its output", { timeout: 8_000 }, async t => {
-  const { dir } = fixture(t);
-  const faux = createFauxCore({ provider: "agents-bash-test", models: [{ id: "fake", name: "Mock" }] });
-  const model = faux.getModel();
-  faux.setResponses([
-    fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 0.2; printf 'bash fixture output\\n'" })]),
-    fauxAssistantMessage("done"),
-  ]);
-  const child = await createChild(
-    {
-      context: { cwd: dir, isProjectTrusted: () => true, model, modelRegistry: { getAll: () => [model] }, thinkingLevel: "off" },
-      run: { id: "test", cwd: dir, label: "bash fixture", agent: "delegate", depth: 1, background: true, task: "Run the fixture" },
-      definition: DELEGATE,
-      signal: new AbortController().signal,
-      ask: async () => "answer",
-    },
-    dir,
-    () => pi => {
-      pi.registerProvider(model.provider, {
-        baseUrl: model.baseUrl,
-        apiKey: "fixture",
-        api: model.api,
-        streamSimple: faux.streamSimple,
-        models: [model],
-      });
-    },
-    { loadConfig: () => ({ errors: [], servers: [] }) },
-  );
-  try {
-    const events: Activity[] = [];
-    assert.equal(await child.prompt("Run the fixture", event => events.push(event)), "done");
-    const bash = events.find(({ activeTools }) => activeTools?.some(({ name }) => name === "bash"))?.activeTools?.[0];
-    const finished = events.find(({ activeTools, output }) => activeTools?.length === 0 && output.includes("bash fixture output"));
-    assert.equal(bash?.name, "bash");
-    assert.ok(finished?.lastOutputAt !== undefined && finished.lastOutputAt >= bash.startedAt);
-  } finally {
-    await child.dispose();
-  }
-});
+test(
+  "SDK child observes a live bash call, timestamps its output, and saves its transcript beside the parent",
+  { timeout: 8_000 },
+  async t => {
+    const { dir } = fixture(t);
+    const parentFile = join(dir, "sessions", "parent.jsonl");
+    const faux = createFauxCore({ provider: "agents-bash-test", models: [{ id: "fake", name: "Mock" }] });
+    const model = faux.getModel();
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 0.2; printf 'bash fixture output\\n'" })]),
+      fauxAssistantMessage("done"),
+    ]);
+    const child = await createChild(
+      {
+        context: {
+          cwd: dir,
+          isProjectTrusted: () => true,
+          model,
+          modelRegistry: { getAll: () => [model] },
+          thinkingLevel: "off",
+          sessionManager: { getSessionFile: () => parentFile },
+        },
+        run: { id: "test", cwd: dir, label: "bash fixture", agent: "delegate", depth: 1, background: true, task: "Run the fixture" },
+        definition: DELEGATE,
+        signal: new AbortController().signal,
+        ask: async () => "answer",
+      },
+      {
+        agentDir: dir,
+        controls: () => pi => {
+          pi.registerProvider(model.provider, {
+            baseUrl: model.baseUrl,
+            apiKey: "fixture",
+            api: model.api,
+            streamSimple: faux.streamSimple,
+            models: [model],
+          });
+        },
+        mcp: { loadConfig: () => ({ errors: [], servers: [] }) },
+      },
+    );
+    try {
+      const events: Activity[] = [];
+      assert.equal(await child.prompt("Run the fixture", event => events.push(event)), "done");
+      const bash = events.find(({ activeTools }) => activeTools?.some(({ name }) => name === "bash"))?.activeTools?.[0];
+      const finished = events.find(({ activeTools, output }) => activeTools?.length === 0 && output.includes("bash fixture output"));
+      assert.equal(bash?.name, "bash");
+      assert.ok(finished?.lastOutputAt !== undefined && finished.lastOutputAt >= bash.startedAt);
+      assert.equal(events.at(-1)?.turns, 2);
+      assert.equal(child.lastReply(), "done");
+      assert.equal(dirname(child.transcriptFile ?? ""), transcriptDir(parentFile));
+      const saved = readFileSync(child.transcriptFile ?? "", "utf8")
+        .trim()
+        .split("\n")
+        .map(line => JSON.parse(line));
+      assert.equal(saved[0]?.parentSession, parentFile);
+      assert.ok(saved.some(entry => entry.type === "session_info" && entry.name === "bash fixture"));
+      assert.ok(saved.some(entry => entry.type === "message" && entry.message.role === "assistant"));
+    } finally {
+      await child.dispose();
+    }
+  },
+);

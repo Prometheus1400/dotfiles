@@ -1,13 +1,80 @@
-import { elapsed } from "../lib/format.ts";
-import { isLive, type Run } from "./registry.ts";
+import { compactCount, elapsed } from "../lib/format.ts";
+import { tildePath } from "../lib/layout.ts";
+import { isLive, type Activity, type Run } from "./registry.ts";
 import { singleLine } from "./text.ts";
+import type { TranscriptSource } from "./transcript-view.ts";
 
 const bounded = (text: string, limit: number): string => {
   const plain = singleLine(text);
   return plain.length <= limit ? plain : `${plain.slice(0, limit - 1)}…`;
 };
 
-export const describeRunStatus = <Session>(run: Run<Session>, now: number, includeOutput: boolean): string => {
+/** Context use, compactions, and provider retries, e.g. `ctx 41% of 256K · compacted 1× · 2 retries`; empty before any response. */
+export const usageSummary = (activity: Activity | undefined): string => {
+  const context = activity?.context;
+  const window = context ? compactCount(context.contextWindow) : "";
+  return [
+    context?.percent != null ? `ctx ${Math.round(context.percent)}% of ${window}` : "",
+    activity?.compactions ? `compacted ${activity.compactions}×` : "",
+    activity?.retries ? `${activity.retries} ${activity.retries === 1 ? "retry" : "retries"}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+};
+
+/**
+ * One bracketed line closing a result for the supervisor, e.g.
+ * `[Sonnet · 14 turns · 3m 12s · ctx 41% of 256K · transcript: ~/.pi/agent/sessions/…/x.jsonl]`.
+ */
+export const resultStats = <Session>(run: Run<Session> | undefined, transcriptFile: string | undefined): string => {
+  if (!run) return "";
+  const activity = "activity" in run ? run.activity : undefined;
+  const turns = activity?.turns ?? 0;
+  const fields = [
+    activity?.model ?? "",
+    turns ? `${turns} ${turns === 1 ? "turn" : "turns"}` : "",
+    elapsed(run.stateSince - run.startedAt),
+    usageSummary(activity),
+    transcriptFile ? `transcript: ${tildePath(transcriptFile)}` : "",
+  ].filter(Boolean);
+  return `[${fields.join(" · ")}]`;
+};
+
+/** A failure or stop message followed by the reply the agent had written so far, when there is one. */
+export const withPartial = (message: string, partial: string | undefined): string =>
+  partial ? `${message}\n\nLatest reply before it ended:\n${partial}` : message;
+
+type Messages = ReturnType<TranscriptSource["messages"]>;
+
+const ARGUMENT_KEYS = ["command", "path", "file_path", "pattern", "query", "url", "id", "task"] as const;
+
+const describeArguments = (args: unknown): string => {
+  if (typeof args !== "object" || args === null) return "";
+  const record: Record<string, unknown> = { ...args };
+  const key = ARGUMENT_KEYS.find(name => typeof record[name] === "string");
+  return key ? String(record[key]) : JSON.stringify(args);
+};
+
+/**
+ * The latest tool calls in a transcript, oldest first, one line each:
+ * `✓ bash: npm test`, `✗ edit: src/a.ts`, or `… read: notes.md` while it runs.
+ */
+export const recentActions = (messages: Messages, limit = 20): string[] => {
+  const outcomes = new Map<string, boolean>();
+  for (const message of messages) if (message.role === "toolResult") outcomes.set(message.toolCallId, message.isError);
+  const calls = messages.flatMap(message =>
+    message.role === "assistant" ? message.content.flatMap(part => (part.type === "toolCall" ? [part] : [])) : [],
+  );
+  const lines = calls.slice(-limit).map(call => {
+    const failed = outcomes.get(call.id);
+    const mark = failed === undefined ? "…" : failed ? "✗" : "✓";
+    const detail = describeArguments(call.arguments);
+    return `${mark} ${bounded(call.name, 40)}${detail ? `: ${bounded(detail, 160)}` : ""}`;
+  });
+  return calls.length > limit ? [`(${calls.length - limit} earlier calls)`, ...lines] : lines;
+};
+
+export const describeRunStatus = <Session>(run: Run<Session>, now: number, includeOutput: boolean, actions?: Messages): string => {
   const live = isLive(run);
   const activity = "activity" in run ? run.activity : undefined;
   const tools = run.state === "running" ? (activity?.activeTools ?? []) : [];
@@ -22,6 +89,8 @@ export const describeRunStatus = <Session>(run: Run<Session>, now: number, inclu
     `Run ID: ${run.id}`,
     `${live ? "Elapsed" : "Duration"}: ${elapsed((live ? now : run.stateSince) - run.startedAt)}`,
   ];
+  const usage = usageSummary(activity);
+  if (usage) lines.push(`Usage: ${usage}`);
   if (tools.length) {
     const calls = tools.slice(0, 5).map(({ name, startedAt }) => `${bounded(name, 80)} (${elapsed(now - startedAt)})`);
     if (tools.length > calls.length) calls.push(`+${tools.length - calls.length} more`);
@@ -40,6 +109,10 @@ export const describeRunStatus = <Session>(run: Run<Session>, now: number, inclu
         .filter(Boolean) ?? [];
     if (tail.length) lines.push("", "Recent output (latest observed preview):", ...tail);
     else lines.push("No output observed");
+  }
+  if (actions) {
+    const recent = recentActions(actions);
+    lines.push("", ...(recent.length ? ["Actions (oldest first):", ...recent] : ["No tool calls yet"]));
   }
   return lines.join("\n");
 };

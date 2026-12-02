@@ -1,7 +1,7 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { dockActivity } from "../composer-layout/roles.ts";
-import { compactCount } from "../lib/format.ts";
+import { compactCount, elapsed } from "../lib/format.ts";
 import { RAIL_CELLS, renderRail, type RailEntry } from "../lib/rail.ts";
 import type { ActivitySettings } from "./config.ts";
 import { DELEGATE } from "./definitions.ts";
@@ -19,6 +19,7 @@ export const renderActivity = <Session>(
   height: number,
   frame: number,
   theme: Theme,
+  now: number,
 ): string[] => {
   if (!runs.length || width <= 0 || height <= 0) return [];
   const visible = runs.slice(0, Math.min(settings.maxRuns, Math.max(0, height - 1)));
@@ -51,30 +52,36 @@ export const renderActivity = <Session>(
     const label = singleLine(run.label);
     const usage = activity?.outputTokens;
     const tokens = usage?.count ? `${usage.estimated ? "~" : ""}${compactCount(usage.count).toLowerCase()} tok` : "";
+    const percent = activity?.context?.percent;
+    const context = percent != null && percent >= settings.contextThreshold ? `ctx ${Math.round(percent)}%` : "";
+    const time = elapsed(now - run.startedAt);
     const bodyWidth = width - RAIL_CELLS;
     const use = (...pieces: string[]) => pieces.reduce((sum, part) => sum + visibleWidth(part), 0);
     const essentials = () => use(mark, label, SEP, status);
     if (waiting && essentials() > bodyWidth) status = "needs reply";
-    // Stable identity leads and the changing status trails. When space runs out, shed effort, then model, then tokens, then name.
+    // Stable identity leads and the changing status trails. When space runs out, shed effort, then model, then tokens,
+    // then context, then the agent name, and the elapsed time last: it is what shows a run is stuck.
     const layouts = [
-      { identity: [agent, model + effort], tokens },
-      { identity: [agent, model], tokens },
-      { identity: [agent], tokens },
-      { identity: [agent], tokens: "" },
-      { identity: [], tokens: "" },
-    ].map(({ identity, tokens }) => ({ identity: identity.filter(Boolean), tokens }));
-    const extra = ({ identity, tokens }: (typeof layouts)[number]) =>
-      use(...[...identity, tokens].filter(Boolean).map(field => field + SEP));
-    const layout = layouts.find(candidate => essentials() + extra(candidate) <= bodyWidth) ?? { identity: [], tokens: "" };
+      { identity: [agent, model + effort], facts: [tokens, context, time] },
+      { identity: [agent, model], facts: [tokens, context, time] },
+      { identity: [agent], facts: [tokens, context, time] },
+      { identity: [agent], facts: [context, time] },
+      { identity: [agent], facts: [time] },
+      { identity: [], facts: [time] },
+      { identity: [], facts: [] },
+    ].map(({ identity, facts }) => ({ identity: identity.filter(Boolean), facts: facts.filter(Boolean) }));
+    const extra = ({ identity, facts }: (typeof layouts)[number]) => use(...[...identity, ...facts].map(field => field + SEP));
+    const layout = layouts.find(candidate => essentials() + extra(candidate) <= bodyWidth) ?? { identity: [], facts: [] };
     const { identity } = layout;
     const [name, modelField] = agent ? identity : ["", identity[0] ?? ""];
     const labelRoom = bodyWidth - use(mark, SEP, status) - extra(layout);
     const divider = theme.fg("dim", SEP);
+    const tone = (fact: string) => theme.fg(fact === context ? "warning" : "muted", fact);
     const lead = [
       ...(name ? [theme.bold(theme.fg("muted", name))] : []),
       ...(modelField ? [theme.fg("muted", modelField)] : []),
       ...(labelRoom > 0 ? [fit(label, labelRoom)] : []),
-      ...(layout.tokens ? [theme.fg("muted", layout.tokens)] : []),
+      ...layout.facts.map(tone),
     ];
     const styleStatus = theme.fg(waiting ? "warning" : "text", status);
     let body = mark + [...lead, styleStatus].join(divider);
@@ -116,9 +123,11 @@ export const mountActivity = <Session>(
       );
       return;
     }
-    if (runs.some(run => run.state !== "waiting")) {
-      frame++;
-      timer = setTimeout(redraw, 100);
+    // The spinner animates while any run works; waiting runs still tick their elapsed time each second.
+    if (runs.length) {
+      const spinning = runs.some(run => run.state !== "waiting");
+      if (spinning) frame++;
+      timer = setTimeout(redraw, spinning ? 100 : 1000);
       timer.unref?.();
     }
     render?.();
@@ -129,7 +138,7 @@ export const mountActivity = <Session>(
       return {
         [dockActivity]: true as const,
         invalidate() {},
-        render: width => renderActivity(live(), settings, width, Math.floor(tui.terminal.rows / 3), frame, theme),
+        render: width => renderActivity(live(), settings, width, Math.floor(tui.terminal.rows / 3), frame, theme, performance.now()),
       };
     });
   }

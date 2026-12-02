@@ -391,31 +391,37 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 ### agents
 
-`agents/index.ts` + modules (`tools.ts`, `run.ts`, `session.ts`, `registry.ts`, `activity-widget.ts`, `browser.ts`, `definitions.ts`, `config.ts`, `completion-notice.ts`, `supervisor-notice.ts`, `transcript-view.ts`, `prompt.md`, tests in `test/`). Delegates work to child agent sessions and shows them in a live widget above the composer and in the Work Dock.
+`agents/index.ts` + modules (`tools.ts`, `run.ts`, `session.ts`, `registry.ts`, `status.ts`, `saved.ts`, `activity-widget.ts`, `browser.ts`, `definitions.ts`, `config.ts`, `completion-notice.ts`, `supervisor-notice.ts`, `transcript-view.ts`, `prompt.md`, tests in `test/`). Delegates work to child agent sessions and shows them in a live widget above the composer and in the Work Dock.
 
 - Tools registered: `agent`, `agent_message`, `agent_status`, `agent_stop`, `agent_reply`, `contact_supervisor`. Children get a subset (`contact_supervisor` for asking the parent; `agent` only while below `maxDepth`). Children have built-in `bash` but do not load or share `pi-processes`.
-- Commands: `/agents` browses runs and definitions (`←`/`→`/`Tab` switch tab, `↑`/`↓` select, `Enter` opens a run, `Esc` closes).
+- Commands: `/agents` browses runs and definitions (`←`/`→`/`Tab` switch tab, `↑`/`↓` select, `Enter` opens a run, `Esc` closes). Below the retained runs it lists transcripts saved by this session's earlier runs, which open read-only.
 - Definitions: Markdown files with front matter (`name`, `description`, optional `model`, `thinking`, `deny`) in `~/.pi/agent/agents/` and, in trusted projects, `<repo>/.pi/agents/`. A built-in `delegate` agent always exists. Duplicate names within one scope are dropped with a warning.
 - Settings: `settings.json` → `agents`:
 
 <!-- settings:agents -->
 
-| Key                                  | Default | Set here | What it does                                                                                                                   |
-| ------------------------------------ | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `defaultModel`                       | unset   | –        | Model for agents whose request and definition name none (`provider/model` or a unique model ID); the parent's model when unset |
-| `maxDepth`                           | `2`     | –        | Deepest nesting of agents; the main session is depth 0                                                                         |
-| `maxLiveRuns`                        | `4`     | –        | Live runs across the session, including waiting and nested runs                                                                |
-| `maxRetainedRuns`                    | `20`    | –        | Finished runs kept for inspection and follow-up messages; older ones are dropped                                               |
-| `activityWidget.maxRuns`             | `3`     | –        | Most runs listed in the activity widget                                                                                        |
-| `activityWidget.outputLayout`        | `"off"` | –        | Where live output from running agents appears in the widget: stacked previews under each run, one inline line, or off          |
-| `activityWidget.stackedPreviewLines` | `3`     | –        | Preview rows per run in the stacked layout                                                                                     |
+| Key                                  | Default     | Set here | What it does                                                                                                                                     |
+| ------------------------------------ | ----------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `defaultModel`                       | unset       | –        | Model for agents whose request and definition name none (`provider/model` or a unique model ID); the parent's model when unset                   |
+| `maxDepth`                           | `2`         | –        | Deepest nesting of agents; the main session is depth 0                                                                                           |
+| `maxLiveRuns`                        | `4`         | –        | Live runs across the session, including waiting and nested runs                                                                                  |
+| `maxRetainedRuns`                    | `20`        | –        | Finished runs kept for inspection and follow-up messages; older ones are dropped                                                                 |
+| `transcripts`                        | `"persist"` | –        | Where child sessions live: persisted beside the parent session's file, or in memory only (always in memory when the parent session is not saved) |
+| `activityWidget.maxRuns`             | `3`         | –        | Most runs listed in the activity widget                                                                                                          |
+| `activityWidget.outputLayout`        | `"off"`     | –        | Where live output from running agents appears in the widget: stacked previews under each run, one inline line, or off                            |
+| `activityWidget.stackedPreviewLines` | `3`         | –        | Preview rows per run in the stacked layout                                                                                                       |
+| `activityWidget.contextThreshold`    | `70`        | –        | Context use, in percent, at which a run's row shows it                                                                                           |
 
 <!-- /settings -->
 
 - Transcript: completion (`agents-complete`) and supervisor question/answer rows are custom messages/entries rendered as quiet notices by `completion-notice.ts` and `supervisor-notice.ts`. Child transcripts are separate and inspected with `/agents` or the dock.
 - Settings are read when a session starts, so after editing `agents` in `settings.json` (for example `defaultModel`), run `/reload` before launching agents.
-- Child sessions live in memory (`SessionManager.inMemory` in `session.ts`). A transcript is gone once its run is dropped from the retained runs or Pi exits, and nothing records per-request timing, retries, or token counts, so a slow run can only be diagnosed while it is live or from gateway logs.
-- A run that shows `Thinking…` for minutes with no new output is waiting on the model. `agent_status` with `includeOutput` shows its latest output; steer it with `agent_message` or stop it with `agent_stop`.
+- Child transcripts: with `transcripts: "persist"`, each child session is saved as `<parent session file without .jsonl>.agents/<timestamp>_<run id>.jsonl`, named after the run's label and pointing back at the parent. `/resume` does not list them. They hold every message with its usage, stop reason, and errors, so a slow or failed run can be examined after it ends. A parent started without a session file keeps its children in memory.
+- Activity widget rows: agent, model, label, output tokens, context use once it reaches `activityWidget.contextThreshold`, elapsed time, and status. Narrow rows drop effort, model, tokens, context, and the agent name in that order; elapsed time goes last because it is what shows a run is stuck. Waiting runs keep ticking each second.
+- Usage: each run tracks turns, context use (`getContextUsage`), compactions, and provider retries. The inspector status line and `agent_status` show them as `ctx 41% of 256K · compacted 1× · 2 retries`.
+- Compaction: children use Pi's built-in auto-compaction. They load no user extensions, so the parent's context-management tools and hooks do not apply to them.
+- Results: the parent receives the child's final message followed by one stats line, e.g. `[Claude Sonnet 5.5 · 14 turns · 3m 12s · ctx 41% of 256K · transcript: ~/.pi/agent/sessions/…/x.jsonl]`. A failed or stopped run also returns the latest reply it had written. `agent_status` with `includeActions` lists the run's latest tool calls, one line each with ✓, ✗, or … for still running.
+- A run that shows `Thinking…` for minutes with no new output is waiting on the model. `agent_status` with `includeOutput` shows its latest output and `includeActions` its latest tool calls; steer it with `agent_message` or stop it with `agent_stop`.
 - `thinking` has no effect on models whose `models.json` entry sets `compat.supportsReasoningEffort: false`.
 - Needs `work-dock/api.ts` and `quiet-transcript/api.ts`. Disable by deleting `agents/`.
 
