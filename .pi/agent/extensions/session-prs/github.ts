@@ -5,6 +5,7 @@ import type { Metadata } from "./view.ts";
 
 const pullRequestStates = ["OPEN", "CLOSED", "MERGED"] as const;
 const reviewDecisions = ["APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"] as const;
+const mergeStates = ["BEHIND", "BLOCKED", "CLEAN", "DIRTY", "DRAFT", "HAS_HOOKS", "UNKNOWN", "UNSTABLE"] as const;
 
 export type GhMetadata = {
   readonly title: string;
@@ -12,12 +13,15 @@ export type GhMetadata = {
   readonly isDraft: boolean;
   readonly statusCheckRollup: NonNullable<Metadata["statusCheckRollup"]>;
   readonly reviewDecision: (typeof reviewDecisions)[number] | null;
+  /** Whether GitHub would let the PR merge now; `BLOCKED` covers missing required approvals even when the review decision reads approved. */
+  readonly mergeStateStatus?: (typeof mergeStates)[number];
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 const isPullRequestState = (value: unknown): value is GhMetadata["state"] => pullRequestStates.some(state => state === value);
 const isReviewDecision = (value: unknown): value is GhMetadata["reviewDecision"] =>
   value === null || reviewDecisions.some(decision => decision === value);
+const isMergeState = (value: unknown): value is NonNullable<GhMetadata["mergeStateStatus"]> => mergeStates.some(state => state === value);
 
 const decodeChecks = (value: unknown): GhMetadata["statusCheckRollup"] | undefined => {
   if (!Array.isArray(value)) return;
@@ -55,14 +59,21 @@ export const decodeGhMetadata = (value: unknown, url: string): GhMetadata | unde
     return;
   const statusCheckRollup = decodeChecks(value.statusCheckRollup);
   if (!statusCheckRollup) return;
-  return { title: value.title, state: value.state, isDraft: value.isDraft, statusCheckRollup, reviewDecision: value.reviewDecision };
+  return {
+    title: value.title,
+    state: value.state,
+    isDraft: value.isDraft,
+    statusCheckRollup,
+    reviewDecision: value.reviewDecision,
+    ...(isMergeState(value.mergeStateStatus) ? { mergeStateStatus: value.mergeStateStatus } : {}),
+  };
 };
 
 /** Current metadata for `url`, or `undefined` when gh fails or answers with something malformed. */
 export const readPr = (url: string, cwd: string): Promise<GhMetadata | undefined> =>
   runJson(
     "gh",
-    ["pr", "view", url, "--json", "url,title,state,isDraft,statusCheckRollup,reviewDecision"],
+    ["pr", "view", url, "--json", "url,title,state,isDraft,statusCheckRollup,reviewDecision,mergeStateStatus"],
     { cwd, env: { GH_HOST: new URL(url).hostname }, timeoutMs: 8000, maxBuffer: 1024 * 1024 },
     value => decodeGhMetadata(value, url),
   ).catch(() => undefined);

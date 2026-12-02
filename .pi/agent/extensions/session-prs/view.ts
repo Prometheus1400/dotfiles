@@ -10,6 +10,7 @@ export type Metadata = {
   isDraft?: boolean;
   statusCheckRollup?: { conclusion?: string; state?: string }[];
   reviewDecision?: string | null;
+  mergeStateStatus?: string;
 };
 
 export const clean = inline;
@@ -36,7 +37,15 @@ const ciField = (checks: Metadata["statusCheckRollup"]): Field | undefined => {
   if (outcome === "pending") return ["dim", "CI pending"];
 };
 
-const reviewField = (decision: Metadata["reviewDecision"]): Field | undefined => {
+/** `APPROVED` with merging still blocked once CI has passed means a required review is missing, e.g. from a code owner. */
+export const approvedButBlocked = (metadata: Metadata | undefined): boolean =>
+  metadata?.reviewDecision === "APPROVED" &&
+  metadata.mergeStateStatus === "BLOCKED" &&
+  !["failed", "pending"].includes(ciOutcome(metadata.statusCheckRollup) ?? "");
+
+const reviewField = (metadata: Metadata | undefined): Field | undefined => {
+  const decision = metadata?.reviewDecision;
+  if (approvedButBlocked(metadata)) return ["warning", "approved, merge blocked"];
   if (decision === "APPROVED") return ["success", "approved"];
   if (decision === "CHANGES_REQUESTED") return ["warning", "changes requested"];
   if (decision === "REVIEW_REQUIRED") return ["muted", "review required"];
@@ -62,7 +71,7 @@ export function renderPrRow(
   let room = width - visibleWidth(row);
   const state = metadata?.isDraft && metadata.state === "OPEN" ? "draft" : clean(metadata?.state).toLowerCase();
   const ci = ciField(metadata?.statusCheckRollup);
-  const review = reviewField(metadata?.reviewDecision);
+  const review = reviewField(metadata);
   const fields: Field[] = [];
   if (state) fields.push([state === "merged" ? "success" : "muted", state]);
   if (ci) fields.push(ci);

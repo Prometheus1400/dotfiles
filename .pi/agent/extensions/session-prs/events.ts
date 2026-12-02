@@ -1,5 +1,5 @@
 import { parsePr, prLabel as refLabel } from "../lib/gh.ts";
-import { ciOutcome, clean, type Metadata } from "./view.ts";
+import { approvedButBlocked, ciOutcome, clean, type Metadata } from "./view.ts";
 
 export type PrEvent = "merged" | "closed";
 
@@ -28,6 +28,7 @@ export const summarize = (url: string, meta?: Metadata): string => {
   if (!meta) return `${prLabel(url)} · status unknown`;
   const state = meta.isDraft && meta.state === "OPEN" ? "draft" : clean(meta.state).toLowerCase();
   const ci = ciOutcome(meta.statusCheckRollup);
-  const review = clean(meta.reviewDecision).toLowerCase().replace(/_/g, " ");
+  const decision = clean(meta.reviewDecision).toLowerCase().replace(/_/g, " ");
+  const review = approvedButBlocked(meta) ? `${decision}, merge blocked` : decision;
   return [prLabel(url), state, ci && `CI ${ci}`, review && `review: ${review}`, clean(meta.title)].filter(Boolean).join(" · ");
 };
