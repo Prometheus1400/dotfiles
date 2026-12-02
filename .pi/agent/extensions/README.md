@@ -99,7 +99,7 @@ Invalid values fall back to the default.
 | `hidden`            | Not shown                                                                                                                                                                                            |
 | `native`            | Pi's own renderer for that tool                                                                                                                                                                      |
 
-`levels.thinking` takes the same modes. `inline-until-done` folds thinking when the assistant message finishes; `native` keeps Pi's thinking rendering. `levels.bash: "native"` also keeps Pi's frame for user shell commands (`!` and `!!`); otherwise those are drawn as quiet rows.
+`levels.thinking` takes the same modes. `inline-until-done` folds thinking when the assistant message finishes; `native` keeps Pi's thinking rendering. Folded thinking that does not fold into a tool row shows as `▸ thinking`, and back-to-back labels share one row. `levels.bash: "native"` also keeps Pi's frame for user shell commands (`!` and `!!`); otherwise those are drawn as quiet rows.
 
 Default levels: `edit`, `write`, `ask_user_question` → `inline`; `thinking` → `inline-until-done`.
 

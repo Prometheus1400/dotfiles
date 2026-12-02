@@ -5,6 +5,39 @@ import { foldsThinkingWith, type Level, thinkingFoldTarget } from "./config.ts";
 
 type AssistantMessage = Parameters<AssistantMessageComponent["updateContent"]>[0];
 
+const THINKING_LABEL = "▸ thinking";
+const plain = (line: string) => line.replace(/\x1b\[[0-9;:]*m|\x1b\]8;;[^\x07]*\x07/g, "").trim();
+
+type Rendered = { readonly component: Component; readonly lines: string[] };
+
+/**
+ * Drop folded thinking labels that directly follow another one, with the blank rows between them, so a run of
+ * thinking-only messages, or of folded runs in one message, shows one `▸ thinking` row. `folded` says which components can draw the label.
+ */
+export const mergeThinkingLabels = (rendered: readonly Rendered[], folded: (component: Component) => boolean): Rendered[] => {
+  const out: Rendered[] = [];
+  let pending: Rendered[] = [];
+  let afterLabel = false;
+  for (const entry of rendered) {
+    const rows = entry.lines.map(plain).filter(Boolean);
+    if (!rows.length) {
+      if (afterLabel) pending.push(entry);
+      else out.push(entry);
+      continue;
+    }
+    const label = folded(entry.component) && rows.every(row => row === THINKING_LABEL);
+    const merge = label && afterLabel;
+    for (const blank of pending) out.push(merge ? { component: blank.component, lines: [] } : blank);
+    pending = [];
+    // A message whose thinking runs are all folded shows one label too.
+    const first = entry.lines.findIndex(line => plain(line) === THINKING_LABEL);
+    const lines = merge ? [] : label ? entry.lines.slice(0, first + 1) : entry.lines;
+    out.push(lines === entry.lines ? entry : { component: entry.component, lines });
+    afterLabel = label;
+  }
+  return [...out, ...pending];
+};
+
 export type ThinkingMount = {
   readonly fold: () => void;
   readonly refresh: () => void;
@@ -92,6 +125,21 @@ export const mountInlineThinking = (
   };
   proto.updateContent = update;
   proto.setExpanded = expand;
+  // Consecutive thinking-only messages sit side by side in Pi's chat container; merge their labels there.
+  const container = Object.getPrototypeOf(proto) as Container;
+  const renderContainer = container.render;
+  const folded = (component: Component) => standalone.has(component as AssistantMessageComponent);
+  const renderMerged: typeof renderContainer = function (this: Container, width) {
+    if (!this.children.some(folded)) return renderContainer.call(this, width);
+    const rendered = mergeThinkingLabels(
+      this.children.map(component => ({ component, lines: component.render(width) })),
+      folded,
+    );
+    // Mouse hit-testing reads the heights Container.render records.
+    Reflect.set(this, "mouseLayout", { width, children: rendered.map(({ component, lines }) => ({ component, height: lines.length })) });
+    return rendered.flatMap(({ lines }) => lines);
+  };
+  container.render = renderMerged;
   const fold = () => {
     for (const component of live) {
       live.delete(component);
@@ -111,6 +159,7 @@ export const mountInlineThinking = (
       fold();
       thinkingMessages.clear();
       if (proto.updateContent === update) proto.updateContent = updateContent;
+      if (container.render === renderMerged) container.render = renderContainer;
       if (proto.setExpanded === expand) {
         if (setExpanded) proto.setExpanded = setExpanded;
         else delete proto.setExpanded;
