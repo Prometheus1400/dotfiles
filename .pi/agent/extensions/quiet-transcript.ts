@@ -23,6 +23,7 @@
 //   levels.thinking uses the same modes; inline-until-done folds when the assistant message finishes.
 //   levels.bash: "native" also keeps Pi's frame for user shell commands (! and !!).
 //   skillReads: label SKILL.md reads as skill calls (display only; uses the read level)
+//   skillInvocations: draw /skill:name messages as a quiet skill row (default true)
 //   diffLines, writeLines: preview caps for edit and write blocks
 
 import { AssistantMessageComponent, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -32,6 +33,7 @@ import { inline } from "./lib/text.ts";
 import { withTui } from "./lib/tui.ts";
 import { collectToolPresentations, provideQuietTranscript, type ToolPresentation } from "./quiet-transcript/api.ts";
 import { loadConfig, readConfig, toolLevel, TOOL_VIEWS, type ToolView } from "./quiet-transcript/config.ts";
+import { mountSkillInvocation } from "./quiet-transcript/skill-mount.ts";
 import { mountInlineThinking, mountUserShell, type ThinkingMount } from "./quiet-transcript/thinking-mount.ts";
 import { createToolRows } from "./quiet-transcript/tool-rows.ts";
 import { compactDelegateNotification } from "./quiet-transcript/delegate-notification.ts";
@@ -74,6 +76,7 @@ export default function (pi: ExtensionAPI) {
   let ui: ExtensionContext["ui"] | undefined;
 
   let disposeUserShell: (() => void) | undefined;
+  let disposeSkills: (() => void) | undefined;
   let tuiHandle: TUI | undefined;
   let offToolViewInput: (() => void) | undefined;
 
@@ -213,6 +216,8 @@ export default function (pi: ExtensionAPI) {
     ui?.setHiddenThinkingLabel(thinkingUI ? "" : undefined);
     disposeUserShell?.();
     disposeUserShell = ctx.mode === "tui" && levelOf("bash") !== "native" ? mountUserShell(() => ui?.theme) : undefined;
+    disposeSkills?.();
+    disposeSkills = ctx.mode === "tui" && config.skillInvocations ? mountSkillInvocation(() => ui?.theme) : undefined;
     offToolViewInput?.();
     offToolViewInput = undefined;
     tuiHandle = undefined;
@@ -236,6 +241,8 @@ export default function (pi: ExtensionAPI) {
     thinkingUI = undefined;
     disposeUserShell?.();
     disposeUserShell = undefined;
+    disposeSkills?.();
+    disposeSkills = undefined;
     offToolViewInput?.();
     offToolViewInput = undefined;
     tuiHandle = undefined;
