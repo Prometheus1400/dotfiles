@@ -10,8 +10,12 @@ const setup = (maxLiveRuns = 4, maxDepth = 2, now?: () => number) => {
     maxLiveRuns,
     maxDepth,
     now,
-    dispose: async (session) => { disposed.push(session); },
-    onError: (error) => { throw error; },
+    dispose: async session => {
+      disposed.push(session);
+    },
+    onError: error => {
+      throw error;
+    },
   });
   const input = { agent: "delegate", label: "Check tests", task: "Run the tests", cwd: "/tmp", background: true };
   return { registry, disposed, input };
@@ -19,16 +23,48 @@ const setup = (maxLiveRuns = 4, maxDepth = 2, now?: () => number) => {
 const activity = { status: "Thinking…", output: [] };
 
 test("runtime and preview settings have validated defaults and overrides", () => {
-  assert.deepEqual(parseAgentSettings({}), {
-    maxDepth: 2, maxLiveRuns: 4, activityWidget: { outputLayout: "off", stackedPreviewLines: 3 },
+  const read = (agents: unknown) => parseAgentSettings({ agents });
+  assert.deepEqual(read(undefined), {
+    value: {
+      maxDepth: 2,
+      maxLiveRuns: 4,
+      maxRetainedRuns: 20,
+      activityWidget: { maxRuns: 3, outputLayout: "off", stackedPreviewLines: 3 },
+    },
+    problems: [],
   });
-  assert.deepEqual(parseAgentSettings({ maxLiveRuns: 7, maxDepth: 3, activityWidget: { outputLayout: "inline", stackedPreviewLines: 5 } }), {
-    maxDepth: 3, maxLiveRuns: 7, activityWidget: { outputLayout: "inline", stackedPreviewLines: 5 },
-  });
-  assert.equal(parseAgentSettings({ defaultModel: " p/m " }).defaultModel, "p/m");
-  assert.equal("defaultModel" in parseAgentSettings({}), false);
-  for (const invalid of [{ defaultModel: "" }, { defaultModel: 3 }, { maxLiveRuns: 0 }, { maxDepth: 2.5 }, { activityWidget: { stackedPreviewLines: 6 } }, { activityWidget: { outputLayout: "hidden" } }, { activityWidget: null }]) {
-    assert.throws(() => parseAgentSettings(invalid));
+  assert.deepEqual(
+    read({
+      maxLiveRuns: 7,
+      maxDepth: 3,
+      maxRetainedRuns: 5,
+      activityWidget: { maxRuns: 2, outputLayout: "inline", stackedPreviewLines: 5 },
+    }).value,
+    {
+      maxDepth: 3,
+      maxLiveRuns: 7,
+      maxRetainedRuns: 5,
+      activityWidget: { maxRuns: 2, outputLayout: "inline", stackedPreviewLines: 5 },
+    },
+  );
+  assert.equal(read({ defaultModel: " p/m " }).value.defaultModel, "p/m");
+  assert.equal("defaultModel" in read({}).value, false);
+  for (const invalid of [
+    { defaultModel: "" },
+    { defaultModel: " " },
+    { defaultModel: 3 },
+    { maxLiveRuns: 0 },
+    { maxDepth: 2.5 },
+    { activityWidget: { stackedPreviewLines: 6 } },
+    { activityWidget: { outputLayout: "hidden" } },
+    { activityWidget: { maxRuns: 0 } },
+    { maxRetainedRuns: -1 },
+    { activityWidget: null },
+    { unknown: true },
+  ]) {
+    const { value, problems } = read(invalid);
+    assert.equal(problems.length, 1, JSON.stringify(invalid));
+    assert.deepEqual(value, read({}).value);
   }
 });
 
@@ -55,7 +91,7 @@ test("stop cascades, resolves a waiting child once, and cannot be undone by late
   const child = registry.start({ ...input, parentId: parent.id, background: false });
   registry.attach(child.id, child.attempt, "child", activity);
   const answers: Array<string | undefined> = [];
-  registry.wait(child.id, child.attempt, { id: "question", text: "Which test?", finish: (answer) => answers.push(answer) });
+  registry.wait(child.id, child.attempt, { id: "question", text: "Which test?", finish: answer => answers.push(answer) });
   assert.equal(registry.stop(parent.id), true);
   assert.equal(registry.reply("question", "too late"), false);
   assert.deepEqual(answers, [undefined]);
@@ -71,7 +107,7 @@ test("resume reuses a session with a fresh attempt and rejects stale events", as
   const run = registry.start(input);
   registry.attach(run.id, run.attempt, "session", activity);
   const answers: Array<string | undefined> = [];
-  registry.wait(run.id, run.attempt, { id: "question", text: "Which test?", finish: (answer) => answers.push(answer) });
+  registry.wait(run.id, run.attempt, { id: "question", text: "Which test?", finish: answer => answers.push(answer) });
   assert.equal(registry.reply("question", "focused"), true);
   assert.equal(registry.reply("question", "duplicate"), false);
   assert.deepEqual(answers, ["focused"]);
@@ -94,7 +130,9 @@ test("status reports observed activity, bounded previews, and fresh timing on re
   registry.attach(run.id, run.attempt, "session", activity);
   now = 2_100;
   registry.update(run.id, run.attempt, {
-    status: "bash", activeTools: [{ name: "bash", startedAt: 1_100 }], lastOutputAt: now,
+    status: "bash",
+    activeTools: [{ name: "bash", startedAt: 1_100 }],
+    lastOutputAt: now,
     output: ["old line", "two", "three", "four", "five", "\x1b[31m" + "a".repeat(1_000)],
   });
   now = 65_100;

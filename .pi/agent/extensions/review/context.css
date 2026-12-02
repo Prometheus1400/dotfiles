@@ -1,64 +1,322 @@
-.dashboard-nav { display: flex; gap: 1.4rem; padding: 0 1.25rem; border-bottom: 1px solid var(--line); background: var(--surface); }
-.dashboard-nav a { padding: .65rem 0; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; }
-.dashboard-nav a[aria-current='page'] { color: var(--accent); border-bottom-color: currentColor; }
-.context-main { width: min(100%, 70rem); margin: 0 auto; padding: 1.5rem; overflow-wrap: anywhere; }
-.context-intro { margin-bottom: 1.4rem; }
-.context-intro h1 { font-size: clamp(1.9rem, 3vw, 2.7rem); letter-spacing: -.045em; line-height: 1.15; margin: .2em 0; }
-.context-intro p, .context-card p { margin: .35em 0; }
-.context-workspace, .context-muted { color: var(--muted); font-size: .88rem; }
-.context-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
-.context-card { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); margin-bottom: 1rem; padding: clamp(1rem, 2vw, 1.35rem); }
-.context-card h2 { margin: 0 0 .5em; font-size: 1.05rem; letter-spacing: -.015em; }
-.context-card progress { display: block; width: 100%; height: .65rem; margin: .7rem 0; border: 0; border-radius: 12px; overflow: hidden; appearance: none; background: var(--lift); }
-.context-card progress::-webkit-progress-bar { background: var(--lift); }
-.context-card progress::-webkit-progress-value { background: var(--accent); border-radius: 12px; }
-.context-card progress::-moz-progress-bar { background: var(--accent); border-radius: 12px; }
-.context-occupancy { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .7rem; }
-.context-metric { font-size: 2rem; line-height: 1.15; letter-spacing: -.045em; font-variant-numeric: tabular-nums; }
-.context-section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .35rem 1rem; }
-.context-eyebrow { color: var(--dim); font: .68rem var(--mono); letter-spacing: .09em; white-space: nowrap; }
-.context-meta, .context-boundary { color: var(--muted); font-size: .85rem; }
-.context-card dl { display: grid; grid-template-columns: 1fr auto; gap: .2rem 1rem; margin: .7rem 0 0; }
-.context-card dd { margin: 0; font-variant-numeric: tabular-nums; }
-.context-turn, .context-boundary, .context-preview { border-top: 1px solid var(--line); padding: .6rem 0; }
-.context-turn summary, .context-preview summary { cursor: pointer; }
-.context-stack { display: block; width: 100%; height: .55rem; margin: .65rem 0; border-radius: 5px; background: var(--lift); }
-.context-turn-stats { color: var(--muted); font-size: .84rem; display: inline-flex; flex-wrap: wrap; align-items: center; gap: .35rem .7rem; margin-left: .55rem; }
-.context-turn-stats .context-stack { width: clamp(4rem, 12vw, 9rem); height: .38rem; margin: 0; }
-.context-legend { display: flex; flex-wrap: wrap; gap: .4rem 1rem; color: var(--muted); font-size: .76rem; padding: .65rem 0 1rem; }
-.context-key { display: inline-flex; gap: .42em; align-items: center; }
-.context-card [data-color='input'], .context-card [data-color='user'] { --series: var(--accent); }
-.context-card [data-color='read'], .context-card [data-color='assistant'] { --series: var(--green); }
-.context-card [data-color='write'], .context-card [data-color='summary'] { --series: #b99be9; }
-.context-card [data-color='output'], .context-card [data-color='tool'] { --series: var(--blue); }
-.context-card [data-color='system'], .context-card [data-color='model'] { --series: var(--red); }
-.context-card [data-color='compact'] { --series: var(--warning); }
-.context-card [data-color='warm'] { --series: var(--green); }
-[data-theme='paper'] .context-card :is([data-color='write'], [data-color='summary']) { --series: #8059b6; }
-.context-swatch { background: var(--series, var(--dim)); width: .62em; height: .62em; flex: 0 0 auto; border-radius: 2px; }
-.context-card rect[data-color] { fill: var(--series, var(--dim)); stroke: none; }
-.context-plot { --plot-height: clamp(5.6rem, 12vw, 8.6rem); display: grid; grid-template-columns: 3rem minmax(0, 1fr); gap: .5rem; margin-top: .85rem; }
-.context-axis { display: flex; flex-direction: column; justify-content: space-between; height: var(--plot-height); padding-block: .08rem; text-align: right; }
-.context-plot-scroll { overflow-x: auto; }
-.context-axis, .context-chart-caption { font: .69rem var(--mono); color: var(--dim); }
-.context-chart-caption { display: flex; justify-content: space-between; margin: .35rem 0 0 3.5rem; }
-.context-graph { display: block; width: 100%; min-width: 18rem; height: var(--plot-height); }
-.context-graph.is-dense { min-width: 50rem; }
-.context-chart-hit { fill: transparent; stroke: none; pointer-events: all; }
-.context-chart-link:hover .context-chart-hit, .context-chart-link:focus-visible .context-chart-hit { fill: color-mix(in srgb, var(--accent) 14%, transparent); }
-.context-chart-link:focus-visible .context-chart-hit { stroke: var(--accent); vector-effect: non-scaling-stroke; }
-.context-graph :is(line, path) { vector-effect: non-scaling-stroke; }
-.context-gridline { stroke: var(--line); }
-.context-event { stroke: var(--series, var(--dim)); stroke-width: 1.5; stroke-dasharray: 3 4; }
-.context-event-marker { fill: var(--series, var(--dim)); stroke: none; }
-.context-unknown, .context-zero { stroke: var(--dim); fill: none; stroke-width: 1.5; }
-.context-zero { stroke-width: 2.5; }
-.context-page .status #connection { display: inline; }
-.context-event-key { color: var(--series, var(--text)); }
-.context-requests { margin-top: .65rem; display: grid; gap: .55rem; }
-.context-request { border-left: 2px solid var(--line); padding-left: .7rem; }
-.context-actions { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .4rem; }
-.context-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-.context-error { color: var(--danger, #ff9292); }
-@media (max-width: 40rem) { .context-grid { grid-template-columns: minmax(0, 1fr); gap: 0; } .context-main { padding: 1rem; } }
-@media (max-width: 21rem) { .context-chart-count { display: none; } }
+.dashboard-nav {
+  display: flex;
+  gap: 1.4rem;
+  padding: 0 1.25rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.dashboard-nav a {
+  padding: 0.65rem 0;
+  color: var(--muted);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+}
+.dashboard-nav a[aria-current="page"] {
+  color: var(--accent);
+  border-bottom-color: currentColor;
+}
+.context-main {
+  width: min(100%, 70rem);
+  margin: 0 auto;
+  padding: 1.5rem;
+  overflow-wrap: anywhere;
+}
+.context-intro {
+  margin-bottom: 1.4rem;
+}
+.context-intro h1 {
+  font-size: clamp(1.9rem, 3vw, 2.7rem);
+  letter-spacing: -0.045em;
+  line-height: 1.15;
+  margin: 0.2em 0;
+}
+.context-intro p,
+.context-card p {
+  margin: 0.35em 0;
+}
+.context-workspace,
+.context-muted {
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.context-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.context-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  margin-bottom: 1rem;
+  padding: clamp(1rem, 2vw, 1.35rem);
+}
+.context-card h2 {
+  margin: 0 0 0.5em;
+  font-size: 1.05rem;
+  letter-spacing: -0.015em;
+}
+.context-card progress {
+  display: block;
+  width: 100%;
+  height: 0.65rem;
+  margin: 0.7rem 0;
+  border: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  appearance: none;
+  background: var(--lift);
+}
+.context-card progress::-webkit-progress-bar {
+  background: var(--lift);
+}
+.context-card progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 12px;
+}
+.context-card progress::-moz-progress-bar {
+  background: var(--accent);
+  border-radius: 12px;
+}
+.context-occupancy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.7rem;
+}
+.context-metric {
+  font-size: 2rem;
+  line-height: 1.15;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+}
+.context-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.35rem 1rem;
+}
+.context-eyebrow {
+  color: var(--dim);
+  font: 0.68rem var(--mono);
+  letter-spacing: 0.09em;
+  white-space: nowrap;
+}
+.context-meta,
+.context-boundary {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.context-card dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.2rem 1rem;
+  margin: 0.7rem 0 0;
+}
+.context-card dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.context-turn,
+.context-boundary,
+.context-preview {
+  border-top: 1px solid var(--line);
+  padding: 0.6rem 0;
+}
+.context-turn summary,
+.context-preview summary {
+  cursor: pointer;
+}
+.context-stack {
+  display: block;
+  width: 100%;
+  height: 0.55rem;
+  margin: 0.65rem 0;
+  border-radius: 5px;
+  background: var(--lift);
+}
+.context-turn-stats {
+  color: var(--muted);
+  font-size: 0.84rem;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.7rem;
+  margin-left: 0.55rem;
+}
+.context-turn-stats .context-stack {
+  width: clamp(4rem, 12vw, 9rem);
+  height: 0.38rem;
+  margin: 0;
+}
+.context-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  color: var(--muted);
+  font-size: 0.76rem;
+  padding: 0.65rem 0 1rem;
+}
+.context-key {
+  display: inline-flex;
+  gap: 0.42em;
+  align-items: center;
+}
+.context-card [data-color="input"],
+.context-card [data-color="user"] {
+  --series: var(--accent);
+}
+.context-card [data-color="read"],
+.context-card [data-color="assistant"] {
+  --series: var(--green);
+}
+.context-card [data-color="write"],
+.context-card [data-color="summary"] {
+  --series: #b99be9;
+}
+.context-card [data-color="output"],
+.context-card [data-color="tool"] {
+  --series: var(--blue);
+}
+.context-card [data-color="system"],
+.context-card [data-color="model"] {
+  --series: var(--red);
+}
+.context-card [data-color="compact"] {
+  --series: var(--warning);
+}
+.context-card [data-color="warm"] {
+  --series: var(--green);
+}
+[data-theme="paper"] .context-card :is([data-color="write"], [data-color="summary"]) {
+  --series: #8059b6;
+}
+.context-swatch {
+  background: var(--series, var(--dim));
+  width: 0.62em;
+  height: 0.62em;
+  flex: 0 0 auto;
+  border-radius: 2px;
+}
+.context-card rect[data-color] {
+  fill: var(--series, var(--dim));
+  stroke: none;
+}
+.context-plot {
+  --plot-height: clamp(5.6rem, 12vw, 8.6rem);
+  display: grid;
+  grid-template-columns: 3rem minmax(0, 1fr);
+  gap: 0.5rem;
+  margin-top: 0.85rem;
+}
+.context-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: var(--plot-height);
+  padding-block: 0.08rem;
+  text-align: right;
+}
+.context-plot-scroll {
+  overflow-x: auto;
+}
+.context-axis,
+.context-chart-caption {
+  font: 0.69rem var(--mono);
+  color: var(--dim);
+}
+.context-chart-caption {
+  display: flex;
+  justify-content: space-between;
+  margin: 0.35rem 0 0 3.5rem;
+}
+.context-graph {
+  display: block;
+  width: 100%;
+  min-width: 18rem;
+  height: var(--plot-height);
+}
+.context-graph.is-dense {
+  min-width: 50rem;
+}
+.context-chart-hit {
+  fill: transparent;
+  stroke: none;
+  pointer-events: all;
+}
+.context-chart-link:hover .context-chart-hit,
+.context-chart-link:focus-visible .context-chart-hit {
+  fill: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.context-chart-link:focus-visible .context-chart-hit {
+  stroke: var(--accent);
+  vector-effect: non-scaling-stroke;
+}
+.context-graph :is(line, path) {
+  vector-effect: non-scaling-stroke;
+}
+.context-gridline {
+  stroke: var(--line);
+}
+.context-event {
+  stroke: var(--series, var(--dim));
+  stroke-width: 1.5;
+  stroke-dasharray: 3 4;
+}
+.context-event-marker {
+  fill: var(--series, var(--dim));
+  stroke: none;
+}
+.context-unknown,
+.context-zero {
+  stroke: var(--dim);
+  fill: none;
+  stroke-width: 1.5;
+}
+.context-zero {
+  stroke-width: 2.5;
+}
+.context-page .status #connection {
+  display: inline;
+}
+.context-event-key {
+  color: var(--series, var(--text));
+}
+.context-requests {
+  margin-top: 0.65rem;
+  display: grid;
+  gap: 0.55rem;
+}
+.context-request {
+  border-left: 2px solid var(--line);
+  padding-left: 0.7rem;
+}
+.context-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+.context-preview pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.context-error {
+  color: var(--danger, #ff9292);
+}
+@media (max-width: 40rem) {
+  .context-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .context-main {
+    padding: 1rem;
+  }
+}
+@media (max-width: 21rem) {
+  .context-chart-count {
+    display: none;
+  }
+}

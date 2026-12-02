@@ -1,63 +1,38 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { decodeSection, group, int, oneOf, section, Type, type Config, type Read } from "../lib/settings.ts";
 
-export type ActivitySettings = {
-  /** Where live output from running agents appears in the widget, if anywhere. */
-  outputLayout: "off" | "inline" | "stacked";
-  stackedPreviewLines: number;
-};
+/** `settings.json` → `agents`. */
+export const agentSettings = section(
+  "agents",
+  group({
+    defaultModel: Type.Optional(
+      Type.String({
+        pattern: "\\S",
+        description:
+          "Model for agents whose request and definition name none (`provider/model` or a unique model ID); the parent's model when unset",
+      }),
+    ),
+    maxDepth: int(2, "Deepest nesting of agents; the main session is depth 0", { min: 1 }),
+    maxLiveRuns: int(4, "Live runs across the session, including waiting and nested runs", { min: 1 }),
+    maxRetainedRuns: int(20, "Finished runs kept for inspection and follow-up messages; older ones are dropped", { min: 0 }),
+    activityWidget: group({
+      maxRuns: int(3, "Most runs listed in the activity widget", { min: 1 }),
+      outputLayout: oneOf(
+        ["off", "inline", "stacked"],
+        "off",
+        "Where live output from running agents appears in the widget: stacked previews under each run, one inline line, or off",
+      ),
+      stackedPreviewLines: int(3, "Preview rows per run in the stacked layout", { min: 1, max: 5 }),
+    }),
+  }),
+);
 
-export type AgentSettings = {
-  /** Model for agents whose request and definition name none; the parent's model when absent. */
-  defaultModel?: string;
-  maxDepth: number;
-  maxLiveRuns: number;
-  activityWidget: ActivitySettings;
-};
+export type AgentSettings = Config<typeof agentSettings>;
+export type ActivitySettings = AgentSettings["activityWidget"];
 
-const object = (value: unknown, key: string): Record<string, unknown> => {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(`${key} must be an object`);
-  }
-  return value as Record<string, unknown>;
-};
-
-const integer = (value: unknown, key: string, fallback: number, min: number, max = Number.MAX_SAFE_INTEGER) => {
-  if (value === undefined) return fallback;
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max) {
-    throw new Error(`${key} must be an integer from ${min} to ${max}`);
-  }
-  return value;
-};
-
-export const parseAgentSettings = (value: unknown): AgentSettings => {
-  const config = object(value, "config");
-  const activity = config.activityWidget === undefined ? {} : object(config.activityWidget, "activityWidget");
-  const layout = activity.outputLayout === undefined ? "off" : activity.outputLayout;
-  if (layout !== "off" && layout !== "inline" && layout !== "stacked") {
-    throw new Error('activityWidget.outputLayout must be "off", "inline", or "stacked"');
-  }
-  const { defaultModel } = config;
-  if (defaultModel !== undefined && (typeof defaultModel !== "string" || !defaultModel.trim())) {
-    throw new Error("defaultModel must be a nonempty string");
-  }
-  return {
-    ...(defaultModel === undefined ? {} : { defaultModel: defaultModel.trim() }),
-    maxDepth: integer(config.maxDepth, "maxDepth", 2, 1),
-    maxLiveRuns: integer(config.maxLiveRuns, "maxLiveRuns", 4, 1),
-    activityWidget: {
-      outputLayout: layout,
-      stackedPreviewLines: integer(activity.stackedPreviewLines, "activityWidget.stackedPreviewLines", 3, 1, 5),
-    },
-  };
-};
-
-export const loadAgentSettings = (agentDir: string): AgentSettings => {
-  const path = join(agentDir, "agents.json");
-  try {
-    return parseAgentSettings(JSON.parse(readFileSync(path, "utf8")));
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return parseAgentSettings({});
-    throw new Error(`${path}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
-  }
+/** Decode the `agents` section of a settings object; invalid values fall back to defaults and are reported as problems. */
+export const parseAgentSettings = (settings: unknown): Read<typeof agentSettings.schema> => {
+  const read = decodeSection(agentSettings, settings);
+  const model = read.value.defaultModel?.trim();
+  const { defaultModel: _, ...rest } = read.value;
+  return { ...read, value: model ? { ...rest, defaultModel: model } : rest };
 };

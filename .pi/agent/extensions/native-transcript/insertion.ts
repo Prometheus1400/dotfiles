@@ -1,12 +1,13 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { InteractiveMode, type SettingsManager } from "@earendil-works/pi-coding-agent";
-import type { Component, Container } from "@earendil-works/pi-tui";
+import type { Component, Container, TUI } from "@earendil-works/pi-tui";
 
 const insertionKey = Symbol.for("kaleb.pi.native-transcript.insertion");
 
 type ChatRenderer = {
   addMessageToChat(message: AgentMessage, options?: unknown): void;
   chatContainer: Container;
+  ui: Pick<TUI, "requestRender">;
   settingsManager: SettingsManager;
   [insertionKey]?: { registrations: Map<string, Registration>; restore: () => void };
 };
@@ -21,7 +22,8 @@ type Decoration = {
   // Substitute Pi's insertion argument (including its optional editor history), not the source message.
   displayMessage?: AgentMessage;
   // Decorate the rows produced by Pi, optionally appending a companion below them.
-  afterInsert?: (nativeRows: readonly Component[]) => Component | void;
+  // refreshNativeRows invalidates these rows and redraws them if they are still mounted.
+  afterInsert?: (nativeRows: readonly Component[], refreshNativeRows: () => void) => Component | void;
 };
 
 type Prepare = (insertion: Insertion) => Decoration | undefined;
@@ -34,7 +36,7 @@ export function registerTranscriptDecoration(id: string, prepare: Prepare): () =
   const original = proto.addMessageToChat;
   if (typeof original !== "function") return () => {};
 
-  const state = proto[insertionKey] ??= (() => {
+  const state = (proto[insertionKey] ??= (() => {
     const registrations = new Map<string, Registration>();
     const insert: typeof original = function (this: ChatRenderer, message, options) {
       const chat = this;
@@ -47,7 +49,9 @@ export function registerTranscriptDecoration(id: string, prepare: Prepare): () =
           decoration = registrations.get(id)?.prepare({
             message,
             displayMessage,
-            get settings() { return chat.settingsManager; },
+            get settings() {
+              return chat.settingsManager;
+            },
           });
         } catch {
           // A display-only decorator must not prevent Pi from adding its message.
@@ -61,10 +65,16 @@ export function registerTranscriptDecoration(id: string, prepare: Prepare): () =
       original.call(chat, displayMessage, options);
       if (start === undefined) return;
       const nativeRows = chat.chatContainer.children.slice(start);
+      const refreshNativeRows = () => {
+        const mounted = nativeRows.filter(row => chat.chatContainer.children.includes(row));
+        if (!mounted.length) return;
+        for (const row of mounted) row.invalidate();
+        chat.ui.requestRender();
+      };
       for (const finish of after) {
         let companion: Component | void;
         try {
-          companion = finish(nativeRows);
+          companion = finish(nativeRows, refreshNativeRows);
         } catch {
           continue;
         }
@@ -79,7 +89,7 @@ export function registerTranscriptDecoration(id: string, prepare: Prepare): () =
         delete proto[insertionKey];
       },
     };
-  })();
+  })());
 
   const registration = { prepare };
   state.registrations.set(id, registration);

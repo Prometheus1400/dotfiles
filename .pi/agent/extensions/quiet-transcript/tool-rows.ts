@@ -11,8 +11,19 @@ export type TranscriptEvent =
   | { type: "agent_start" | "agent_settled" }
   | { type: "message_start" | "message_update" | "message_end"; message: Message }
   | { type: "tool_execution_start"; toolCallId: string; parentToolCallId?: string }
-  | { type: "tool_execution_end"; toolCallId: string; parentToolCallId?: string; isError: boolean; durationMs?: number }
-  | { type: string };
+  | { type: "tool_execution_end"; toolCallId: string; parentToolCallId?: string; isError: boolean; durationMs?: number };
+
+const transcriptTypes: ReadonlySet<string> = new Set<TranscriptEvent["type"]>([
+  "agent_start",
+  "agent_settled",
+  "message_start",
+  "message_update",
+  "message_end",
+  "tool_execution_start",
+  "tool_execution_end",
+]);
+/** Session events of other types pass through a transcript untouched. */
+const isTranscriptEvent = (event: { readonly type: string }): event is TranscriptEvent => transcriptTypes.has(event.type);
 
 /**
  * Quiet tool rows for one transcript: the call store fed by that transcript's events, and the renderers whose rows
@@ -29,12 +40,13 @@ export const createToolRows = (options: {
 }) => {
   const { levelOf } = options;
   const calls = createCallStore(levelOf);
-  let renderer = createCallRenderer(options.config, calls.view, options.presentations);
+  let presentations = options.presentations;
+  let renderer = createCallRenderer(options.config, calls.view, presentations);
   let highlights = false;
   let running = false;
   let requestRender: () => void = () => {};
   let keyText: KeybindingHints["keyText"] = () => "";
-  const toolView = (expanded: boolean): ToolView => expanded ? "expanded" : highlights ? "highlights" : "collapsed";
+  const toolView = (expanded: boolean): ToolView => (expanded ? "expanded" : highlights ? "highlights" : "collapsed");
   const liveThinking = () => options.inlineThinking() && running;
 
   // A row draws the same lines until the store changes, unless a call it shows is still running (its time ticks).
@@ -43,7 +55,14 @@ export const createToolRows = (options: {
     if (!call || isActive(call)) return false;
     if (levelOf(call.name) === "persistent") return true;
     const segment = calls.view.getSegment(id);
-    return !!segment && !segment.live && !segment.ids.some((i) => { const c = calls.view.getCall(i); return !c || isActive(c); });
+    return (
+      !!segment &&
+      !segment.live &&
+      !segment.ids.some(i => {
+        const c = calls.view.getCall(i);
+        return !c || isActive(c);
+      })
+    );
   };
 
   type Frame = { key: readonly unknown[]; lines: string[] };
@@ -57,12 +76,16 @@ export const createToolRows = (options: {
     // One frame per tool view, so switching back to a view reuses what it drew.
     private readonly frames = new Map<ToolView, Frame>();
 
-    constructor(id: string) { this.id = id; }
+    constructor(id: string) {
+      this.id = id;
+    }
 
     render(width: number): string[] {
       if (!this.theme) return [];
       const view = toolView(this.expanded);
-      const key = [calls.version(), renderer, this.theme, keyText, width, this.pad];
+      const call = calls.view.getCall(this.id);
+      const revision = call && presentations.get(call.name)?.revision?.(call.args);
+      const key = [calls.version(), renderer, this.theme, keyText, width, this.pad, revision];
       const frame = this.frames.get(view);
       if (frame && sameKey(frame.key, key)) return frame.lines;
       const lines = renderer.drawCall(this.id, { th: this.theme, width, pad: " ".repeat(this.pad), keyText }, view);
@@ -101,23 +124,28 @@ export const createToolRows = (options: {
 
   return {
     calls,
-    get renderer() { return renderer; },
-    get running() { return running; },
+    get renderer() {
+      return renderer;
+    },
     /** Redraw with new settings; rows Pi already built keep reading this store. */
-    configure(config: Config, presentations: ReadonlyMap<string, ToolPresentation>) {
+    configure(config: Config, next: ReadonlyMap<string, ToolPresentation>) {
+      presentations = next;
       renderer = createCallRenderer(config, calls.view, presentations);
       highlights = false;
     },
     /** Quiet renderers for a tool, or undefined when the tool keeps its own renderer. */
-    renderersFor: (name: string): ToolRenderers | undefined => levelOf(name) === "native" ? undefined : quiet(name),
+    renderersFor: (name: string): ToolRenderers | undefined => (levelOf(name) === "native" ? undefined : quiet(name)),
     toolView,
     /** The view after `current` in the Ctrl+O cycle. */
     nextView: (current: ToolView): ToolView => TOOL_VIEWS[(TOOL_VIEWS.indexOf(current) + 1) % TOOL_VIEWS.length]!,
     /** Collapsed and Highlights share Pi's collapsed tool state; this picks between them. */
-    setHighlights(value: boolean) { highlights = value; },
+    setHighlights(value: boolean) {
+      highlights = value;
+    },
     requestRender: () => requestRender(),
-    restore: (messages: readonly Message[]) => calls.restoreBranch(messages.map((message) => ({ type: "message", message }))),
-    observe(event: TranscriptEvent) {
+    restore: (messages: readonly Message[]) => calls.restoreBranch(messages.map(message => ({ type: "message", message }))),
+    observe(event: { readonly type: string }) {
+      if (!isTranscriptEvent(event)) return;
       switch (event.type) {
         case "agent_start":
           running = true;
@@ -128,24 +156,22 @@ export const createToolRows = (options: {
           calls.settleRun();
           break;
         case "message_start":
-          if ("message" in event) calls.startMessage(event.message, liveThinking());
+          calls.startMessage(event.message, liveThinking());
           break;
         case "message_update":
-          if ("message" in event && event.message.role === "assistant") calls.updateAssistant(event.message, liveThinking());
+          if (event.message.role === "assistant") calls.updateAssistant(event.message, liveThinking());
           break;
         case "message_end":
-          if ("message" in event && event.message.role === "assistant") calls.finishAssistant(event.message, liveThinking());
+          if (event.message.role === "assistant") calls.finishAssistant(event.message, liveThinking());
           break;
         case "tool_execution_start":
-          if ("toolCallId" in event && !event.parentToolCallId) calls.startExecution(event.toolCallId);
+          if (!event.parentToolCallId) calls.startExecution(event.toolCallId);
           break;
         case "tool_execution_end":
-          if ("isError" in event && !event.parentToolCallId) return calls.finishExecution(event.toolCallId, event.isError, event.durationMs);
+          if (!event.parentToolCallId) return calls.finishExecution(event.toolCallId, event.isError, event.durationMs);
           break;
       }
       return false;
     },
   };
 };
-
-export type ToolRows = ReturnType<typeof createToolRows>;

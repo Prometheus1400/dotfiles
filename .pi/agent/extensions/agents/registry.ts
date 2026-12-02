@@ -25,24 +25,57 @@ export type Activity = {
 type RunTiming = { startedAt: number; stateSince: number; lastActivityAt?: number };
 export type Question = { id: string; text: string; context?: string; finish: (answer?: string) => void };
 export type Attempt = { controller: AbortController };
-export type Run<Session> = RunInfo & RunTiming & (
-  | { state: "starting"; attempt: Attempt }
-  | { state: "running"; attempt: Attempt; session: Session; activity: Activity }
-  | { state: "waiting"; attempt: Attempt; session: Session; activity: Activity; question: Question }
-  | { state: "done"; session: Session; activity: Activity; result: string }
-  | { state: "failed"; activity?: Activity; error: string }
-  | { state: "stopped"; activity?: Activity }
-);
+export type Run<Session> = RunInfo &
+  RunTiming &
+  (
+    | { state: "starting"; attempt: Attempt }
+    | { state: "running"; attempt: Attempt; session: Session; activity: Activity }
+    | { state: "waiting"; attempt: Attempt; session: Session; activity: Activity; question: Question }
+    | { state: "done"; session: Session; activity: Activity; result: string }
+    | { state: "failed"; activity?: Activity; error: string }
+    | { state: "stopped"; activity?: Activity }
+  );
 export type LiveRun<Session> = Extract<Run<Session>, { attempt: Attempt }>;
 export type Outcome = { state: "done"; result: string } | { state: "failed"; error: string };
 export const isLive = <Session>(run: Run<Session>): run is LiveRun<Session> => "attempt" in run;
 
-const info = ({ id, parentId, depth, background, agent, label, task, cwd, startedAt, stateSince, lastActivityAt }: RunInfo & RunTiming): RunInfo & RunTiming =>
-  ({ id, parentId, depth, background, agent, label, task, cwd, startedAt, stateSince, lastActivityAt });
+const info = ({
+  id,
+  parentId,
+  depth,
+  background,
+  agent,
+  label,
+  task,
+  cwd,
+  startedAt,
+  stateSince,
+  lastActivityAt,
+}: RunInfo & RunTiming): RunInfo & RunTiming => ({
+  id,
+  parentId,
+  depth,
+  background,
+  agent,
+  label,
+  task,
+  cwd,
+  startedAt,
+  stateSince,
+  lastActivityAt,
+});
 
-export const createRunRegistry = <Session>({ maxDepth, maxLiveRuns, dispose, onError, now = () => performance.now() }: {
+export const createRunRegistry = <Session>({
+  maxDepth,
+  maxLiveRuns,
+  maxRetainedRuns = 20,
+  dispose,
+  onError,
+  now = () => performance.now(),
+}: {
   maxDepth: number;
   maxLiveRuns: number;
+  maxRetainedRuns?: number;
   dispose: (session: Session) => Promise<void>;
   onError: (error: unknown) => void;
   now?: () => number;
@@ -54,11 +87,17 @@ export const createRunRegistry = <Session>({ maxDepth, maxLiveRuns, dispose, onE
   let closed = false;
   const emit = () => {
     for (const listener of listeners) {
-      try { listener(); } catch (error) { onError(error); }
+      try {
+        listener();
+      } catch (error) {
+        onError(error);
+      }
     }
   };
   const close = (session: Session) => {
-    const closing = Promise.resolve().then(() => dispose(session)).catch(onError);
+    const closing = Promise.resolve()
+      .then(() => dispose(session))
+      .catch(onError);
     closings.add(closing);
     void closing.then(() => closings.delete(closing));
   };
@@ -80,7 +119,7 @@ export const createRunRegistry = <Session>({ maxDepth, maxLiveRuns, dispose, onE
   const rememberFinished = (id: string) => {
     if (closed) return;
     finished.add(id);
-    if (finished.size <= 20) return;
+    if (finished.size <= maxRetainedRuns) return;
     const oldest = finished.values().next().value;
     if (oldest === undefined) return;
     const previous = runs.get(oldest);
@@ -101,13 +140,16 @@ export const createRunRegistry = <Session>({ maxDepth, maxLiveRuns, dispose, onE
     return true;
   };
   return {
+    now,
     snapshot: () => [...runs.values()],
     get: (id: string) => runs.get(id),
     live,
     own: requireOwned,
     subscribe(listener: () => void) {
       listeners.add(listener);
-      return () => { listeners.delete(listener); };
+      return () => {
+        listeners.delete(listener);
+      };
     },
     start(input: Omit<RunInfo, "id" | "depth">) {
       requireSlot();
@@ -119,7 +161,15 @@ export const createRunRegistry = <Session>({ maxDepth, maxLiveRuns, dispose, onE
       if (depth > maxDepth) throw new Error(`Maximum agent depth is ${maxDepth}`);
       if (parent && input.background) throw new Error("Nested agents must run in the foreground");
       const startedAt = now();
-      const run = { ...input, id: randomUUID(), depth, startedAt, stateSince: startedAt, state: "starting" as const, attempt: { controller: new AbortController() } };
+      const run = {
+        ...input,
+        id: randomUUID(),
+        depth,
+        startedAt,
+        stateSince: startedAt,
+        state: "starting" as const,
+        attempt: { controller: new AbortController() },
+      };
       runs.set(run.id, run);
       emit();
       return run;
@@ -184,8 +234,15 @@ export const createRunRegistry = <Session>({ maxDepth, maxLiveRuns, dispose, onE
       const { result: _result, ...rest } = previous;
       const startedAt = now();
       const { model, effort } = rest.activity;
-      const run = { ...rest, state: "running" as const, startedAt, stateSince: startedAt, lastActivityAt: undefined,
-        activity: { model, effort, status: "Thinking…", output: [] }, attempt: { controller: new AbortController() } };
+      const run = {
+        ...rest,
+        state: "running" as const,
+        startedAt,
+        stateSince: startedAt,
+        lastActivityAt: undefined,
+        activity: { model, effort, status: "Thinking…", output: [] },
+        attempt: { controller: new AbortController() },
+      };
       finished.delete(id);
       runs.set(id, run);
       emit();

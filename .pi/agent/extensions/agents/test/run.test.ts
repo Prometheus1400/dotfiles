@@ -6,7 +6,7 @@ import { DELEGATE } from "../definitions.ts";
 import { createAgentRuntime, type ChildSession, type Notice, type SpawnRequest } from "../run.ts";
 
 const input = { task: "Check the tests", label: "test run", cwd: "/tmp" };
-const settings = parseAgentSettings({});
+const settings = parseAgentSettings({}).value;
 const setup = (prompt: (request: SpawnRequest<null>, task: string, turn: number) => Promise<string>) => {
   const notices: Notice[] = [];
   const disposals: string[] = [];
@@ -16,8 +16,10 @@ const setup = (prompt: (request: SpawnRequest<null>, task: string, turn: number)
   const runtime = createAgentRuntime({
     settings,
     definitions: new Map([[DELEGATE.name, DELEGATE]]),
-    notify: (notice) => notices.push(notice),
-    onError: (error) => { throw error; },
+    notify: notice => notices.push(notice),
+    onError: error => {
+      throw error;
+    },
     async spawn(request: SpawnRequest<null>): Promise<ChildSession> {
       let turn = 0;
       return {
@@ -27,10 +29,21 @@ const setup = (prompt: (request: SpawnRequest<null>, task: string, turn: number)
           emit({ ...activity, status: "responding", output: [task] });
           return prompt(request, task, ++turn);
         },
-        async steer(message) { steers.push(message); },
-        async dispose() { disposals.push(request.run.id); },
-        transcript: { messages: () => [], streaming: () => undefined, running: () => false, subscribe: () => () => {}, toolDefinition: () => undefined,
-          cwd: request.run.cwd, display: { outputPad: 0, hideThinking: false, codeBlockIndent: "  " } },
+        async steer(message) {
+          steers.push(message);
+        },
+        async dispose() {
+          disposals.push(request.run.id);
+        },
+        transcript: {
+          messages: () => [],
+          streaming: () => undefined,
+          running: () => false,
+          subscribe: () => () => {},
+          toolDefinition: () => undefined,
+          cwd: request.run.cwd,
+          display: { outputPad: 0, hideThinking: false, codeBlockIndent: "  " },
+        },
       };
     },
   });
@@ -51,16 +64,29 @@ test("background asks, completes, and resumes with its original session", async 
   assert.ok(launch.id);
   await setImmediate();
   const question = questionId(notices);
-  assert.deepEqual(notices[0], { type: "question", details: {
-    questionId: question, agentPath: "delegate · test run", question: "Which test?", context: "One test is flaky",
-  } });
+  assert.deepEqual(notices[0], {
+    type: "question",
+    details: {
+      questionId: question,
+      agentPath: "delegate · test run",
+      question: "Which test?",
+      context: "One test is flaky",
+    },
+  });
   assert.equal(runtime.registry.get(launch.id)?.state, "waiting");
   assert.match(runtime.status(launch.id).text, /waiting for supervisor/);
   runtime.reply(question, "unit tests");
   assert.throws(() => runtime.reply(question, "duplicate"), /No pending question/);
-  assert.deepEqual(notices.slice(1), [{ type: "answered", details: {
-    questionId: question, agentPath: "delegate · test run", answer: "unit tests",
-  } }]);
+  assert.deepEqual(notices.slice(1), [
+    {
+      type: "answered",
+      details: {
+        questionId: question,
+        agentPath: "delegate · test run",
+        answer: "unit tests",
+      },
+    },
+  ]);
   await setImmediate();
   assert.equal(runtime.registry.get(launch.id)?.state, "done");
   const completion = notices.at(-1);
@@ -78,7 +104,7 @@ test("background asks, completes, and resumes with its original session", async 
 });
 
 test("a foreground call rejects supervisor requests instead of deadlocking", async () => {
-  const { runtime, notices } = setup(async (request) => request.ask("Which test?"));
+  const { runtime, notices } = setup(async request => request.ask("Which test?"));
   const result = await runtime.launch({ ...input, background: false }, { context: null });
   assert.equal(result.error, true);
   assert.match(result.text, /blocked on a foreground agent/);
@@ -87,7 +113,7 @@ test("a foreground call rejects supervisor requests instead of deadlocking", asy
 });
 
 test("stop unblocks a question without publishing a late completion", async () => {
-  const { runtime, notices, disposals } = setup(async (request) => request.ask("Which test?"));
+  const { runtime, notices, disposals } = setup(async request => request.ask("Which test?"));
   const launch = await runtime.launch(input, { context: null });
   assert.ok(launch.id);
   await setImmediate();
@@ -95,12 +121,15 @@ test("stop unblocks a question without publishing a late completion", async () =
   assert.throws(() => runtime.reply(questionId(notices), "too late"), /No pending question/);
   await runtime.shutdown();
   assert.deepEqual(disposals, [launch.id]);
-  assert.deepEqual(notices.map(({ type }) => type), ["question"]);
+  assert.deepEqual(
+    notices.map(({ type }) => type),
+    ["question"],
+  );
 });
 
 test("a running child receives steering and shuts down quietly", async () => {
-  const { runtime, notices, steers } = setup(async (request) => {
-    await new Promise<void>((resolve) => request.signal.addEventListener("abort", () => resolve(), { once: true }));
+  const { runtime, notices, steers } = setup(async request => {
+    await new Promise<void>(resolve => request.signal.addEventListener("abort", () => resolve(), { once: true }));
     return "late result";
   });
   const launch = await runtime.launch(input, { context: null });

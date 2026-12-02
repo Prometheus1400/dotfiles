@@ -1,9 +1,9 @@
-import type { TUI } from '@earendil-works/pi-tui';
-import { dockFill } from '../composer-layout/roles.ts';
-import { promptSpacerRows } from './geometry.ts';
+import type { TUI } from "@earendil-works/pi-tui";
+import { dockFill } from "../composer-layout/roles.ts";
+import { promptSpacerRows } from "./geometry.ts";
 
 export function promptSpacer(tui: TUI, initialRows: number, initialDocumentRows: number) {
-  let blanks = Array<string>(initialRows).fill('');
+  let blanks = Array<string>(initialRows).fill("");
   let target = initialDocumentRows;
   let viewport = tui.terminal.rows;
   let queued = false;
@@ -27,7 +27,7 @@ export function promptSpacer(tui: TUI, initialRows: number, initialDocumentRows:
           try {
             const desired = promptSpacerRows(target, tui.render(columns).length, blanks.length, rows);
             if (desired !== blanks.length) {
-              blanks = Array<string>(desired).fill('');
+              blanks = Array<string>(desired).fill("");
               tui.requestRender();
             }
           } finally {
@@ -35,9 +35,11 @@ export function promptSpacer(tui: TUI, initialRows: number, initialDocumentRows:
           }
         });
       }
-      return tui.mode === 'regular' ? blanks : [];
+      return tui.mode === "regular" ? blanks : [];
     },
     invalidate() {},
-    dispose() { disposed = true; },
+    dispose() {
+      disposed = true;
+    },
   };
 }

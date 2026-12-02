@@ -5,12 +5,19 @@ import { publishToolPresentation, requestQuietTranscript } from "../quiet-transc
 import { publishDockProvider } from "../work-dock/api.ts";
 import { mountActivity } from "./activity-widget.ts";
 import { browseAgents, inspectAgent } from "./browser.ts";
-import { loadAgentSettings } from "./config.ts";
+import { renderAgentCompletion } from "./completion-notice.ts";
+import { parseAgentSettings } from "./config.ts";
 import { loadDefinitions, type Definition } from "./definitions.ts";
 import { isLive } from "./registry.ts";
 import { createAgentRuntime, type AgentRuntime } from "./run.ts";
 import { createChild } from "./session.ts";
-import { ANSWER_ENTRY, formatSupervisorQuestion, QUESTION_MESSAGE, renderSupervisorAnswer, renderSupervisorQuestion } from "./supervisor-notice.ts";
+import {
+  ANSWER_ENTRY,
+  formatSupervisorQuestion,
+  QUESTION_MESSAGE,
+  renderSupervisorAnswer,
+  renderSupervisorQuestion,
+} from "./supervisor-notice.ts";
 import { registerAgentTools } from "./tools.ts";
 
 const projectRoot = (cwd: string): string => {
@@ -29,9 +36,12 @@ export default function agents(pi: ExtensionAPI) {
   };
   registerAgentTools(pi, { runtime, definitions: () => definitions, canLaunch: true });
   pi.registerMessageRenderer(QUESTION_MESSAGE, renderSupervisorQuestion);
+  pi.registerMessageRenderer("agents-complete", renderAgentCompletion);
   pi.registerEntryRenderer(ANSWER_ENTRY, renderSupervisorAnswer);
   publishToolPresentation(pi.events, "agent", {
-    icon: "\u{f06a9}", color: "toolTitle", highlight: true,
+    icon: "\u{f06a9}",
+    color: "toolTitle",
+    highlight: true,
     summarize: ({ agent, label }) => `${typeof agent === "string" ? agent : "delegate"} · ${typeof label === "string" ? label : ""}`,
   });
   publishToolPresentation(pi.events, "agent_reply", { label: "agent reply", summarize: () => "" });
@@ -45,50 +55,89 @@ export default function agents(pi: ExtensionAPI) {
     current = undefined;
     const agentDir = getAgentDir();
     const report = (error: unknown) => ctx.ui.notify(error instanceof Error ? error.message : String(error), "warning");
-    const settings = loadAgentSettings(agentDir);
+    const { value: settings, problems } = parseAgentSettings(pi.getSettings());
+    for (const problem of problems) report(`settings.json ${problem}`);
     const loaded = loadDefinitions(agentDir, ctx.isProjectTrusted() ? projectRoot(ctx.cwd) : undefined);
     definitions = loaded.definitions;
     for (const error of loaded.errors) report(error);
     const instance: AgentRuntime<ExtensionContext> = createAgentRuntime({
-      settings, definitions, onError: report,
+      settings,
+      definitions,
+      onError: report,
       notify(notice) {
         switch (notice.type) {
           case "question":
-            pi.sendMessage({
-              customType: QUESTION_MESSAGE, content: formatSupervisorQuestion(notice.details), display: true, details: notice.details,
-            }, { triggerTurn: true, deliverAs: "steer" });
+            pi.sendMessage(
+              {
+                customType: QUESTION_MESSAGE,
+                content: formatSupervisorQuestion(notice.details),
+                display: true,
+                details: notice.details,
+              },
+              { triggerTurn: true, deliverAs: "steer" },
+            );
             break;
           case "answered":
             pi.appendEntry(ANSWER_ENTRY, notice.details);
             break;
           case "complete":
-            pi.sendMessage({ customType: "agents-complete", content: notice.content, display: true, details: notice.details },
-              { triggerTurn: true, deliverAs: "followUp" });
+            pi.sendMessage(
+              { customType: "agents-complete", content: notice.content, display: true, details: notice.details },
+              { triggerTurn: true, deliverAs: "followUp" },
+            );
             break;
         }
       },
-      spawn: (request) => createChild(
-        { ...request, definition: { ...request.definition, model: request.definition.model ?? settings.defaultModel } }, agentDir, (deny): ExtensionFactory => (childPi) => {
-        registerAgentTools(childPi, {
-          runtime: () => instance, definitions: () => loaded.definitions, parentId: request.run.id,
-          deny, canLaunch: request.run.depth < settings.maxDepth, ask: request.ask,
-        });
-      }),
+      spawn: request =>
+        createChild(
+          { ...request, definition: { ...request.definition, model: request.definition.model ?? settings.defaultModel } },
+          agentDir,
+          (deny): ExtensionFactory =>
+            childPi => {
+              registerAgentTools(childPi, {
+                runtime: () => instance,
+                definitions: () => loaded.definitions,
+                parentId: request.run.id,
+                deny,
+                canLaunch: request.run.depth < settings.maxDepth,
+                ask: request.ask,
+              });
+            },
+        ),
     });
     const source = { ...instance.registry, definitions, quiet };
     const activity = mountActivity(ctx, instance.registry, settings.activityWidget);
     const dock = publishDockProvider(pi.events, {
-      id: "agents", singular: "agent", plural: "agents",
-      snapshot: () => instance.registry.snapshot().filter(isLive).map((run) => ({
-        // Lifecycle state and kind only, like process rows; the activity widget shows the live detail.
-        id: run.id, parentId: run.parentId, label: run.label, status: run.state, secondary: "agent",
-        tone: run.state === "waiting" ? "warning" : undefined,
-      })),
+      id: "agents",
+      singular: "agent",
+      plural: "agents",
+      snapshot: () =>
+        instance.registry
+          .snapshot()
+          .filter(isLive)
+          .map(run => ({
+            // Lifecycle state and kind only, like process rows; the activity widget shows the live detail.
+            id: run.id,
+            parentId: run.parentId,
+            label: run.label,
+            status: run.state,
+            secondary: "agent",
+            tone: run.state === "waiting" ? "warning" : undefined,
+          })),
       subscribe: instance.registry.subscribe,
       inspect: (id, inspector) => inspectAgent(inspector, source, id),
-      kill(id) { instance.stop(id); },
+      kill(id) {
+        instance.stop(id);
+      },
     });
-    current = { runtime: instance, async dispose() { dock(); activity(); await instance.shutdown(); } };
+    current = {
+      runtime: instance,
+      async dispose() {
+        dock();
+        activity();
+        await instance.shutdown();
+      },
+    };
   });
   pi.on("session_shutdown", async () => {
     const active = current;

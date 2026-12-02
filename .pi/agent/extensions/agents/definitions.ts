@@ -4,7 +4,7 @@ import { parseFrontmatter, type ExtensionContext } from "@earendil-works/pi-codi
 
 export type Thinking = NonNullable<ExtensionContext["thinkingLevel"]>;
 export const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const satisfies readonly Thinking[];
-export const isThinking = (value: unknown): value is Thinking => THINKING.some((level) => level === value);
+export const isThinking = (value: unknown): value is Thinking => THINKING.some(level => level === value);
 
 export type Denials = Readonly<Record<"tools" | "mcp" | "skills", readonly string[]>>;
 export const EMPTY_DENIALS: Denials = { tools: [], mcp: [], skills: [] };
@@ -25,8 +25,11 @@ export type Definition = {
 };
 
 export const DELEGATE: Definition = {
-  name: "delegate", description: "General-purpose agent for delegated coding and research tasks",
-  prompt: "", source: "built-in", deny: EMPTY_DENIALS,
+  name: "delegate",
+  description: "General-purpose agent for delegated coding and research tasks",
+  prompt: "",
+  source: "built-in",
+  deny: EMPTY_DENIALS,
 };
 
 const namePattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
@@ -39,8 +42,8 @@ const readDenials = (value: unknown): Denials => {
     const values: unknown = record[key];
     if (values === undefined) return [];
     if (!Array.isArray(values) || !values.every(nonempty)) throw new Error(`deny.${key} must contain only nonempty names`);
-    if (key === "tools" && values.some((name) => name.includes("*"))) throw new Error("deny.tools requires exact tool names");
-    return [...new Set(values.map((name) => name.trim()))];
+    if (key === "tools" && values.some(name => name.includes("*"))) throw new Error("deny.tools requires exact tool names");
+    return [...new Set(values.map(name => name.trim()))];
   };
   for (const key of Object.keys(record)) {
     if (!Object.hasOwn(EMPTY_DENIALS, key)) throw new Error(`unknown deny key: ${key}`);
@@ -49,7 +52,10 @@ const readDenials = (value: unknown): Denials => {
 };
 
 export const parseDefinition = (text: string, source: string): Definition => {
-  const { frontmatter: { name, description, model, thinking, deny }, body } = parseFrontmatter(text);
+  const {
+    frontmatter: { name, description, model, thinking, deny },
+    body,
+  } = parseFrontmatter(text);
   if (typeof name !== "string" || !namePattern.test(name)) throw new Error("name must contain letters, numbers, hyphens, or underscores");
   if (!nonempty(description)) throw new Error("description is required");
   if (model !== undefined && !nonempty(model)) throw new Error("model must be a nonempty string");
@@ -79,7 +85,9 @@ export const loadDefinitions = (agentDir: string, trustedProject?: string) => {
                 throw new Error(`duplicate agent ${def.name}${previous ? ` (also ${previous.source})` : ""}`);
               }
               scope.set(def.name, def);
-            } catch (error) { report(child, error); }
+            } catch (error) {
+              report(child, error);
+            }
           }
         }
       } catch (error) {

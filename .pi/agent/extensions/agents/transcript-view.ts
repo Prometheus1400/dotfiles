@@ -1,6 +1,11 @@
 import {
-  AssistantMessageComponent, getMarkdownTheme, ToolExecutionComponent, UserMessageComponent,
-  type AgentSession, type AgentSessionEvent, type ToolDefinition,
+  AssistantMessageComponent,
+  getMarkdownTheme,
+  ToolExecutionComponent,
+  UserMessageComponent,
+  type AgentSession,
+  type AgentSessionEvent,
+  type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { Container, type TUI } from "@earendil-works/pi-tui";
@@ -27,19 +32,27 @@ export const sessionSource = (session: AgentSession): TranscriptSource => ({
   messages: () => session.messages,
   streaming: () => session.state.streamingMessage,
   running: () => session.isStreaming,
-  subscribe: (listener) => session.subscribe(listener),
-  toolDefinition: (name) => session.getToolDefinition(name),
+  subscribe: listener => session.subscribe(listener),
+  toolDefinition: name => session.getToolDefinition(name),
   cwd: session.sessionManager.getCwd(),
   get display() {
     const settings = session.settingsManager;
-    return { outputPad: settings.getOutputPad(), hideThinking: settings.getHideThinkingBlock(), codeBlockIndent: settings.getCodeBlockIndent() };
+    return {
+      outputPad: settings.getOutputPad(),
+      hideThinking: settings.getHideThinkingBlock(),
+      codeBlockIndent: settings.getCodeBlockIndent(),
+    };
   },
 });
 
 const VIEW_ACTIONS: Readonly<Record<string, string>> = { collapsed: "collapse", highlights: "highlights", expanded: "expand" };
 
-const failure = (message: AssistantMessage) => message.stopReason === "aborted" ? message.errorMessage || "Operation aborted"
-  : message.stopReason === "error" ? message.errorMessage || "Error" : undefined;
+const failure = (message: AssistantMessage) =>
+  message.stopReason === "aborted"
+    ? message.errorMessage || "Operation aborted"
+    : message.stopReason === "error"
+      ? message.errorMessage || "Error"
+      : undefined;
 
 /**
  * Renders a child session with Pi's own transcript components: Markdown replies, thinking, and tool calls with their
@@ -74,7 +87,7 @@ export const createTranscriptView = (source: TranscriptSource, tui: TUI, options
     replies.push(component);
     return component;
   };
-  const calls = (message: AssistantMessage) => message.content.flatMap((part) => part.type === "toolCall" ? [part] : []);
+  const calls = (message: AssistantMessage) => message.content.flatMap(part => (part.type === "toolCall" ? [part] : []));
   const fail = (text: string, ids: Iterable<string>) => {
     for (const id of ids) tools.get(id)?.updateResult({ content: [{ type: "text", text }], isError: true });
   };
@@ -91,7 +104,11 @@ export const createTranscriptView = (source: TranscriptSource, tui: TUI, options
       reply(message);
       for (const call of calls(message)) tool(call.id, call.name, call.arguments).setArgsComplete();
       const error = failure(message);
-      if (error) fail(error, calls(message).map(({ id }) => id));
+      if (error)
+        fail(
+          error,
+          calls(message).map(({ id }) => id),
+        );
     } else if (message.role === "toolResult") {
       tools.get(message.toolCallId)?.updateResult(message);
       resolved.add(message.toolCallId);
@@ -107,7 +124,7 @@ export const createTranscriptView = (source: TranscriptSource, tui: TUI, options
     live.updateContent(streaming, true);
   }
 
-  const unsubscribe = source.subscribe((event) => {
+  const unsubscribe = source.subscribe(event => {
     quiet?.observe(event);
     switch (event.type) {
       case "message_start":
@@ -156,10 +173,10 @@ export const createTranscriptView = (source: TranscriptSource, tui: TUI, options
   });
 
   return {
-    render: (width: number) => root.render(width).map((line) => line.replace(PROMPT_MARK, "")),
+    render: (width: number) => root.render(width).map(line => line.replace(PROMPT_MARK, "")),
     invalidate: () => root.invalidate(),
     get toggleLabel() {
-      return quiet ? VIEW_ACTIONS[quiet.nextViewLabel(expanded)] ?? quiet.nextViewLabel(expanded) : expanded ? "collapse" : "expand";
+      return quiet ? (VIEW_ACTIONS[quiet.nextViewLabel(expanded)] ?? quiet.nextViewLabel(expanded)) : expanded ? "collapse" : "expand";
     },
     toggle() {
       expanded = quiet ? quiet.cycleView(expanded).expanded : !expanded;

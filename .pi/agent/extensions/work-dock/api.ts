@@ -25,7 +25,10 @@ export type DockProvider = {
 export type CollectProviders = { add(provider: DockProvider): void };
 
 export const publishDockProvider = (events: ExtensionAPI["events"], provider: DockProvider) => {
-  const off = events.on(COLLECT, (request) => (request as CollectProviders).add(provider));
+  const off = events.on(COLLECT, request => (request as CollectProviders).add(provider));
   events.emit(CHANGED, undefined);
-  return () => { off(); events.emit(CHANGED, undefined); };
+  return () => {
+    off();
+    events.emit(CHANGED, undefined);
+  };
 };

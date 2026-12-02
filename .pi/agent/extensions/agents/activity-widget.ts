@@ -1,21 +1,27 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { dockActivity } from "../composer-layout/roles.ts";
+import { compactCount } from "../lib/format.ts";
+import { RAIL_CELLS, renderRail, type RailEntry } from "../lib/rail.ts";
 import type { ActivitySettings } from "./config.ts";
 import { DELEGATE } from "./definitions.ts";
 import { isLive, type LiveRun, type Run } from "./registry.ts";
 import { singleLine } from "./text.ts";
 
 const SPINNER = [..."⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"];
-const compactTokens = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const SEP = " · ";
-const fit = (text: string, width: number) => width > 0 ? truncateToWidth(text, width) : "";
+const fit = (text: string, width: number) => (width > 0 ? truncateToWidth(text, width) : "");
 
 export const renderActivity = <Session>(
-  runs: readonly LiveRun<Session>[], settings: ActivitySettings, width: number, height: number, frame: number, theme: Theme,
+  runs: readonly LiveRun<Session>[],
+  settings: ActivitySettings,
+  width: number,
+  height: number,
+  frame: number,
+  theme: Theme,
 ): string[] => {
   if (!runs.length || width <= 0 || height <= 0) return [];
-  const visible = runs.slice(0, Math.min(3, Math.max(0, height - 1)));
+  const visible = runs.slice(0, Math.min(settings.maxRuns, Math.max(0, height - 1)));
   const overflow = visible.length < runs.length;
   if (overflow && visible.length === height - 1) visible.pop();
   const output: string[][] = visible.map(() => []);
@@ -25,15 +31,15 @@ export const renderActivity = <Session>(
       for (const [index, run] of visible.entries()) {
         if (available <= 0) break;
         const line = run.state === "running" ? run.activity.output.at(-offset) : undefined;
-        if (line) { output[index].unshift(line); available--; }
+        const preview = output[index];
+        if (line && preview) {
+          preview.unshift(line);
+          available--;
+        }
       }
     }
   }
-  const rows = [theme.fg("accent", "Agents")];
-  for (const [index, run] of visible.entries()) {
-    const last = !overflow && index === visible.length - 1;
-    const rail = theme.fg("borderMuted", last ? "╰ " : "│ ");
-    const indent = last ? "  " : "│ ";
+  const entries = visible.map((run, index): RailEntry => {
     const waiting = run.state === "waiting";
     const activity = "activity" in run ? run.activity : undefined;
     const mark = theme.fg(waiting ? "warning" : "text", waiting ? "? " : `${SPINNER[frame % SPINNER.length]} `);
@@ -44,18 +50,22 @@ export const renderActivity = <Session>(
     const effort = model && activity?.effort ? `/${activity.effort}` : "";
     const label = singleLine(run.label);
     const usage = activity?.outputTokens;
-    const tokens = usage?.count ? `${usage.estimated ? "~" : ""}${compactTokens.format(usage.count).toLowerCase()} tok` : "";
-    const bodyWidth = width - 2;
+    const tokens = usage?.count ? `${usage.estimated ? "~" : ""}${compactCount(usage.count).toLowerCase()} tok` : "";
+    const bodyWidth = width - RAIL_CELLS;
     const use = (...pieces: string[]) => pieces.reduce((sum, part) => sum + visibleWidth(part), 0);
     const essentials = () => use(mark, label, SEP, status);
     if (waiting && essentials() > bodyWidth) status = "needs reply";
     // Stable identity leads and the changing status trails. When space runs out, shed effort, then model, then tokens, then name.
     const layouts = [
-      { identity: [agent, model + effort], tokens }, { identity: [agent, model], tokens },
-      { identity: [agent], tokens }, { identity: [agent], tokens: "" }, { identity: [], tokens: "" },
+      { identity: [agent, model + effort], tokens },
+      { identity: [agent, model], tokens },
+      { identity: [agent], tokens },
+      { identity: [agent], tokens: "" },
+      { identity: [], tokens: "" },
     ].map(({ identity, tokens }) => ({ identity: identity.filter(Boolean), tokens }));
-    const extra = ({ identity, tokens }: (typeof layouts)[number]) => use(...[...identity, tokens].filter(Boolean).map((field) => field + SEP));
-    const layout = layouts.find((candidate) => essentials() + extra(candidate) <= bodyWidth) ?? { identity: [], tokens: "" };
+    const extra = ({ identity, tokens }: (typeof layouts)[number]) =>
+      use(...[...identity, tokens].filter(Boolean).map(field => field + SEP));
+    const layout = layouts.find(candidate => essentials() + extra(candidate) <= bodyWidth) ?? { identity: [], tokens: "" };
     const { identity } = layout;
     const [name, modelField] = agent ? identity : ["", identity[0] ?? ""];
     const labelRoom = bodyWidth - use(mark, SEP, status) - extra(layout);
@@ -67,24 +77,23 @@ export const renderActivity = <Session>(
       ...(layout.tokens ? [theme.fg("muted", layout.tokens)] : []),
     ];
     const styleStatus = theme.fg(waiting ? "warning" : "text", status);
-    let row = rail + mark + [...lead, styleStatus].join(divider);
+    let body = mark + [...lead, styleStatus].join(divider);
     const inline = settings.outputLayout === "inline" && run.state === "running" ? run.activity.output.at(-1) : undefined;
-    const room = width - use(row, SEP);
-    if (inline && room >= Math.min(8, visibleWidth(inline))) row += divider + theme.fg("muted", fit(inline, room));
-    rows.push(row);
-    for (const [i, line] of output[index].entries()) {
-      const prefix = indent + (i === output[index].length - 1 ? "╰ " : "│ ");
-      rows.push(theme.fg("borderMuted", prefix) + theme.fg("muted", fit(line, width - 4)));
-    }
-  }
-  if (overflow && rows.length < height) rows.push(theme.fg("borderMuted", "╰ ") + theme.fg("muted", `+${runs.length - visible.length} more`));
-  return rows.map((row) => fit(row, width));
+    const room = bodyWidth - use(body, SEP);
+    if (inline && room >= Math.min(8, visibleWidth(inline))) body += divider + theme.fg("muted", fit(inline, room));
+    return { body, details: output[index] ?? [] };
+  });
+  return renderRail(theme, "Agents", entries, runs.length - visible.length, width, height);
 };
 
-export const mountActivity = <Session>(ctx: ExtensionContext, registry: {
-  snapshot(): readonly Run<Session>[];
-  subscribe(listener: () => void): () => void;
-}, settings: ActivitySettings) => {
+export const mountActivity = <Session>(
+  ctx: ExtensionContext,
+  registry: {
+    snapshot(): readonly Run<Session>[];
+    subscribe(listener: () => void): () => void;
+  },
+  settings: ActivitySettings,
+) => {
   if (!ctx.hasUI) return () => {};
   const live = () => registry.snapshot().filter(isLive);
   let frame = 0;
@@ -94,11 +103,20 @@ export const mountActivity = <Session>(ctx: ExtensionContext, registry: {
     timer = undefined;
     const runs = live();
     if (ctx.mode !== "tui") {
-      ctx.ui.setWidget("agents", runs.length ? runs.slice(0, 3).map((run) =>
-        `${singleLine(run.agent)} · ${singleLine(run.label)} · ${run.state === "waiting" ? "waiting on supervisor" : run.state}`) : undefined);
+      ctx.ui.setWidget(
+        "agents",
+        runs.length
+          ? runs
+              .slice(0, settings.maxRuns)
+              .map(
+                run =>
+                  `${singleLine(run.agent)} · ${singleLine(run.label)} · ${run.state === "waiting" ? "waiting on supervisor" : run.state}`,
+              )
+          : undefined,
+      );
       return;
     }
-    if (runs.some((run) => run.state !== "waiting")) {
+    if (runs.some(run => run.state !== "waiting")) {
       frame++;
       timer = setTimeout(redraw, 100);
       timer.unref?.();
@@ -111,7 +129,7 @@ export const mountActivity = <Session>(ctx: ExtensionContext, registry: {
       return {
         [dockActivity]: true as const,
         invalidate() {},
-        render: (width) => renderActivity(live(), settings, width, Math.floor(tui.terminal.rows / 3), frame, theme),
+        render: width => renderActivity(live(), settings, width, Math.floor(tui.terminal.rows / 3), frame, theme),
       };
     });
   }
@@ -121,5 +139,9 @@ export const mountActivity = <Session>(ctx: ExtensionContext, registry: {
     timer.unref?.();
   });
   redraw();
-  return () => { unsubscribe(); clearTimeout(timer); ctx.ui.setWidget("agents", undefined); };
+  return () => {
+    unsubscribe();
+    clearTimeout(timer);
+    ctx.ui.setWidget("agents", undefined);
+  };
 };

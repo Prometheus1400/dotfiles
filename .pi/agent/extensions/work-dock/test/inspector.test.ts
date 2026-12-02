@@ -8,18 +8,36 @@ const theme = { fg: (_tone: string, text: string) => text } as Theme;
 const logs = Array.from({ length: 20 }, (_, i) => ({ text: `event ${String(i + 1).padStart(2, "0")}` }));
 const setup = () => {
   let snapshot: InspectorSnapshot = {
-    title: "Process · fixtures", status: "running", live: true, output: logs,
-    empty: "No process output yet", details: [{ label: "Command", text: "run fixtures" }],
+    title: "Process · fixtures",
+    status: "running",
+    live: true,
+    output: logs,
+    empty: "No process output yet",
+    details: [{ label: "Command", text: "run fixtures" }],
   };
   let height = 12;
   let closed = false;
-  const inspector = createInspector({ read: () => snapshot, height: () => height, theme,
-    render() {}, back() { closed = true; } });
+  const inspector = createInspector({
+    read: () => snapshot,
+    height: () => height,
+    theme,
+    render() {},
+    back() {
+      closed = true;
+    },
+  });
   const frame = (width = 85) => inspector.render(width).join("\n");
   return {
-    inspector, frame, closed: () => closed,
-    update(next: Partial<InspectorSnapshot>) { snapshot = { ...snapshot, ...next }; inspector.refresh(); },
-    resize(rows: number) { height = rows; },
+    inspector,
+    frame,
+    closed: () => closed,
+    update(next: Partial<InspectorSnapshot>) {
+      snapshot = { ...snapshot, ...next };
+      inspector.refresh();
+    },
+    resize(rows: number) {
+      height = rows;
+    },
   };
 };
 
@@ -28,8 +46,12 @@ test("a live view renders above the output blocks and Ctrl+O toggles its expansi
   let expanded = false;
   const view = {
     render: (width: number) => [`transcript ${expanded ? "expanded" : "collapsed"} at ${width}`],
-    get toggleLabel() { return expanded ? "collapse" : "expand"; },
-    toggle() { expanded = !expanded; },
+    get toggleLabel() {
+      return expanded ? "collapse" : "expand";
+    },
+    toggle() {
+      expanded = !expanded;
+    },
   };
   update({ output: [{ label: "Supervisor question", text: "Which branch?" }], view });
   assert.match(frame(), /transcript collapsed at 81[\s\S]*Supervisor question[\s\S]*Which branch\?/);
@@ -79,17 +101,26 @@ test("tabs keep their own scroll position; Esc returns and the mouse can switch 
 
 test("wraps long output and preserves status at narrow widths without emitting control characters", () => {
   const { inspector, frame, update, resize } = setup();
-  update({ title: "Process · a very long name", status: "running", output: [{ text: "\x1b[31m日本語の長いログ message\r\nfinal line\x07" }] });
+  update({
+    title: "Process · a very long name",
+    status: "running",
+    output: [{ text: "\x1b[31m日本語の長いログ message\r\nfinal line\x07" }],
+  });
   const text = frame(27);
   assert.match(text, /running/);
   assert.match(text, /日本語の長いログ/);
   assert.match(text, /final line/);
   assert.doesNotMatch(text, /\x1b\[31m|\x07|\r/);
-  for (const [width, height] of [[27, 12], [20, 6], [9, 4], [2, 2]]) {
+  for (const [width, height] of [
+    [27, 12],
+    [20, 6],
+    [9, 4],
+    [2, 2],
+  ] as const) {
     resize(height);
     const rows = inspector.render(width);
     assert.ok(rows.length <= height);
-    assert.ok(rows.every((line) => visibleWidth(line) <= width));
+    assert.ok(rows.every(line => visibleWidth(line) <= width));
   }
 });
 
@@ -97,15 +128,22 @@ test("opening an inspector unsubscribes on close", async () => {
   let subscribed = false;
   type TestTui = { terminal: { rows: number }; requestRender(): void };
   type Factory = (tui: TestTui, theme: Theme, keys: undefined, done: () => void) => ReturnType<typeof createInspector>;
-  const ui = { async custom(factory: Factory) {
-    const component = factory({ terminal: { rows: 14 }, requestRender() {} }, theme, undefined, () => {});
-    assert.equal(subscribed, true);
-    assert.match(component.render(60).join("\n"), /No output yet/);
-    component.handleInput("\x1b");
-  } } as unknown as ExtensionContext["ui"];
+  const ui = {
+    async custom(factory: Factory) {
+      const component = factory({ terminal: { rows: 14 }, requestRender() {} }, theme, undefined, () => {});
+      assert.equal(subscribed, true);
+      assert.match(component.render(60).join("\n"), /No output yet/);
+      component.handleInput("\x1b");
+    },
+  } as unknown as ExtensionContext["ui"];
   await openInspector({ ui } as ExtensionContext, {
     read: () => ({ title: "Agent", status: "starting", live: true, empty: "No output yet", output: [], details: [] }),
-    subscribe: () => { subscribed = true; return () => { subscribed = false; }; },
+    subscribe: () => {
+      subscribed = true;
+      return () => {
+        subscribed = false;
+      };
+    },
   });
   assert.equal(subscribed, false);
 });
@@ -114,11 +152,24 @@ test("the header shows elapsed time, counting while live and frozen once ended",
   let now = 125_000;
   let renders = 0;
   let snapshot: InspectorSnapshot = {
-    title: "Agent · demo", status: "running", live: true, output: [], empty: "", details: [],
+    title: "Agent · demo",
+    status: "running",
+    live: true,
+    output: [],
+    empty: "",
+    details: [],
     runtime: { startedAt: 0 },
   };
-  const inspector = createInspector({ read: () => snapshot, height: () => 12, theme, now: () => now,
-    render() { renders++; }, back() {} });
+  const inspector = createInspector({
+    read: () => snapshot,
+    height: () => 12,
+    theme,
+    now: () => now,
+    render() {
+      renders++;
+    },
+    back() {},
+  });
   assert.match(inspector.render(85)[1]!, /running · 2m 5s/);
   now = 130_000;
   inspector.tick();

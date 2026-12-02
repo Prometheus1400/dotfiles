@@ -24,13 +24,15 @@ export type ToolPresentation = {
   /** Lines drawn under the call's header in its opened block (live, Expanded, failed in Highlights). Styled, unclipped. */
   readonly body?: (call: ToolBodyCall, options: ToolBodyOptions) => readonly string[] | undefined;
   readonly summarize?: (args: Readonly<Record<string, unknown>>, cwd: string) => string | undefined;
+  /** Changes whenever `body` would draw the same call differently, such as once background formatting settles. */
+  readonly revision?: (args: Readonly<Record<string, unknown>>) => unknown;
 };
 
 type Collect = (name: string, presentation: ToolPresentation) => void;
 
 /** Declare presentation for an exact tool name during extension setup. */
 export const publishToolPresentation = (events: Events, name: string, presentation: ToolPresentation) =>
-  events.on(COLLECT, (collect) => (collect as Collect)(name, presentation));
+  events.on(COLLECT, collect => (collect as Collect)(name, presentation));
 
 export const collectToolPresentations = (events: Events): ReadonlyMap<string, ToolPresentation> => {
   const presentations = new Map<string, ToolPresentation>();
@@ -60,12 +62,14 @@ type Provide = (create: () => QuietTranscript) => void;
 
 /** Offer quiet rows for other transcripts. */
 export const provideQuietTranscript = (events: Events, create: () => QuietTranscript) =>
-  events.on(TRANSCRIPT, (provide) => (provide as Provide)(create));
+  events.on(TRANSCRIPT, provide => (provide as Provide)(create));
 
 /** Quiet rows for a new transcript, or undefined when quiet-transcript is not loaded. */
 export const requestQuietTranscript = (events: Events): QuietTranscript | undefined => {
   let create: (() => QuietTranscript) | undefined;
-  const provide: Provide = (offered) => { create ??= offered; };
+  const provide: Provide = offered => {
+    create ??= offered;
+  };
   events.emit(TRANSCRIPT, provide);
   return create?.();
 };

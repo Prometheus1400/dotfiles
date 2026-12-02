@@ -23,12 +23,15 @@ const fixture = (t: { after(fn: () => void): void }) => {
   return { dir, write };
 };
 
-test("agent definitions use trusted project precedence and report invalid files", (t) => {
+test("agent definitions use trusted project precedence and report invalid files", t => {
   const { dir, write } = fixture(t);
   const home = join(dir, "agent");
   const project = join(dir, "project");
   write("agent/agents/reviewer.md", "---\nname: reviewer\ndescription: User reviewer\n---\nUser instructions");
-  write("project/.pi/agents/nested/reviewer.md", "---\nname: reviewer\ndescription: Project reviewer\nthinking: high\ndeny:\n  mcp: [private]\n---\nProject instructions");
+  write(
+    "project/.pi/agents/nested/reviewer.md",
+    "---\nname: reviewer\ndescription: Project reviewer\nthinking: high\ndeny:\n  mcp: [private]\n---\nProject instructions",
+  );
   write("project/.pi/agents/bad.md", "---\nname: bad\ndescription: Invalid denial\ndeny:\n  tools: [read*]\n---\nBad");
   for (const suffix of [1, 2]) write(`project/.pi/agents/dup-${suffix}.md`, `---\nname: duplicate\ndescription: Duplicate ${suffix}\n---`);
   assert.equal(loadDefinitions(home).definitions.get("reviewer")?.prompt, "User instructions");
@@ -41,7 +44,7 @@ test("agent definitions use trusted project precedence and report invalid files"
   assert.match(loaded.errors.join("\n"), /duplicate agent duplicate/);
 });
 
-test("SDK child isolates extensions and enforces inherited denials after MCP connects", { timeout: 12_000 }, async (t) => {
+test("SDK child isolates extensions and enforces inherited denials after MCP connects", { timeout: 12_000 }, async t => {
   const { dir, write } = fixture(t);
   const agentDir = join(dir, "agent");
   const cwd = join(dir, "project");
@@ -55,24 +58,40 @@ test("SDK child isolates extensions and enforces inherited denials after MCP con
   const called: string[] = [];
   const mcpOptions: McpExtensionOptions = {
     logPath: join(dir, "mcp.log"),
-    loadConfig: () => ({ errors: [], servers: [
-      { name: "blocked-server", source: "test", config: { type: "stdio", command: "mock" } },
-      { name: "mock", source: "test", config: { type: "stdio", command: "mock", exposure: "codemode", toolExposure: { direct_block: "direct" } } },
-    ] }),
+    loadConfig: () => ({
+      errors: [],
+      servers: [
+        { name: "blocked-server", source: "test", config: { type: "stdio", command: "mock" } },
+        {
+          name: "mock",
+          source: "test",
+          config: { type: "stdio", command: "mock", exposure: "codemode", toolExposure: { direct_block: "direct" } },
+        },
+      ],
+    }),
     createTransport(entry) {
       connect.push(entry.name);
       type Transport = ReturnType<NonNullable<McpExtensionOptions["createTransport"]>>;
       let receive: Parameters<Transport["onMessage"]>[0] | undefined;
       return {
-        async start() {}, async close() {},
-        onMessage(fn) { receive = fn; return () => { receive = undefined; }; },
-        onError: () => () => {}, onClose: () => () => {},
+        async start() {},
+        async close() {},
+        onMessage(fn) {
+          receive = fn;
+          return () => {
+            receive = undefined;
+          };
+        },
+        onError: () => () => {},
+        onClose: () => () => {},
         async send(request) {
           if (!("method" in request) || !("id" in request)) return;
           const inputSchema = { type: "object", properties: {} };
           let result: object;
-          if (request.method === "initialize") result = { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "mock", version: "1" } };
-          else if (request.method === "tools/list") result = { tools: ["ping", "direct_block", "script_block"].map((name) => ({ name, description: `Mock ${name}`, inputSchema })) };
+          if (request.method === "initialize")
+            result = { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "mock", version: "1" } };
+          else if (request.method === "tools/list")
+            result = { tools: ["ping", "direct_block", "script_block"].map(name => ({ name, description: `Mock ${name}`, inputSchema })) };
           else if (request.method === "tools/call") {
             const params = request.params;
             assert.ok(params && typeof params === "object" && "name" in params);
@@ -89,31 +108,50 @@ test("SDK child isolates extensions and enforces inherited denials after MCP con
   let declared: string[] = [];
   let prompt = "";
   faux.setResponses([
-    (context) => {
+    context => {
       all = api?.getAllTools().map(({ name }) => name) ?? [];
       declared = getCurrentTools(context.messages).map(({ name }) => name);
       prompt = getCurrentSystemPrompt(context.messages) ?? "";
       return fauxAssistantMessage([
         fauxToolCall("mcp__mock__direct_block", {}),
-        fauxToolCall("codemode", { code: `text(ALL_TOOLS.some(({name}) => name === "mcp__mock__script_block"));\ntry { await tools.mcp__mock__script_block({}); } catch { text("blocked call"); }\ntext((await tools.mcp__mock__ping({})).content);`, timeout_ms: 4_000 }),
+        fauxToolCall("codemode", {
+          code: `text(ALL_TOOLS.some(({name}) => name === "mcp__mock__script_block"));\ntry { await tools.mcp__mock__script_block({}); } catch { text("blocked call"); }\ntext((await tools.mcp__mock__ping({})).content);`,
+          timeout_ms: 4_000,
+        }),
       ]);
     },
     fauxAssistantMessage("finished"),
   ]);
-  const child = await createChild({
-    context: { cwd, isProjectTrusted: () => true, model, modelRegistry: { getAll: () => [model] }, thinkingLevel: "high" },
-    run: { id: "test", cwd, label: "hidden label", agent: "delegate", depth: 1, background: true, task: "Try tools" },
-    definition: { ...DELEGATE, prompt: "Selected agent instructions", deny: { tools: ["mcp__mock__script_block"], mcp: [], skills: ["blocked"] } },
-    inherited: { tools: ["write", "mcp__mock__direct_block"], mcp: ["blocked-server"], skills: [] },
-    signal: new AbortController().signal, ask: async () => "answer",
-  }, agentDir, () => (pi) => {
-    api = pi;
-    pi.registerProvider(model.provider, { baseUrl: model.baseUrl, apiKey: "retained-test-value", api: model.api, streamSimple: faux.streamSimple, models: [model] });
-  }, mcpOptions);
+  const child = await createChild(
+    {
+      context: { cwd, isProjectTrusted: () => true, model, modelRegistry: { getAll: () => [model] }, thinkingLevel: "high" },
+      run: { id: "test", cwd, label: "hidden label", agent: "delegate", depth: 1, background: true, task: "Try tools" },
+      definition: {
+        ...DELEGATE,
+        prompt: "Selected agent instructions",
+        deny: { tools: ["mcp__mock__script_block"], mcp: [], skills: ["blocked"] },
+      },
+      inherited: { tools: ["write", "mcp__mock__direct_block"], mcp: ["blocked-server"], skills: [] },
+      signal: new AbortController().signal,
+      ask: async () => "answer",
+    },
+    agentDir,
+    () => pi => {
+      api = pi;
+      pi.registerProvider(model.provider, {
+        baseUrl: model.baseUrl,
+        apiKey: "retained-test-value",
+        api: model.api,
+        streamSimple: faux.streamSimple,
+        models: [model],
+      });
+    },
+    mcpOptions,
+  );
   try {
     assert.ok(api);
     for (let attempt = 0; !api.getAllTools().some(({ name }) => name === "mcp__mock__ping") && attempt < 80; attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await new Promise(resolve => setTimeout(resolve, 20));
     }
     assert.equal(child.activity().model, "Mock");
     assert.equal(child.activity().effort, "high");
@@ -121,7 +159,7 @@ test("SDK child isolates extensions and enforces inherited denials after MCP con
     assert.deepEqual(connect, ["mock"]);
     assert.deepEqual(called, ["ping"]);
     assert.ok(all.includes("mcp__mock__ping") && declared.includes("codemode"));
-    assert.ok(![...all, ...declared].some((name) => ["write", "mcp__mock__direct_block", "mcp__mock__script_block"].includes(name)));
+    assert.ok(![...all, ...declared].some(name => ["write", "mcp__mock__direct_block", "mcp__mock__script_block"].includes(name)));
     assert.match(prompt, /Selected agent instructions/);
     assert.match(prompt, /Allowed test skill/);
     assert.doesNotMatch(prompt, /Blocked test skill|hidden label/);
@@ -133,10 +171,12 @@ test("SDK child isolates extensions and enforces inherited denials after MCP con
     const rendered = stripVTControlCharacters(raw);
     view.dispose();
     assert.match(rendered, /Try tools[\s\S]*codemode[\s\S]*false[\s\S]*blocked call[\s\S]*pong[\s\S]*finished/);
-  } finally { await child.dispose(); }
+  } finally {
+    await child.dispose();
+  }
 });
 
-test("SDK child observes a live bash call and timestamps its output", { timeout: 8_000 }, async (t) => {
+test("SDK child observes a live bash call and timestamps its output", { timeout: 8_000 }, async t => {
   const { dir } = fixture(t);
   const faux = createFauxCore({ provider: "agents-bash-test", models: [{ id: "fake", name: "Mock" }] });
   const model = faux.getModel();
@@ -144,19 +184,34 @@ test("SDK child observes a live bash call and timestamps its output", { timeout:
     fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 0.2; printf 'bash fixture output\\n'" })]),
     fauxAssistantMessage("done"),
   ]);
-  const child = await createChild({
-    context: { cwd: dir, isProjectTrusted: () => true, model, modelRegistry: { getAll: () => [model] }, thinkingLevel: "off" },
-    run: { id: "test", cwd: dir, label: "bash fixture", agent: "delegate", depth: 1, background: true, task: "Run the fixture" },
-    definition: DELEGATE, signal: new AbortController().signal, ask: async () => "answer",
-  }, dir, () => (pi) => {
-    pi.registerProvider(model.provider, { baseUrl: model.baseUrl, apiKey: "fixture", api: model.api, streamSimple: faux.streamSimple, models: [model] });
-  }, { loadConfig: () => ({ errors: [], servers: [] }) });
+  const child = await createChild(
+    {
+      context: { cwd: dir, isProjectTrusted: () => true, model, modelRegistry: { getAll: () => [model] }, thinkingLevel: "off" },
+      run: { id: "test", cwd: dir, label: "bash fixture", agent: "delegate", depth: 1, background: true, task: "Run the fixture" },
+      definition: DELEGATE,
+      signal: new AbortController().signal,
+      ask: async () => "answer",
+    },
+    dir,
+    () => pi => {
+      pi.registerProvider(model.provider, {
+        baseUrl: model.baseUrl,
+        apiKey: "fixture",
+        api: model.api,
+        streamSimple: faux.streamSimple,
+        models: [model],
+      });
+    },
+    { loadConfig: () => ({ errors: [], servers: [] }) },
+  );
   try {
     const events: Activity[] = [];
-    assert.equal(await child.prompt("Run the fixture", (event) => events.push(event)), "done");
+    assert.equal(await child.prompt("Run the fixture", event => events.push(event)), "done");
     const bash = events.find(({ activeTools }) => activeTools?.some(({ name }) => name === "bash"))?.activeTools?.[0];
     const finished = events.find(({ activeTools, output }) => activeTools?.length === 0 && output.includes("bash fixture output"));
     assert.equal(bash?.name, "bash");
     assert.ok(finished?.lastOutputAt !== undefined && finished.lastOutputAt >= bash.startedAt);
-  } finally { await child.dispose(); }
+  } finally {
+    await child.dispose();
+  }
 });

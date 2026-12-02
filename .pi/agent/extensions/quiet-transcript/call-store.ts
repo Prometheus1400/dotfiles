@@ -41,7 +41,7 @@ const textOf = (content: unknown): string =>
   Array.isArray(content)
     ? content
         .filter((b): b is { type: "text"; text: string } => b?.type === "text" && typeof b.text === "string")
-        .map((b) => b.text)
+        .map(b => b.text)
         .join("\n")
     : "";
 
@@ -99,7 +99,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
   };
 
   const thinkingText = (blocks: readonly Block[]): string =>
-    blocks.flatMap((b) => b.type === "thinking" && b.thinking?.trim() ? [b.thinking.trim()] : []).join("\n\n");
+    blocks.flatMap(b => (b.type === "thinking" && b.thinking?.trim() ? [b.thinking.trim()] : [])).join("\n\n");
 
   const foldsThinking = (): boolean => {
     const level = levelOf("thinking");
@@ -155,8 +155,12 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     if (message.role !== "assistant") return [BREAK];
     if (!Array.isArray(message.content)) return [];
     const level = levelOf("thinking");
-    const thoughtBoundary = level === "persistent" ? BREAK :
-      liveThinking && (level === "inline" || level === "inline-until-done") ? LIVE_THINKING_BREAK : undefined;
+    const thoughtBoundary =
+      level === "persistent"
+        ? BREAK
+        : liveThinking && (level === "inline" || level === "inline-until-done")
+          ? LIVE_THINKING_BREAK
+          : undefined;
     const out: Item[] = [];
     for (const b of message.content as Block[]) {
       if (b.type === "text" && b.text?.trim()) out.push(BREAK);
@@ -169,7 +173,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
   // Whether the segments changed.
   const rebuild = (): boolean => {
     const items = [...committed, ...streaming];
-    const sig = items.map((i) => (i.t === "call" ? i.id : "|")).join(",");
+    const sig = items.map(i => (i.t === "call" ? i.id : "|")).join(",");
     if (sig === signature) return false;
     signature = sig;
     segmentOf = new Map();
@@ -194,9 +198,9 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
   };
 
   const view: CallView = {
-    getCall: (id) => calls.get(id),
-    getThought: (id) => thoughts.get(id),
-    getThoughtAfter: (id) => thoughtsAfter.get(id),
+    getCall: id => calls.get(id),
+    getThought: id => thoughts.get(id),
+    getThoughtAfter: id => thoughtsAfter.get(id),
     isRecent(id, count) {
       let seen = 0;
       for (const items of [streaming, committed]) {
@@ -219,8 +223,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     view,
     observeRender,
     version: (): number => version,
-    hasCommitted: (message: MessageLike): boolean =>
-      message.timestamp !== undefined && committedMessages.has(message.timestamp),
+    hasCommitted: (message: MessageLike): boolean => message.timestamp !== undefined && committedMessages.has(message.timestamp),
     // Whether this assistant message's thinking draws inside the tool row above it instead of in the message.
     foldsBack(message: MessageLike): boolean {
       if (message.timestamp === undefined) return false;
@@ -229,7 +232,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     },
     hasActiveCalls: () => [...calls.values()].some(isActive),
     activeMinimalCalls: (): readonly Call[] =>
-      [...calls.values()].filter((c) => isActive(c) && levelOf(c.name) === "minimal" && inLiveSegment(c.id)),
+      [...calls.values()].filter(c => isActive(c) && levelOf(c.name) === "minimal" && inLiveSegment(c.id)),
     startExecution(id: string) {
       const call = calls.get(id);
       if (call) call.startedAt ??= now();
@@ -268,7 +271,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
       version++;
       liveFrom = Number.POSITIVE_INFINITY;
       for (const call of calls.values()) if (isActive(call)) call.status = "fail";
-      committed = committed.filter((item) => item !== LIVE_THINKING_BREAK);
+      committed = committed.filter(item => item !== LIVE_THINKING_BREAK);
       streaming = [];
       rebuild();
     },

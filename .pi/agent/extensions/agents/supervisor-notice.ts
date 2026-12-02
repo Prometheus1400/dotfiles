@@ -16,26 +16,44 @@ export const formatSupervisorQuestion = ({ questionId, agentPath, question, cont
 export const renderSupervisorQuestion = createTranscriptNoticeRenderer<SupervisorQuestion>("agent", ({ details, content }) => {
   if (validText(details?.questionId) && validText(details.agentPath) && validText(details.question)) {
     return {
-      status: "question", tone: "warning", fields: [details.agentPath], preview: details.question,
+      status: "question",
+      tone: "warning",
+      fields: [details.agentPath],
+      preview: details.question,
       details: [`Question ID: ${details.questionId}`, answerHint],
       markdown: details.context ? `${details.question}\n\nContext: ${details.context}` : details.question,
     };
   }
   // Older sessions contain only the text envelope. Preserve their original body.
   if (typeof content !== "string") return;
-  const legacy = /^Supervisor question from (.+)\r?\nQuestion ID: (.+)\r?\n\r?\n([\s\S]*)\r?\n\r?\nAnswer using agent_reply\.$/.exec(content);
+  const legacy = /^Supervisor question from (.+)\r?\nQuestion ID: (.+)\r?\n\r?\n([\s\S]*)\r?\n\r?\nAnswer using agent_reply\.$/.exec(
+    content,
+  );
   if (!legacy) return;
   const [, agentPath, questionId, body] = legacy;
   return {
-    status: "question", tone: "warning", fields: [agentPath], preview: body?.split(/\r?\n\r?\nContext: /, 1)[0],
-    details: [`Question ID: ${questionId}`, answerHint], markdown: body,
+    status: "question",
+    tone: "warning",
+    fields: [agentPath],
+    preview: body?.split(/\r?\n\r?\nContext: /, 1)[0],
+    details: [`Question ID: ${questionId}`, answerHint],
+    markdown: body,
   };
 });
 
 export const renderSupervisorAnswer: EntryRenderer<SupervisorAnswer> = ({ data }, { expanded }, theme) => {
   if (!validText(data?.questionId) || !validText(data.agentPath) || !validText(data.answer)) return;
-  return renderTranscriptNotice("agent", {
-    status: "answered", tone: "success", fields: [data.agentPath], preview: data.answer,
-    details: [`Question ID: ${data.questionId}`], markdown: data.answer,
-  }, { expanded, outputPad: 1 }, theme);
+  return renderTranscriptNotice(
+    "agent",
+    {
+      status: "answered",
+      tone: "success",
+      fields: [data.agentPath],
+      preview: data.answer,
+      details: [`Question ID: ${data.questionId}`],
+      markdown: data.answer,
+    },
+    { expanded, outputPad: 1 },
+    theme,
+  );
 };

@@ -40,7 +40,7 @@ export type Notice =
   | { type: "complete"; content: string; details: CompletionDetails };
 export type ToolResponse = { text: string; id?: string; error?: boolean };
 
-const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const required = (value: string, field: string) => {
   if (!value.trim()) throw new Error(`${field} cannot be empty`);
   return value;
@@ -53,13 +53,21 @@ export const createAgentRuntime = <Context>(options: {
   notify(notice: Notice): void;
   onError(error: unknown): void;
 }) => {
-  const registry = createRunRegistry<ChildSession>({ ...options.settings, dispose: (session) => session.dispose(), onError: options.onError });
+  const registry = createRunRegistry<ChildSession>({
+    ...options.settings,
+    dispose: session => session.dispose(),
+    onError: options.onError,
+  });
   const attempts = new Map<string, Promise<ToolResponse>>();
   let rootForeground = 0;
   let closed = false;
   const announce = (notice: Notice) => {
     if (closed) return;
-    try { options.notify(notice); } catch (error) { options.onError(error); }
+    try {
+      options.notify(notice);
+    } catch (error) {
+      options.onError(error);
+    }
   };
   const chain = (run: RunInfo): string => {
     const parent = run.parentId ? registry.get(run.parentId) : undefined;
@@ -75,7 +83,9 @@ export const createAgentRuntime = <Context>(options: {
     const questionId = randomUUID();
     const agentPath = chain(run);
     return new Promise((resolve, reject) => {
-      const cancel = () => { registry.reply(questionId); };
+      const cancel = () => {
+        registry.reply(questionId);
+      };
       const finish = (answer?: string) => {
         signal?.removeEventListener("abort", cancel);
         if (answer === undefined) reject(new Error("Supervisor question cancelled"));
@@ -92,7 +102,12 @@ export const createAgentRuntime = <Context>(options: {
       }
     });
   };
-  const execute = (run: RunInfo & { attempt: Attempt }, getSession: () => Promise<ChildSession | undefined>, task: string, signal?: AbortSignal) => {
+  const execute = (
+    run: RunInfo & { attempt: Attempt },
+    getSession: () => Promise<ChildSession | undefined>,
+    task: string,
+    signal?: AbortSignal,
+  ) => {
     const blockingRoot = !run.background && run.parentId === undefined;
     if (blockingRoot) rootForeground++;
     const stop = () => {
@@ -107,7 +122,7 @@ export const createAgentRuntime = <Context>(options: {
       try {
         const session = registry.live(run.id, run.attempt) ? await getSession() : undefined;
         if (!session || !registry.live(run.id, run.attempt)) return { text: "Agent stopped", id: run.id, error: true };
-        const result = await session.prompt(task, (activity) => registry.update(run.id, run.attempt, activity));
+        const result = await session.prompt(task, activity => registry.update(run.id, run.attempt, activity));
         outcome = { state: "done", result };
       } catch (error) {
         outcome = { state: "failed", error: errorText(error) };
@@ -130,22 +145,36 @@ export const createAgentRuntime = <Context>(options: {
   };
   return {
     registry,
-    launch(input: Launch, owner: { context: Context; parentId?: string; deny?: Denials }, signal?: AbortSignal): ToolResponse | Promise<ToolResponse> {
+    launch(
+      input: Launch,
+      owner: { context: Context; parentId?: string; deny?: Denials },
+      signal?: AbortSignal,
+    ): ToolResponse | Promise<ToolResponse> {
       const agent = input.agent ?? "delegate";
       const definition = options.definitions.get(agent);
       if (!definition) throw new Error(`Unknown agent ${JSON.stringify(agent)}`);
       const task = required(input.task, "task");
       const label = required(input.label, "label").trim();
-      const background = input.background ?? (owner.parentId === undefined);
+      const background = input.background ?? owner.parentId === undefined;
       const run = registry.start({ task, label, agent, cwd: input.cwd, parentId: owner.parentId, background });
-      const work = execute(run, async () => {
-        const session = await options.spawn({
-          context: owner.context, run, definition, inherited: owner.deny,
-          model: input.model, thinking: input.thinking, signal: run.attempt.controller.signal,
-          ask: (question, context, toolSignal) => ask(run.id, question, context, toolSignal),
-        });
-        return registry.attach(run.id, run.attempt, session, session.activity()) ? session : undefined;
-      }, task, signal);
+      const work = execute(
+        run,
+        async () => {
+          const session = await options.spawn({
+            context: owner.context,
+            run,
+            definition,
+            inherited: owner.deny,
+            model: input.model,
+            thinking: input.thinking,
+            signal: run.attempt.controller.signal,
+            ask: (question, context, toolSignal) => ask(run.id, question, context, toolSignal),
+          });
+          return registry.attach(run.id, run.attempt, session, session.activity()) ? session : undefined;
+        },
+        task,
+        signal,
+      );
       return background ? { text: `Started ${definition.name}: ${label}\nRun ID: ${run.id}`, id: run.id } : work;
     },
     async message(id: string, message: string, parentId?: string, signal?: AbortSignal): Promise<ToolResponse> {
@@ -161,7 +190,7 @@ export const createAgentRuntime = <Context>(options: {
       return run.background ? { text: `Resumed ${run.label}\nRun ID: ${id}`, id } : work;
     },
     status(id: string, includeOutput = false, parentId?: string): ToolResponse {
-      return { id, text: describeRunStatus(registry.own(id, parentId), performance.now(), includeOutput) };
+      return { id, text: describeRunStatus(registry.own(id, parentId), registry.now(), includeOutput) };
     },
     stop(id: string, parentId?: string): ToolResponse {
       const run = registry.own(id, parentId);

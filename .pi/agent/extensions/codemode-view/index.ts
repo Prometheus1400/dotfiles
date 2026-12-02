@@ -4,49 +4,19 @@
 // Standalone: delete this directory (or its entry in settings) and codemode rows go back to header plus output.
 import { highlightCode, type ExtensionAPI, type Theme } from "@earendil-works/pi-coding-agent";
 import { publishToolPresentation, type ToolBodyCall, type ToolBodyOptions } from "../quiet-transcript/api.ts";
+import { flag, group, int, readSettings, section, type Config } from "../lib/settings.ts";
+import { formatGeneration, formattedScript, prefetch } from "./format.ts";
 
-const PRINT_WIDTH = 100;
-const NESTED_CALLS = 8;
-
-type Formatter = (code: string) => Promise<string>;
-
-// prettier loads on first use; a missing install leaves scripts unformatted.
-const loadFormatter = async (): Promise<Formatter | undefined> => {
-  try {
-    const [prettier, babel, estree] = await Promise.all([
-      import("prettier/standalone"),
-      import("prettier/plugins/babel"),
-      import("prettier/plugins/estree"),
-    ]);
-    // Scripts use top-level await and return, so format them as an async function body.
-    return async (code) => {
-      const out = await prettier.format(`(async () => {\n${code}\n})`, {
-        parser: "babel",
-        plugins: [babel, estree],
-        printWidth: PRINT_WIDTH,
-        useTabs: true,
-      });
-      return out.trimEnd().split("\n").slice(1, -1)
-        .map((line) => line.replace(/^\t+/, (tabs) => "  ".repeat(tabs.length - 1)))
-        .join("\n");
-    };
-  } catch {
-    return undefined;
-  }
-};
-
-const formatted = new Map<string, string | null>();
-let formatter: Promise<Formatter | undefined> | undefined;
-
-// Formats in the background; rows pick the result up on a later frame.
-const prefetch = (code: string): void => {
-  if (formatted.has(code)) return;
-  formatted.set(code, null);
-  formatter ??= loadFormatter();
-  void formatter
-    .then((format) => format?.(code))
-    .then((out) => { if (out !== undefined) formatted.set(code, out); }, () => {});
-};
+/** `settings.json` → `codemodeView`. */
+export const codemodeSettings = section(
+  "codemodeView",
+  group({
+    format: flag(true, "Format complete scripts with prettier"),
+    printWidth: int(100, "Line width prettier formats scripts to", { min: 40 }),
+    nestedCalls: int(8, "Nested tool calls listed under a collapsed script; Expanded lists all", { min: 0 }),
+  }),
+);
+type CodemodeConfig = Config<typeof codemodeSettings>;
 
 const scriptLines = (code: string): string[] => {
   const text = code.replace(/\r/g, "").replaceAll("\t", "  ").trimEnd();
@@ -74,23 +44,32 @@ const argsText = (raw: string): string => {
 };
 
 const nestedRow = (th: Theme, call: Nested): string => {
-  const icon = call.status === "ok" ? th.fg("success", "✓")
-    : call.status === "error" ? th.fg("error", "✗")
-    : call.status === "cancelled" ? th.fg("muted", "⊘")
-    : th.fg("warning", "…");
+  const icon =
+    call.status === "ok"
+      ? th.fg("success", "✓")
+      : call.status === "error"
+        ? th.fg("error", "✗")
+        : call.status === "cancelled"
+          ? th.fg("muted", "⊘")
+          : th.fg("warning", "…");
   const ms = call.durationMs;
   const time = ms === undefined ? "" : ` ${th.fg("dim", ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`)}`;
   const args = call.args ? ` ${th.fg("muted", argsText(call.args))}` : "";
   return `${icon} ${th.fg("toolTitle", call.name ?? "?")}${args}${time}`;
 };
 
-const body = (call: ToolBodyCall, { th, maxRows, view }: ToolBodyOptions): string[] => {
+const body = (
+  config: CodemodeConfig,
+  call: ToolBodyCall,
+  { th, maxRows, view }: ToolBodyOptions,
+  format: (code: string) => void,
+): string[] => {
   const code = typeof call.args.code === "string" ? call.args.code : "";
   const rows: string[] = [];
   if (code.trim()) {
     // Half-written scripts do not parse, so formatting waits for the complete call.
-    if (call.status !== "pending") prefetch(code);
-    const lines = scriptLines(formatted.get(code) ?? code);
+    if (call.status !== "pending") format(code);
+    const lines = scriptLines(formattedScript(code) ?? code);
     const streaming = call.status === "pending";
     const cap = Math.max(1, maxRows - 1);
     if (lines.length <= maxRows) rows.push(...lines);
@@ -99,23 +78,31 @@ const body = (call: ToolBodyCall, { th, maxRows, view }: ToolBodyOptions): strin
   }
   // Highlights previews only the script.
   if (view === "highlights") return rows;
-  const nested = ((call.details as { calls?: Nested[] } | undefined)?.calls ?? []);
-  const shown = Number.isFinite(maxRows) ? nested.slice(-NESTED_CALLS) : nested;
+  const nested = (call.details as { calls?: Nested[] } | undefined)?.calls ?? [];
+  const shown = Number.isFinite(maxRows) ? nested.slice(nested.length - config.nestedCalls) : nested;
   if (rows.length && shown.length) rows.push("");
   if (shown.length < nested.length) rows.push(th.fg("dim", `… ${nested.length - shown.length} earlier calls`));
-  rows.push(...shown.map((c) => nestedRow(th, c)));
+  rows.push(...shown.map(c => nestedRow(th, c)));
   return rows;
 };
 
 export default function (pi: ExtensionAPI) {
-  publishToolPresentation(pi.events, "codemode", { body, highlight: true });
+  const config = readSettings(pi, codemodeSettings);
+  const format = (code: string) => {
+    if (config.format) prefetch(code, config.printWidth);
+  };
+  publishToolPresentation(pi.events, "codemode", {
+    body: (call, options) => body(config, call, options, format),
+    highlight: true,
+    revision: ({ code }) => (typeof code === "string" ? formatGeneration(code) : 0),
+  });
 
   // Scripts are complete by the end of the assistant message, before they run.
-  pi.on("message_end", (event) => {
+  pi.on("message_end", event => {
     if (event.message.role !== "assistant") return;
     for (const block of event.message.content) {
       if (block.type === "toolCall" && block.name === "codemode" && typeof block.arguments.code === "string") {
-        prefetch(block.arguments.code);
+        format(block.arguments.code);
       }
     }
   });
@@ -124,7 +111,7 @@ export default function (pi: ExtensionAPI) {
       if (entry.type !== "message" || entry.message.role !== "assistant") continue;
       for (const block of entry.message.content) {
         if (block.type === "toolCall" && block.name === "codemode" && typeof block.arguments.code === "string") {
-          prefetch(block.arguments.code);
+          format(block.arguments.code);
         }
       }
     }

@@ -1,0 +1,68 @@
+// Read a PR's state, CI, and review status with `gh`, trusting only fields that decode.
+import { runJson } from "../lib/exec.ts";
+import { samePr } from "../lib/gh.ts";
+import type { Metadata } from "./view.ts";
+
+const pullRequestStates = ["OPEN", "CLOSED", "MERGED"] as const;
+const reviewDecisions = ["APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"] as const;
+
+export type GhMetadata = {
+  readonly title: string;
+  readonly state: (typeof pullRequestStates)[number];
+  readonly isDraft: boolean;
+  readonly statusCheckRollup: NonNullable<Metadata["statusCheckRollup"]>;
+  readonly reviewDecision: (typeof reviewDecisions)[number] | null;
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+const isPullRequestState = (value: unknown): value is GhMetadata["state"] => pullRequestStates.some(state => state === value);
+const isReviewDecision = (value: unknown): value is GhMetadata["reviewDecision"] =>
+  value === null || reviewDecisions.some(decision => decision === value);
+
+const decodeChecks = (value: unknown): GhMetadata["statusCheckRollup"] | undefined => {
+  if (!Array.isArray(value)) return;
+  const checks: GhMetadata["statusCheckRollup"] = [];
+  for (const item of value) {
+    if (!isRecord(item)) return;
+    const hasConclusion = "conclusion" in item;
+    const hasState = "state" in item;
+    if (!hasConclusion && !hasState) return;
+    const { conclusion, state } = item;
+    if (
+      (hasConclusion && conclusion !== null && typeof conclusion !== "string") ||
+      (hasState && state !== null && typeof state !== "string")
+    )
+      return;
+    checks.push({
+      ...(typeof conclusion === "string" ? { conclusion } : {}),
+      ...(typeof state === "string" ? { state } : {}),
+    });
+  }
+  return checks;
+};
+
+/** `gh pr view --json` output for `url`, or `undefined` when any field is missing or malformed. */
+export const decodeGhMetadata = (value: unknown, url: string): GhMetadata | undefined => {
+  if (
+    !isRecord(value) ||
+    typeof value.url !== "string" ||
+    !samePr(value.url, url) ||
+    typeof value.title !== "string" ||
+    !isPullRequestState(value.state) ||
+    typeof value.isDraft !== "boolean" ||
+    !isReviewDecision(value.reviewDecision)
+  )
+    return;
+  const statusCheckRollup = decodeChecks(value.statusCheckRollup);
+  if (!statusCheckRollup) return;
+  return { title: value.title, state: value.state, isDraft: value.isDraft, statusCheckRollup, reviewDecision: value.reviewDecision };
+};
+
+/** Current metadata for `url`, or `undefined` when gh fails or answers with something malformed. */
+export const readPr = (url: string, cwd: string): Promise<GhMetadata | undefined> =>
+  runJson(
+    "gh",
+    ["pr", "view", url, "--json", "url,title,state,isDraft,statusCheckRollup,reviewDecision"],
+    { cwd, env: { GH_HOST: new URL(url).hostname }, timeoutMs: 8000, maxBuffer: 1024 * 1024 },
+    value => decodeGhMetadata(value, url),
+  ).catch(() => undefined);

@@ -2,9 +2,21 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  createAgentSession, createCodemodeExtension, createMcpExtension, createToolSearchExtension,
-  DefaultResourceLoader, estimateTokens, getPackageDir, ProjectTrustStore, SessionManager, SettingsManager,
-  type AgentSession, type AgentSessionEvent, type ExtensionContext, type ExtensionFactory, type McpExtensionOptions,
+  createAgentSession,
+  createCodemodeExtension,
+  createMcpExtension,
+  createToolSearchExtension,
+  DefaultResourceLoader,
+  estimateTokens,
+  getPackageDir,
+  ProjectTrustStore,
+  SessionManager,
+  SettingsManager,
+  type AgentSession,
+  type AgentSessionEvent,
+  type ExtensionContext,
+  type ExtensionFactory,
+  type McpExtensionOptions,
 } from "@earendil-works/pi-coding-agent";
 import { EMPTY_DENIALS, inheritDenials, type Denials } from "./definitions.ts";
 import type { Activity } from "./registry.ts";
@@ -25,7 +37,7 @@ const loadPiMcpConfig = async (): Promise<McpConfigLoader> => {
 const canonical = (name: string) => name.replaceAll("-", "_");
 export const filterMcpConfig = (config: McpConfig, deny: Denials): McpConfig => {
   const denied = new Set(deny.mcp.map(canonical));
-  return { ...config, servers: config.servers.filter((server) => !denied.has(canonical(server.name))) };
+  return { ...config, servers: config.servers.filter(server => !denied.has(canonical(server.name))) };
 };
 
 type ChildContext = Pick<ExtensionContext, "cwd" | "isProjectTrusted" | "model" | "thinkingLevel"> & {
@@ -35,19 +47,21 @@ type ChildContext = Pick<ExtensionContext, "cwd" | "isProjectTrusted" | "model" 
 const resolveModel = (reference: string | undefined, context: ChildContext) => {
   if (!reference) return context.model;
   const catalog = context.modelRegistry.getAll();
-  const qualified = catalog.find((model) => `${model.provider}/${model.id}` === reference);
+  const qualified = catalog.find(model => `${model.provider}/${model.id}` === reference);
   if (qualified) return qualified;
-  const matches = catalog.filter((model) => model.id === reference);
+  const matches = catalog.filter(model => model.id === reference);
   if (matches.length === 1) return matches[0];
   throw new Error(matches.length ? `Ambiguous model ${reference}; use provider/model` : `Unknown model ${reference}`);
 };
 
 const modelActivity = (session: AgentSession): Activity => ({
-  status: "Thinking…", output: [], model: session.model?.name || session.model?.id,
+  status: "Thinking…",
+  output: [],
+  model: session.model?.name || session.model?.id,
   effort: session.thinkingLevel === "off" ? undefined : session.thinkingLevel,
 });
 
-const observeActivity = (session: AgentSession, emit: (activity: Activity) => void) => {
+const observeActivity = (session: AgentSession, emit: (activity: Activity) => void, now: () => number) => {
   let current = modelActivity(session);
   const tools = new Map<string, { name: string; startedAt: number }>();
   // Finished assistant messages plus the one streaming now, matching the main working row's count.
@@ -57,14 +71,18 @@ const observeActivity = (session: AgentSession, emit: (activity: Activity) => vo
     const count = reported || estimateTokens(message);
     return { count, estimated: reported === 0 && count > 0 };
   };
-  const withLive = (live: { count: number; estimated: boolean }) =>
-    ({ count: completed.count + live.count, estimated: completed.estimated || live.estimated });
+  const withLive = (live: { count: number; estimated: boolean }) => ({
+    count: completed.count + live.count,
+    estimated: completed.estimated || live.estimated,
+  });
   return session.subscribe((event: AgentSessionEvent) => {
     const update = (status: string, text?: string) => {
       const output = text ? previewLines(text) : [];
       current = {
-        ...current, status, activeTools: [...tools.values()],
-        ...(output.length ? { output, lastOutputAt: performance.now() } : {}),
+        ...current,
+        status,
+        activeTools: [...tools.values()],
+        ...(output.length ? { output, lastOutputAt: now() } : {}),
       };
       emit(current);
     };
@@ -78,7 +96,7 @@ const observeActivity = (session: AgentSession, emit: (activity: Activity) => vo
     }
     switch (event.type) {
       case "tool_execution_start":
-        tools.set(event.toolCallId, { name: event.toolName, startedAt: performance.now() });
+        tools.set(event.toolCallId, { name: event.toolName, startedAt: now() });
         update(event.toolName);
         break;
       case "tool_execution_update":
@@ -107,16 +125,18 @@ const wrapSession = (session: AgentSession): ChildSession => {
     activity: () => modelActivity(session),
     async prompt(task, onActivity) {
       if (closed) throw new Error("Agent session is closed");
-      const unsubscribe = observeActivity(session, onActivity);
+      const unsubscribe = observeActivity(session, onActivity, () => performance.now());
       const start = session.messages.length;
       try {
         await session.prompt(task, { expandPromptTemplates: false });
-        const last = session.messages.slice(start).findLast((message) => message.role === "assistant");
+        const last = session.messages.slice(start).findLast(message => message.role === "assistant");
         if (last?.stopReason === "error" || last?.stopReason === "aborted") {
           throw new Error(last.errorMessage ?? `Agent ${last.stopReason}`);
         }
         return last ? contentText(last.content) : "";
-      } finally { unsubscribe(); }
+      } finally {
+        unsubscribe();
+      }
     },
     async steer(message) {
       if (closed) throw new Error("Agent session is closed");
@@ -126,14 +146,13 @@ const wrapSession = (session: AgentSession): ChildSession => {
     transcript: sessionSource(session),
     dispose() {
       closed = true;
-      return closing ??= (async () => {
+      return (closing ??= (async () => {
         try {
-          await Promise.allSettled([
-            session.abort(),
-            session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" }),
-          ]);
-        } finally { session.dispose(); }
-      })();
+          await Promise.allSettled([session.abort(), session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" })]);
+        } finally {
+          session.dispose();
+        }
+      })());
     },
   };
 };
@@ -148,34 +167,53 @@ export const createChild = async (
   if (!statSync(cwd).isDirectory()) throw new Error(`Not a directory: ${cwd}`);
   const settings = SettingsManager.create(cwd, agentDir, { projectTrusted: false });
   const savedTrust = new ProjectTrustStore(agentDir).get(cwd);
-  const trusted = cwd === realpathSync(request.context.cwd) ? request.context.isProjectTrusted()
-    : savedTrust ?? settings.getDefaultProjectTrust() === "always";
+  const trusted =
+    cwd === realpathSync(request.context.cwd)
+      ? request.context.isProjectTrusted()
+      : (savedTrust ?? settings.getDefaultProjectTrust() === "always");
   settings.setProjectTrusted(trusted);
   const deny = inheritDenials(request.inherited ?? EMPTY_DENIALS, request.definition.deny);
   const allowed = (name: string) => !deny.tools.includes(name);
-  const guard: ExtensionFactory = (pi) => {
-    pi.on("tool_call", (event) => {
+  const guard: ExtensionFactory = pi => {
+    pi.on("tool_call", event => {
       if (!allowed(event.toolName)) return { block: true, reason: "Tool denied for this agent" };
     });
   };
-  const mcpConfig: NonNullable<McpExtensionOptions["loadConfig"]> = mcpOptions.loadConfig ?? await loadPiMcpConfig().then((load) =>
-    (ctx: ExtensionContext) => load({ cwd: ctx.cwd, agentDir, projectTrusted: ctx.isProjectTrusted() }));
+  const mcpConfig: NonNullable<McpExtensionOptions["loadConfig"]> =
+    mcpOptions.loadConfig ??
+    (await loadPiMcpConfig().then(
+      load => (ctx: ExtensionContext) => load({ cwd: ctx.cwd, agentDir, projectTrusted: ctx.isProjectTrusted() }),
+    ));
   request.signal.throwIfAborted();
-  const mcp = createMcpExtension({ ...mcpOptions, loadConfig: (ctx) => filterMcpConfig(mcpConfig(ctx), deny) });
+  const mcp = createMcpExtension({ ...mcpOptions, loadConfig: ctx => filterMcpConfig(mcpConfig(ctx), deny) });
   const resources = new DefaultResourceLoader({
-    cwd, agentDir, settingsManager: settings, noExtensions: true, noPromptTemplates: true, noThemes: true,
+    cwd,
+    agentDir,
+    settingsManager: settings,
+    noExtensions: true,
+    noPromptTemplates: true,
+    noThemes: true,
     appendSystemPrompt: [sharedPrompt(), request.definition.prompt].filter(Boolean),
-    skillsOverride: (base) => ({ ...base, skills: base.skills.filter((skill) => !deny.skills.includes(skill.name)) }),
-    extensionFactories: [guard, ...(allowed("codemode") ? [createCodemodeExtension()] : []),
-      ...(allowed("tool_search") ? [createToolSearchExtension()] : []), controls(deny), mcp],
+    skillsOverride: base => ({ ...base, skills: base.skills.filter(skill => !deny.skills.includes(skill.name)) }),
+    extensionFactories: [
+      guard,
+      ...(allowed("codemode") ? [createCodemodeExtension()] : []),
+      ...(allowed("tool_search") ? [createToolSearchExtension()] : []),
+      controls(deny),
+      mcp,
+    ],
   });
   await resources.reload();
   request.signal.throwIfAborted();
   const error = resources.getExtensions().errors[0];
   if (error) throw new Error(`${error.path}: ${error.error}`);
   const { session } = await createAgentSession({
-    cwd, agentDir, settingsManager: settings, resourceLoader: resources,
-    sessionManager: SessionManager.inMemory(cwd), excludeTools: [...deny.tools],
+    cwd,
+    agentDir,
+    settingsManager: settings,
+    resourceLoader: resources,
+    sessionManager: SessionManager.inMemory(cwd),
+    excludeTools: [...deny.tools],
     model: resolveModel(request.model ?? request.definition.model, request.context),
     thinkingLevel: request.thinking ?? request.definition.thinking ?? request.context.thinkingLevel,
   });

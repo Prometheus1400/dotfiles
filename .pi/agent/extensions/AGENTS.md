@@ -1,10 +1,10 @@
 # Pi extension UI
 
-- Match the existing editor dock and footer. Use a short label and one line per item, with ` · ` between fields (for example, `PR · owner/repo#42 ↗ · open · CI passed`). Skip empty fields, headings that repeat the row, and decorative borders or padding. Hide widgets and statuses with nothing to show.
+- Match the existing editor dock and footer. Use a short label and one line per item, with `·` between fields (for example, `PR · owner/repo#42 ↗ · open · CI passed`). Skip empty fields, headings that repeat the row, and decorative borders or padding. Hide widgets and statuses with nothing to show.
 - Use Pi's active theme: `dim` for separators and low-priority hints, `muted` for secondary text, and `accent` for links or active controls. Use `success`, `warning`, and `error` for outcomes that warrant them. Always say what the status is in text; color alone is not a signal. Mark outgoing links with `↗` and use `hyperlink` from `@earendil-works/pi-tui`.
 - Put brief ambient status in the footer via `setStatus`; use `setWidget` above the editor for persistent rows or lists. Keep updates in place, don't take focus for passive information, and bound lists so they don't crowd out the composer.
 - Lay out custom rows at `render(width)` using Pi's `visibleWidth` and `truncateToWidth`, not JavaScript string length. Trim or omit secondary details first; preserve the identifying label, link, and actionable state as width permits. Sanitize externally sourced text before styling it. Keep plain string rows for RPC clients when a widget is useful there.
-- Follow `cursor-footer.ts` and `prompt-stash.ts` for status formatting, `turn-usage.ts` for compact width-aware rows, and `session-prs/view.ts` for responsive links. Verify normal and narrow widths, wide Unicode, link targets, and meaningful output without colors.
+- Follow `footer/` and `composer/stash.ts` for status formatting, `turn-summary/` for compact width-aware rows, and `session-prs/view.ts` for responsive links. Verify normal and narrow widths, wide Unicode, link targets, and meaningful output without colors.
 
 ## Custom transcript messages
 

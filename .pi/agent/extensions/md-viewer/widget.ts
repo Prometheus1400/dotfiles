@@ -1,13 +1,13 @@
-import { watchFile, unwatchFile } from 'node:fs';
-import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { isKeyRelease, matchesKey, type TuiMainScreen } from '@earendil-works/pi-tui';
-import { dockFill } from '../composer-layout/roles.ts';
-import { promptSpacer } from './dock.ts';
-import { widgetEnd, widgetRows } from './geometry.ts';
-import { errorMessage, readDocument, type Document } from './shared.ts';
-import { createMarkdownView, type ViewOptions } from './view.ts';
+import { watchFile, unwatchFile } from "node:fs";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { isKeyRelease, matchesKey, type TuiMainScreen } from "@earendil-works/pi-tui";
+import { dockFill } from "../composer-layout/roles.ts";
+import { promptSpacer } from "./dock.ts";
+import { widgetEnd, widgetRows, widgetWidth } from "./geometry.ts";
+import { errorMessage, readDocument, type Document } from "./shared.ts";
+import { createMarkdownView, type ViewOptions } from "./view.ts";
 
-const widgetKey = 'md-viewer';
+const widgetKey = "md-viewer";
 
 type Widget = {
   readonly path: string;
@@ -19,7 +19,13 @@ type Widget = {
   close(options?: { keepComposerDocked?: boolean }): Promise<void> | undefined;
 };
 
-export function openWidget(ctx: ExtensionContext, initial: Document, options: () => ViewOptions) {
+export function openWidget(
+  ctx: ExtensionContext,
+  initial: Document,
+  options: () => ViewOptions,
+  maxColumns: number,
+  watchIntervalMs: number,
+) {
   let widget: Widget | undefined;
   ctx.ui.setWidget(widgetKey, (tui, theme) => {
     let available = 0;
@@ -30,7 +36,7 @@ export function openWidget(ctx: ExtensionContext, initial: Document, options: ()
     let hidden = false;
     let disposed = false;
     const view = createMarkdownView(tui, theme, initial, options, () => available);
-    const focused = () => (tui as Partial<Pick<TuiMainScreen, 'getFocusedComponent'>>).getFocusedComponent?.();
+    const focused = () => (tui as Partial<Pick<TuiMainScreen, "getFocusedComponent">>).getFocusedComponent?.();
     const composer = focused();
     const measure = () => {
       if (queued) return;
@@ -45,10 +51,16 @@ export function openWidget(ctx: ExtensionContext, initial: Document, options: ()
           const { columns, rows } = tui.terminal;
           const lines = tui.render(columns);
           documentRows = lines.length;
-          next = widgetRows(lines, rows, tui.mode === 'fullscreen' ? {
-            transcriptRows: tui.children[0]?.render(columns).length ?? 0,
-            previewRows: lastFrame.length,
-          } : undefined);
+          next = widgetRows(
+            lines,
+            rows,
+            tui.mode === "fullscreen"
+              ? {
+                  transcriptRows: tui.children[0]?.render(columns).length ?? 0,
+                  previewRows: lastFrame.length,
+                }
+              : undefined,
+          );
         } finally {
           measuring = false;
         }
@@ -58,18 +70,18 @@ export function openWidget(ctx: ExtensionContext, initial: Document, options: ()
         }
       });
     };
-    const off = ctx.ui.onTerminalInput((data) => {
+    const off = ctx.ui.onTerminalInput(data => {
       if (!composer || focused() !== composer || !view.canScroll()) return;
       const isAutocompleteOpen = (composer as { isShowingAutocomplete?: () => boolean }).isShowingAutocomplete?.();
-      const barePaging = tui.mode === 'regular' && !isAutocompleteOpen;
-      const pageUp = matchesKey(data, 'alt+pageUp') || (barePaging && matchesKey(data, 'pageUp'));
-      const pageDown = matchesKey(data, 'alt+pageDown') || (barePaging && matchesKey(data, 'pageDown'));
-      const halfUp = !isAutocompleteOpen && matchesKey(data, 'ctrl+u');
-      const halfDown = !isAutocompleteOpen && matchesKey(data, 'ctrl+d');
-      const direction = pageUp || halfUp || matchesKey(data, 'alt+up') ? -1
-        : pageDown || halfDown || matchesKey(data, 'alt+down') ? 1 : undefined;
+      const barePaging = tui.mode === "regular" && !isAutocompleteOpen;
+      const pageUp = matchesKey(data, "alt+pageUp") || (barePaging && matchesKey(data, "pageUp"));
+      const pageDown = matchesKey(data, "alt+pageDown") || (barePaging && matchesKey(data, "pageDown"));
+      const halfUp = !isAutocompleteOpen && matchesKey(data, "ctrl+u");
+      const halfDown = !isAutocompleteOpen && matchesKey(data, "ctrl+d");
+      const direction =
+        pageUp || halfUp || matchesKey(data, "alt+up") ? -1 : pageDown || halfDown || matchesKey(data, "alt+down") ? 1 : undefined;
       if (direction === undefined) return;
-      if (!isKeyRelease(data)) view.scroll(direction, pageUp || pageDown ? 'page' : halfUp || halfDown ? 'half' : 'lines');
+      if (!isKeyRelease(data)) view.scroll(direction, pageUp || pageDown ? "page" : halfUp || halfDown ? "half" : "lines");
       return { consume: true };
     });
     let path = initial.path;
@@ -91,14 +103,21 @@ export function openWidget(ctx: ExtensionContext, initial: Document, options: ()
         }
       };
       // Poll the path rather than its inode so atomic saves also refresh the preview.
-      watchFile(doc.path, { interval: 350, persistent: false }, refresh);
-      stopWatching = () => { stopped = true; unwatchFile(doc.path, refresh); };
+      watchFile(doc.path, { interval: watchIntervalMs, persistent: false }, refresh);
+      stopWatching = () => {
+        stopped = true;
+        unwatchFile(doc.path, refresh);
+      };
       void refresh();
     };
     observe(initial);
     widget = {
-      get path() { return path; },
-      get open() { return !disposed; },
+      get path() {
+        return path;
+      },
+      get open() {
+        return !disposed;
+      },
       show: observe,
       setHidden(value) {
         hidden = value;
@@ -109,14 +128,14 @@ export function openWidget(ctx: ExtensionContext, initial: Document, options: ()
       resetRenderer: view.resetRenderer,
       close({ keepComposerDocked } = {}) {
         if (!disposed) {
-          if (keepComposerDocked && tui.mode === 'regular' && !hidden && documentRows > 0) {
+          if (keepComposerDocked && tui.mode === "regular" && !hidden && documentRows > 0) {
             // Replace the image with the same number of blank rows in the next paint.
             // Shrinking abruptly pulls the composer up in Pi's regular-mode scrollback.
-            const screen = (tui as Partial<Pick<TuiMainScreen, 'captureRenderState'>>).captureRenderState?.();
+            const screen = (tui as Partial<Pick<TuiMainScreen, "captureRenderState">>).captureRenderState?.();
             const rows = tui.terminal.rows;
             const target = Math.max(documentRows, (screen?.previousViewportTop ?? 0) + rows);
             const height = Math.min(rows - 1, lastFrame.length + target - documentRows);
-            ctx.ui.setWidget(widgetKey, (tui) => promptSpacer(tui, height, target));
+            ctx.ui.setWidget(widgetKey, tui => promptSpacer(tui, height, target));
           } else {
             ctx.ui.setWidget(widgetKey, undefined);
           }
@@ -130,15 +149,12 @@ export function openWidget(ctx: ExtensionContext, initial: Document, options: ()
         if (hidden || disposed) return [];
         if (measuring) return lastFrame;
         measure();
-        const width = Math.min(104, Math.max(1, columns - 2));
-        const margin = ' '.repeat(Math.max(0, Math.floor((columns - width) / 2)));
+        const width = widgetWidth(columns, maxColumns);
+        const margin = " ".repeat(Math.max(0, Math.floor((columns - width) / 2)));
         const preview = view.component.render(width);
-        lastFrame = [
-          ...Array<string>(Math.max(0, available - preview.length)).fill(''),
-          ...preview.map((row) => row ? margin + row : row),
-        ];
+        lastFrame = [...Array<string>(Math.max(0, available - preview.length)).fill(""), ...preview.map(row => (row ? margin + row : row))];
         const last = Math.max(0, lastFrame.length - 1);
-        lastFrame[last] = (lastFrame[last] ?? '') + widgetEnd;
+        lastFrame[last] = (lastFrame[last] ?? "") + widgetEnd;
         return lastFrame;
       },
       invalidate: view.component.invalidate,

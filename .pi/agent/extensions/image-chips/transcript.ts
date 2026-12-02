@@ -1,27 +1,33 @@
-import type { ImageContent } from '@earendil-works/pi-ai';
-import type { SettingsManager, Theme } from '@earendil-works/pi-coding-agent';
-import { Image, truncateToWidth, type Component } from '@earendil-works/pi-tui';
-import { registerTranscriptDecoration } from '../native-transcript/insertion.ts';
+import type { ImageContent } from "@earendil-works/pi-ai";
+import type { SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
+import { Image, truncateToWidth, type Component } from "@earendil-works/pi-tui";
+import { registerTranscriptDecoration } from "../native-transcript/insertion.ts";
+import { textOf } from "../lib/text.ts";
 
 const chipLabels = (text: string) => [...new Set(text.match(/\[Image [1-9]\d*\]/g))];
 const imageLabel = (index: number) => `[Image ${index + 1}]`;
 
 function attachmentPreview(
-  images: ImageContent[], labeled: number, settings: SettingsManager, getTheme: () => Theme | undefined,
+  images: ImageContent[],
+  labeled: number,
+  settings: SettingsManager,
+  getTheme: () => Theme | undefined,
 ): Component {
   let widthCells: number | undefined;
   let previews: Image[] | undefined;
-  const paint = (label: string) => getTheme()?.fg('bashMode', label) ?? label;
-  const fallback = (width: number, index: number) => index < labeled ? []
-    : [truncateToWidth(' '.repeat(settings.getOutputPad()) + paint(imageLabel(index)), width)];
+  const paint = (label: string) => getTheme()?.fg("bashMode", label) ?? label;
+  const fallback = (width: number, index: number) =>
+    index < labeled ? [] : [truncateToWidth(" ".repeat(settings.getOutputPad()) + paint(imageLabel(index)), width)];
   return {
-    invalidate() { previews?.forEach((preview) => preview.invalidate()); },
+    invalidate() {
+      previews?.forEach(preview => preview.invalidate());
+    },
     render(width) {
       if (!settings.getShowImages()) return images.flatMap((_, index) => fallback(width, index));
       const maxWidthCells = settings.getImageWidthCells();
       if (!previews || maxWidthCells !== widthCells) {
         widthCells = maxWidthCells;
-        previews = images.map(({ data, mimeType }) => new Image(data, mimeType, { fallbackColor: () => '' }, { maxWidthCells }));
+        previews = images.map(({ data, mimeType }) => new Image(data, mimeType, { fallbackColor: () => "" }, { maxWidthCells }));
       }
       return previews.flatMap((preview, index) => {
         const rows = preview.render(width);
@@ -34,18 +40,17 @@ function attachmentPreview(
 // Pi's user row only consumes text. Keep the original images available to the
 // preview row and synthesize text for the native row only when needed.
 export function mountTranscriptImages(getTheme: () => Theme | undefined): () => void {
-  return registerTranscriptDecoration('image-chips', (insertion) => {
+  return registerTranscriptDecoration("image-chips", insertion => {
     const { message, displayMessage } = insertion;
-    if (message.role !== 'user' || !Array.isArray(message.content) || displayMessage.role !== 'user') return;
-    const images = message.content.filter((part): part is ImageContent => part.type === 'image');
+    if (message.role !== "user" || !Array.isArray(message.content) || displayMessage.role !== "user") return;
+    const images = message.content.filter((part): part is ImageContent => part.type === "image");
     if (!images.length) return;
 
-    const text = typeof displayMessage.content === 'string' ? displayMessage.content
-      : displayMessage.content.flatMap((part) => part.type === 'text' ? [part.text] : []).join('');
+    const text = textOf(displayMessage.content);
     const hasText = !!text.trim();
     const labels = hasText ? chipLabels(text) : images.map((_, index) => imageLabel(index));
     return {
-      displayMessage: hasText ? undefined : { ...displayMessage, content: labels.join(' ') },
+      displayMessage: hasText ? undefined : { ...displayMessage, content: labels.join(" ") },
       afterInsert: () => attachmentPreview(images, labels.length, insertion.settings, getTheme),
     };
   });
