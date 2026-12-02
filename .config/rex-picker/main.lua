@@ -31,11 +31,6 @@ if native[arg[1] or ""] then
 	util.emit = function(row)
 		rows[#rows + 1] = row
 	end
-	-- There is no terminal to notify, so keep the last message as a failure's reason.
-	local last_notice
-	util.notify = function(message)
-		last_notice = tostring(message)
-	end
 
 	loader.configure()
 	views.register_kinds()
@@ -104,7 +99,7 @@ if native[arg[1] or ""] then
 		local result = run({ kind = arg[4] or "session", target = text, query = "" }, arg[5] or "sessions")
 		-- Actions report failure as a peach-colored notice for the fzf header.
 		if type(result) == "table" and tostring(result.notice or ""):find(require("tmux_picker.config").colors.peach, 1, true) then
-			util.die(plain(result.notice) .. (last_notice and (": " .. last_notice) or ""))
+			util.die(plain(result.notice))
 		end
 	else
 		local view = registry.view(argument)
