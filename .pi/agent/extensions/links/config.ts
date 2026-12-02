@@ -26,7 +26,7 @@ export const linksSettings = section(
     }),
     providers: group({
       docs: flag(true, "Google Docs, Sheets, and Slides chips with the file title"),
-      slack: flag(true, "Slack message and thread chips"),
+      slack: flag(true, "Slack channel, DM, message, and thread chips"),
       jenkins: flag(true, "Jenkins build chips"),
       prs: flag(true, "GitHub PR chips with the PR title"),
     }),

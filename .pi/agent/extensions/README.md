@@ -216,7 +216,7 @@ Several of these attach through the shared decorator host in `composer/api.ts`; 
 `links/` (`index.ts`, `config.ts`, `style.ts` and `transcript.ts` for URL styling, `chips.ts` with one provider per link type, `lookups.ts` for the title cache and lookups, `previews.ts` for Pi registration, tests in `test/`). Underlines `http(s)://` URLs in the composer and in sent user messages in the link color, and renders bare links in sent messages as compact chips. The composer, model input, and click destination keep the original URL.
 
 - **Google Docs, Sheets, and Slides:** the URL updates in place to an icon and file title once the background Drive lookup succeeds. With `driveServer` set, the extension starts that MCP server on demand and stops it after `driveIdleMs` idle; without it, Docs chips show the kind alone. The title cache (`~/.pi/agent/gdoc-chips-cache.json`) also works on resume. A failed lookup retries after 30 s, doubling to 5 min.
-- **Slack and Jenkins:** the URL supplies the label, so there is no lookup. Slack distinguishes channels from DMs when the link identifies the conversation type; Jenkins shows the job and build number for build links on `jenkinsHosts`.
+- **Slack and Jenkins:** the URL supplies the label, so there is no lookup. Slack links to a channel, DM, message, or thread each get a chip, labelled channel or DM when the conversation ID says which; Jenkins shows the job and build number for build links on `jenkinsHosts`.
 - **GitHub PRs:** `owner/repo#42` appears immediately, with the title added if a background `gh` lookup succeeds. Titles are cached in memory. Pasting a link doesn’t track the PR or show live status.
 - Uses `composer/api.ts` (decorator `composer-links`) and `native-transcript/insertion.ts`.
 - Settings: `settings.json` → `links` (none set here). `enabled` and `style` take effect on `/reload`:
@@ -236,7 +236,7 @@ Several of these attach through the shared decorator host in `composer/api.ts`; 
 | `titleCells`        | `140`   | –        | Widest title shown in a chip, in terminal cells                                                                                                    |
 | `jenkinsHosts`      | `[]`    | –        | Jenkins controller hostnames whose build links get chips                                                                                           |
 | `providers.docs`    | `true`  | –        | Google Docs, Sheets, and Slides chips with the file title                                                                                          |
-| `providers.slack`   | `true`  | –        | Slack message and thread chips                                                                                                                     |
+| `providers.slack`   | `true`  | –        | Slack channel, DM, message, and thread chips                                                                                                       |
 | `providers.jenkins` | `true`  | –        | Jenkins build chips                                                                                                                                |
 | `providers.prs`     | `true`  | –        | GitHub PR chips with the PR title                                                                                                                  |
 
