@@ -11,7 +11,8 @@ const isDateContext = (value: unknown): value is DateContext =>
 /** The local calendar date and timezone, read per run. */
 export const dateContext: ContextProvider<DateContext> = {
   customType: "date-context",
-  label: details => (isDateContext(details) ? `Date context · ${details.date} · ${details.timeZone}` : undefined),
+  kind: "date",
+  notice: details => (isDateContext(details) ? { status: details.date, fields: [details.timeZone] } : undefined),
   build() {
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const date = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());

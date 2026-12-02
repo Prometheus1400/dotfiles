@@ -3,15 +3,18 @@ import type { ContextProvider } from "./reminder.ts";
 
 const hints = {
   verified: {
-    label: "Rex context · pane verified",
+    status: "pane verified",
+    tone: "success",
     content: "Running in Rex. `$REX_BLOCK` identifies this terminal pane.",
   },
   unverified: {
-    label: "Rex context · pane unverified",
+    status: "pane unverified",
+    tone: "warning",
     content: "Rex pane unverified. `$REX_BLOCK` and implicit Rex targets are not reliable for this process.",
   },
   outside: {
-    label: "Rex context · no pane",
+    status: "no pane",
+    tone: "muted",
     content: "No Rex pane is set for this process.",
   },
 } as const;
@@ -37,7 +40,8 @@ async function paneState(pi: ExtensionAPI, timeout: number): Promise<PaneState> 
 /** Whether `$REX_BLOCK` names a verified Rex pane. Outside Rex, says so only to retract an earlier reminder. */
 export const rexContext = (pi: ExtensionAPI, timeoutMs: () => number): ContextProvider<PaneState> => ({
   customType: "rex-context",
-  label: details => (isPaneState(details) ? hints[details].label : undefined),
+  kind: "rex",
+  notice: details => (isPaneState(details) ? { status: hints[details].status, tone: hints[details].tone } : undefined),
   async build(_ctx, shown) {
     const state = await paneState(pi, timeoutMs());
     if (state === "outside" && !shown) return;

@@ -42,7 +42,7 @@ test("date context follows the local calendar and visible session history", asyn
   const text = render(first.message, { outputPad: 0 }, { fg: (_color, value) => value });
   assert.deepEqual(
     text.render(80).map(line => line.trimEnd()),
-    ["Date context · 2026-11-26 · America/Chicago"],
+    ["▸ date · 2026-11-26 · America/Chicago"],
   );
   assert.match(first.message.content, /Current local date: 2026-11-26/);
   assert.match(first.message.content, /Timezone: America\/Chicago/);
@@ -98,4 +98,16 @@ test("environment context providers switch off through settings", async () => {
     results.map(result => result?.message.customType),
     ["date-context", undefined],
   );
+});
+
+test("an expanded context reminder shows the text the model received", async () => {
+  const h = harness();
+  const { message } = await h.run();
+  const render = h.renderers.get(message.customType);
+  const rows = render(message, { outputPad: 0, expanded: true }, { fg: (_color, value) => value })
+    .render(120)
+    .map(line => line.trimEnd());
+  assert.match(rows[0], /^▾ date · \d{4}-\d{2}-\d{2} · /);
+  assert.match(rows[1], /^│ Current local date: /);
+  assert.equal(rows.at(-1), "╰ For the current time or time-sensitive calculations, run `date` using bash.");
 });

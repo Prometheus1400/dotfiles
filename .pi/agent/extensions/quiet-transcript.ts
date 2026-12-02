@@ -27,12 +27,12 @@
 //   diffLines, writeLines: preview caps for edit and write blocks
 
 import { AssistantMessageComponent, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { isKeyRelease, matchesKey, truncateToWidth, type TUI } from "@earendil-works/pi-tui";
+import { isKeyRelease, matchesKey, type TUI } from "@earendil-works/pi-tui";
 import { getComposer } from "./composer/focus.ts";
-import { inline } from "./lib/text.ts";
 import { withTui } from "./lib/tui.ts";
 import { collectToolPresentations, provideQuietTranscript, type ToolPresentation } from "./quiet-transcript/api.ts";
 import { loadConfig, readConfig, toolLevel, TOOL_VIEWS, type ToolView } from "./quiet-transcript/config.ts";
+import { ACP_NUDGE, renderAcpNudge } from "./quiet-transcript/acp-nudge.ts";
 import { mountSkillInvocation } from "./quiet-transcript/skill-mount.ts";
 import { mountInlineThinking, mountUserShell, type ThinkingMount } from "./quiet-transcript/thinking-mount.ts";
 import { createToolRows } from "./quiet-transcript/tool-rows.ts";
@@ -40,15 +40,6 @@ import { compactDelegateNotification } from "./quiet-transcript/delegate-notific
 import { createWorkingIndicator } from "./quiet-transcript/working.ts";
 
 type AssistantMessage = Parameters<AssistantMessageComponent["updateContent"]>[0];
-
-const acpNudgeType = "acp-nudge";
-const parseAcpNudge = (data: unknown) => {
-  if (!data || typeof data !== "object" || !("text" in data) || typeof data.text !== "string") return;
-  const [summary, tier, range] = inline(data.text)
-    .replace(/^\[ACP nudge\]\s*/, "")
-    .split(" · ");
-  if (summary) return { summary, tier, range, emergency: summary.startsWith("EMERGENCY ") };
-};
 
 export default function (pi: ExtensionAPI) {
   let config = readConfig(undefined);
@@ -167,28 +158,7 @@ export default function (pi: ExtensionAPI) {
       switchToolView(ctx.ui, requested);
     },
   });
-  pi.registerEntryRenderer(acpNudgeType, (entry, { expanded }, th) => {
-    const nudge = parseAcpNudge(entry.data);
-    if (!nudge) return;
-    const { summary, tier, range, emergency } = nudge;
-    return {
-      render: width => [
-        truncateToWidth(
-          [
-            ` ${th.fg(emergency ? "warning" : "dim", "ACP")}`,
-            th.fg(emergency ? "warning" : "dim", summary),
-            tier && th.fg("dim", tier),
-            expanded && range && th.fg("dim", range),
-          ]
-            .filter(Boolean)
-            .join(th.fg("borderMuted", " · ")),
-          width,
-          "…",
-        ),
-      ],
-      invalidate() {},
-    };
-  });
+  pi.registerEntryRenderer(ACP_NUDGE, renderAcpNudge);
   pi.registerMarkdownTransformer(markdown => compactDelegateNotification(markdown) ?? markdown, { messageTypes: ["user"] });
 
   pi.on("session_start", (_event, ctx) => {

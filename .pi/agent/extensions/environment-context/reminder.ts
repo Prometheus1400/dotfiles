@@ -1,18 +1,28 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
+import { renderTranscriptNotice, type TranscriptNotice } from "../quiet-transcript/api.ts";
 
 export type Reminder<D> = { readonly content: string; readonly details: D };
 
 /** One kind of environment fact, injected as a visible custom message whenever it changes. */
 export type ContextProvider<D> = {
   readonly customType: string;
-  /** Transcript label for a stored reminder; undefined hides malformed entries. */
-  readonly label: (details: unknown) => string | undefined;
+  /** Notice kind shown at the start of the transcript row, e.g. `date`. */
+  readonly kind: string;
+  /** Transcript row for a stored reminder; undefined hides malformed entries. */
+  readonly notice: (details: unknown) => Pick<TranscriptNotice, "status" | "tone" | "fields"> | undefined;
   /** Current reminder, or undefined to inject nothing. `shown` is whether a reminder of this type is visible. */
   readonly build: (ctx: ExtensionContext, shown: boolean) => Reminder<D> | undefined | Promise<Reminder<D> | undefined>;
 };
 
-const wrap = (body: string) => `<environment_context>\n${body}\n</environment_context>`;
+const OPEN = "<environment_context>";
+const CLOSE = "</environment_context>";
+const wrap = (body: string) => `${OPEN}\n${body}\n${CLOSE}`;
+const unwrap = (content: unknown) =>
+  (typeof content === "string" ? content : "")
+    .replace(OPEN, "")
+    .replace(CLOSE, "")
+    .split("\n")
+    .filter(line => line.trim());
 
 /**
  * Register a provider: inject on `before_agent_start` and again after `session_compact` (which can run between tool
@@ -33,9 +43,10 @@ export function registerContextReminder<D>(pi: ExtensionAPI, provider: ContextPr
     return { customType, content, display: true, details: reminder.details };
   };
 
-  pi.registerMessageRenderer(customType, ({ details }, { outputPad }, theme) => {
-    const label = provider.label(details);
-    return label === undefined ? undefined : new Text(theme.fg("dim", label), outputPad ?? 0, 0);
+  // Collapsed: one notice row. Expanded: the reminder text the model received.
+  pi.registerMessageRenderer(customType, ({ content, details }, options, theme) => {
+    const notice = provider.notice(details);
+    return notice && renderTranscriptNotice(provider.kind, { ...notice, details: unwrap(content) }, options, theme);
   });
   pi.on("before_agent_start", async (_event, ctx) => {
     const message = await next(ctx);

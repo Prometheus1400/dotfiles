@@ -50,7 +50,7 @@ Two names to keep apart: `dashboard.ts` is the startup header; the `/dashboard` 
 ▸ 󰏫 src/config.ts +2 -1 · 󰈙 2 󰍉  3 · 󰅖 1 failed · 14.2s
 ```
 
-Also renders the working row (elapsed time, tokens, call in flight), ACP nudge entries, and compacts delegate notifications in user messages. Footer status `tools <view>` shows the current view.
+Also renders the working row (elapsed time, tokens, call in flight), ACP nudge entries as `▸ acp · nudge · <usage> · <tier>` notices, and compacts delegate notifications in user messages. Footer status `tools <view>` shows the current view.
 
 - Commands: `/tool-view [collapsed|highlights|expanded]`
 - Keys: `Ctrl+O` cycles Collapsed → Highlights → Expanded (only while the composer has focus)
@@ -534,14 +534,14 @@ The 8 MiB per-file ceiling stays fixed. `enabled: false` skips that command (and
 
 ## Context injection
 
-Both add a `<environment_context>` custom message before an agent run (and after compaction) only when its content differs from the last one in the visible history, rendered as a dim one-liner. They change what the model sees, not tool behavior.
+Both add a `<environment_context>` custom message before an agent run (and after compaction) only when its content differs from the last one in the visible history. Each shows as a one-row notice in the same style as agent, process, and PR notices; expanding it shows the injected text. They change what the model sees, not tool behavior.
 
 ### environment-context
 
 `environment-context/` (`reminder.ts` plus one provider per fact). Each provider injects a visible custom message on `before_agent_start`, and again after compaction, whenever its content differs from the last one visible in the session.
 
-- Date (`date.ts`): the local date and timezone, and tells the model to run `date` in bash for the time. Shown as `Date context · <date> · <tz>`.
-- Rex (`rex.ts`): whether `$REX_BLOCK` identifies a verified Rex pane, an unverified one, or none. Verification runs `rex whoami --json`. Nothing is injected when there is no `REX_BLOCK` and nothing was injected earlier. Shown as `Rex context · pane verified|pane unverified|no pane`.
+- Date (`date.ts`): the local date and timezone, and tells the model to run `date` in bash for the time. Shown as a `▸ date · <date> · <tz>` notice.
+- Rex (`rex.ts`): whether `$REX_BLOCK` identifies a verified Rex pane, an unverified one, or none. Verification runs `rex whoami --json`. Nothing is injected when there is no `REX_BLOCK` and nothing was injected earlier. Shown as a `▸ rex · pane verified|pane unverified|no pane` notice.
 - Settings: `settings.json` → `environmentContext`:
 
 <!-- settings:environmentContext -->

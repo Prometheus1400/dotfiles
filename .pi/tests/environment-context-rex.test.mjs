@@ -64,7 +64,7 @@ test("Rex context verifies the inherited pane and updates when it becomes stale 
   );
   assert.doesNotMatch(verified.content, /test-pane/);
   const text = h.render(verified, { outputPad: 0 }, { fg: (_color, value) => value });
-  assert.equal(text.render(80)[0].trimEnd(), "Rex context · pane verified");
+  assert.equal(text.render(80)[0].trimEnd(), "▸ rex · pane verified");
   assert.equal(await h.run(), undefined);
 
   h.result = identity("another-pane");
