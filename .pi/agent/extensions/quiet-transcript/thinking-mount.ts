@@ -8,7 +8,7 @@ type AssistantMessage = Parameters<AssistantMessageComponent["updateContent"]>[0
 const THINKING_LABEL = "▸ thinking";
 const plain = (line: string) => line.replace(/\x1b\[[0-9;:]*m|\x1b\]8;;[^\x07]*\x07/g, "").trim();
 
-type Rendered = { readonly component: Component; readonly lines: string[] };
+type Rendered = { readonly component: Component; readonly lines: readonly string[] };
 
 /**
  * Drop folded thinking labels that directly follow another one, with the blank rows between them, so a run of

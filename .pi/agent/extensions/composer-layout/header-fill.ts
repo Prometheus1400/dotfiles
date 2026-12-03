@@ -6,7 +6,7 @@
 export const HEADER_FILL = "\u2063\u2063\u2063";
 
 /** Replace the first `HEADER_FILL` row with the blank rows that bring the frame to `screenRows`. */
-export const expandFill = (lines: string[], screenRows: number): string[] => {
+export const expandFill = (lines: readonly string[], screenRows: number): readonly string[] => {
   const at = lines.indexOf(HEADER_FILL);
   if (at < 0) return lines;
   const spare = Math.max(0, screenRows - (lines.length - 1));

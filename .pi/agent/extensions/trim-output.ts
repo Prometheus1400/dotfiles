@@ -86,7 +86,7 @@ export const trimLine = (line: string): string => {
 // Lines repeat from frame to frame, so results carry over from the previous frame.
 const createTrimmer = () => {
   let previous = new Map<string, string>();
-  return (lines: string[]): string[] => {
+  return (lines: readonly string[]): readonly string[] => {
     const current = new Map<string, string>();
     const out = lines.map(line => {
       const trimmed = current.get(line) ?? previous.get(line) ?? trimLine(line);

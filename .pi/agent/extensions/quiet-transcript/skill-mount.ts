@@ -7,7 +7,12 @@ import { fit, outputRail, sep, styleOf, type Layout } from "./draw.ts";
 type SkillBlock = { readonly name: string; readonly location: string; readonly content: string };
 
 /** Header row, then the skill body on the output rail when expanded. `body` renders the content at a width. */
-export const drawSkillInvocation = (d: Layout, skill: SkillBlock, expanded: boolean, body: (width: number) => string[]): string[] => {
+export const drawSkillInvocation = (
+  d: Layout,
+  skill: SkillBlock,
+  expanded: boolean,
+  body: (width: number) => readonly string[],
+): string[] => {
   const { th, width, pad } = d;
   const [icon] = styleOf("skill");
   const lines = skill.content.split("\n").filter(line => line.trim()).length;
@@ -16,8 +21,9 @@ export const drawSkillInvocation = (d: Layout, skill: SkillBlock, expanded: bool
     th.fg("accent", expanded ? "▾ " : "▸ ") + th.fg("muted", `${icon} skill: ${skill.name}`) + sep(th) + th.fg("dim", lineLabel(lines)),
   );
   if (!expanded) return ["", header];
-  const rows = body(Math.max(1, width - pad.length - 2));
-  while (rows.length && !rows.at(-1)?.trim()) rows.pop();
+  const all = body(Math.max(1, width - pad.length - 2));
+  const end = all.findLastIndex(row => row.trim()) + 1;
+  const rows = all.slice(0, end);
   return ["", header, ...rows.map((row, i) => pad + outputRail(th, i === rows.length - 1) + row)];
 };
 
@@ -34,7 +40,7 @@ export const mountSkillInvocation = (getTheme: () => Theme | undefined): (() => 
   // Both come from Box; restoring deletes the overrides rather than pinning Box's methods on the subclass.
   const ownRender = Object.hasOwn(proto, "render");
   const ownMouse = Object.hasOwn(proto, "handleMouse");
-  const bodies = new WeakMap<SkillInvocationMessageComponent, { width: number; lines: string[] }>();
+  const bodies = new WeakMap<SkillInvocationMessageComponent, { width: number; lines: readonly string[] }>();
   const render: typeof original = function (this: SkillInvocationMessageComponent, width) {
     const th = getTheme();
     const { expanded = false, skillBlock, markdownTheme, paddingX = 1 } = this as unknown as Internals;
