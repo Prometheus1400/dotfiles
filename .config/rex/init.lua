@@ -183,18 +183,23 @@ rex.bind("alt+backspace", "com.superlogical.terminal.write", { data = "\27\127" 
 rex.bind("shift+enter", "com.superlogical.terminal.write", { data = "\n" })
 
 -- A persistent scratch shell per window, shown as a centered floating pane.
+-- Hiding minimizes its floating layer: the shell keeps running and the tiled
+-- layout is never touched, so toggling doesn't reflow (or flicker) the window.
 local popup_bounds = { 0.15, 0.15, 0.70, 0.70 } -- x, y, width, height
 local popup_return = {}
-local popup_zoom = {}
+local popup_label = "scratch"
+-- Labels from older versions of this action: "rex-scratch-popup", optionally
+-- followed by ":<window_id>". They are renamed to popup_label when found.
+local function legacy_popup_label(label)
+  return label == "rex-scratch-popup" or (label or ""):find("^rex%-scratch%-popup:") ~= nil
+end
 rex.action{
   name = "toggle_popup",
   title = "Toggle Scratch Popup",
   run = function(ctx)
     local view = assert(rex.session.view{})
     local window_id = view.active_window_id
-    local popup_label = "rex-scratch-popup:" .. window_id
     local blocks = assert(rex.session.list_blocks{}).blocks or {}
-    local popup
     for _, block in ipairs(blocks) do
       -- Pass Ctrl+P through when the picker owns the focused pane.
       if block.block_id == ctx.block_id and block.label == "rex-picker-popup" then
@@ -203,68 +208,74 @@ rex.action{
         }))
         return
       end
-      if block.label == popup_label then popup = block end
     end
-    -- Keep the old shared shell in its current window when upgrading the config.
-    if not popup then
-      for _, block in ipairs(blocks) do
-        if block.label == "rex-scratch-popup"
-          and (block.window_id == window_id or block.placement ~= "placed") then
-          assert(rex.session.set_block_label{ block_id = block.block_id, label = popup_label })
-          popup = block
-          break
+
+    -- The popup's floating layer in this window, if it has one.
+    local layer, popup_id
+    for _, window in ipairs(view.windows) do
+      if window.window_id == window_id then
+        for _, candidate in ipairs(window.layers or {}) do
+          for _, block in ipairs(candidate.kind == "floating" and candidate.blocks or {}) do
+            if block.label == popup_label or legacy_popup_label(block.label) then
+              layer, popup_id = candidate, block.block_id
+              if block.label ~= popup_label then
+                assert(rex.session.set_block_label{ block_id = popup_id, label = popup_label })
+              end
+            end
+          end
         end
       end
     end
 
-    if popup and ctx.block_id == popup.block_id then
-      assert(rex.session.detach_block{ block_id = popup.block_id })
-      -- Detaching hides the shell without stopping it. Restore the source pane
-      -- when it still exists; the server otherwise picks another pane itself.
-      if popup_return[window_id] then
-        rex.session.focus_block{ block_id = popup_return[window_id] }
-      end
-      if popup_zoom[window_id] then
-        rex.session.zoom_block{ block_id = popup_zoom[window_id], zoom = true }
+    if layer then
+      if ctx.block_id == popup_id and layer.state ~= "minimized" then
+        assert(rex.session.set_layer_state{ layer_id = layer.layer_id, state = "minimized" })
+        -- Minimizing already refocuses; prefer the pane the popup was opened from.
+        if popup_return[window_id] then
+          rex.session.focus_block{ block_id = popup_return[window_id] }
+        end
+      else
+        popup_return[window_id] = ctx.block_id
+        assert(rex.session.set_layer_state{ layer_id = layer.layer_id, state = "normal", focus = true })
       end
       return
     end
 
-    local window
-    for _, candidate in ipairs(view.windows) do
-      if candidate.window_id == window_id then window = candidate end
-    end
-    popup_return[window_id] = ctx.block_id
-    popup_zoom[window_id] = window and window.zoomed_block_id
-    if popup_zoom[window_id] then
-      assert(rex.session.zoom_block{ block_id = popup_zoom[window_id], zoom = false })
-    end
-    if popup then
-      if popup.placement ~= "placed" or popup.window_id ~= window_id then
-        -- Rex reattaches an existing block via a split before it can float it.
-        assert(rex.session.move_block{
-          block_id = popup.block_id,
-          anchor_block_id = ctx.block_id,
-        })
-        assert(rex.session.float_block{ block_id = popup.block_id, bounds = popup_bounds })
+    -- Migrate a popup that an older version of this action detached: reattaching
+    -- goes through a split before it can float (once; it stays a layer after).
+    local detached
+    for _, block in ipairs(blocks) do
+      if block.placement ~= "placed" and legacy_popup_label(block.label)
+        and (block.window_id == window_id or block.label == "rex-scratch-popup"
+          or block.label == "rex-scratch-popup:" .. window_id) then
+        detached = block
+        break
       end
-      assert(rex.session.focus_block{ block_id = popup.block_id })
-    else
-      local process = rex.block.call("com.superlogical.terminal", "process", {})
-      local source = process and (process.foreground or process.child)
-      local options = {}
-      if source and source.cwd then options.cwd = source.cwd end
-      assert(rex.session.new_layer{
-        window_id = window_id,
-        bounds = popup_bounds,
-        focus = true,
-        layout = { block = {
-          flavor = "com.superlogical.terminal.shell",
-          label = popup_label,
-          options = options,
-        } },
-      })
     end
+    if detached then
+      popup_return[window_id] = ctx.block_id
+      assert(rex.session.set_block_label{ block_id = detached.block_id, label = popup_label })
+      assert(rex.session.move_block{ block_id = detached.block_id, anchor_block_id = ctx.block_id })
+      assert(rex.session.float_block{ block_id = detached.block_id, bounds = popup_bounds })
+      assert(rex.session.focus_block{ block_id = detached.block_id })
+      return
+    end
+
+    popup_return[window_id] = ctx.block_id
+    local process = rex.block.call("com.superlogical.terminal", "process", {})
+    local source = process and (process.foreground or process.child)
+    local options = {}
+    if source and source.cwd then options.cwd = source.cwd end
+    assert(rex.session.new_layer{
+      window_id = window_id,
+      bounds = popup_bounds,
+      focus = true,
+      layout = { block = {
+        flavor = "com.superlogical.terminal.shell",
+        label = popup_label,
+        options = options,
+      } },
+    })
   end,
 }
 rex.bind("ctrl+p", "toggle_popup")
