@@ -1,9 +1,11 @@
-// Replaces Pi's footer with the session row (see layout.ts), routed-model labels (routing.ts), and MCP health (mcp.ts).
+// Replaces Pi's footer with the session row (see layout.ts), routed-model labels (routing.ts), MCP health (mcp.ts), and git state (git.ts).
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { onComposerModeReader } from "../composer/api.ts";
 import { compactCount } from "../lib/format.ts";
-import { group, int, ms, readSettings, section, type Config } from "../lib/settings.ts";
+import type { GitStatus } from "../lib/git.ts";
+import { flag, group, int, ms, readSettings, section, type Config } from "../lib/settings.ts";
 import { startTicker } from "../lib/tui.ts";
+import { gitPhrases, type GitPhrase, type GitPhrases, watchGit } from "./git.ts";
 import { activityRows, dashboardKey, sessionRow, stashKey } from "./layout.ts";
 import { enabledMcpServers, mcpHealth } from "./mcp.ts";
 import { noRouting, recordRouted, routedLabel, routedModelId, startPrompt } from "./routing.ts";
@@ -18,6 +20,8 @@ export const settings = section(
     }),
     refreshMs: ms(3000, "Re-render interval for statuses that change without an event", 250),
     mcpGraceMs: ms(15_000, "How long missing MCP servers show as connecting before they show as down"),
+    git: flag(true, "Follow the branch with its git state (stack position, ahead/behind, changes)"),
+    gitRefreshMs: ms(30_000, "How often the git state rereads the repository; it also rereads when a run settles", 1000),
   }),
 );
 
@@ -52,6 +56,7 @@ export default function (pi: ExtensionAPI) {
   let rerender = (): void => {};
   // Context usage is cached between frames; these events change it.
   let usageChanged = (): void => {};
+  let refreshGit = (): void => {};
   let readVimMode = (): string => "";
   onComposerModeReader(pi, read => {
     readVimMode = read ?? (() => "");
@@ -76,6 +81,7 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_compact", () => usageChanged());
   pi.on("session_tree", () => usageChanged());
   pi.on("model_select", () => usageChanged());
+  pi.on("agent_settled", () => refreshGit());
 
   pi.on("session_start", (_event, ctx: ExtensionContext) => {
     routing = noRouting;
@@ -85,9 +91,26 @@ export default function (pi: ExtensionAPI) {
     const startedAt = Date.now();
 
     ctx.ui.setFooter((tui, theme, footerData) => {
-      const unsub = footerData.onBranchChange(() => tui.requestRender());
+      let git: GitStatus | undefined;
+      const watch = config.git
+        ? watchGit(ctx.cwd, config.gitRefreshMs, next => {
+            git = next;
+            tui.requestRender();
+          })
+        : undefined;
+      refreshGit = () => watch?.refresh();
+      const unsub = footerData.onBranchChange(() => {
+        refreshGit();
+        tui.requestRender();
+      });
       rerender = () => tui.requestRender();
       const dim = (s: string) => theme.fg("dim", s);
+      const styled = (phrase: GitPhrase) => phrase.map(g => g.map(p => theme.fg(p.color, p.text)).join(dim(", "))).join(dim(" · "));
+      const gitRow = (status: GitStatus | undefined): GitPhrases<string> => {
+        if (!status) return { fit: [] };
+        const { wide, fit } = gitPhrases(status);
+        return { ...(wide ? { wide: styled(wide) } : {}), fit: fit.map(styled) };
+      };
       const stopPoll = startTicker(config.refreshMs, () => tui.requestRender());
 
       const modelLabel = (): string => {
@@ -115,6 +138,8 @@ export default function (pi: ExtensionAPI) {
       return {
         dispose() {
           unsub();
+          watch?.stop();
+          refreshGit = () => {};
           rerender = () => {};
           usageChanged = () => {};
           stopPoll();
@@ -138,7 +163,18 @@ export default function (pi: ExtensionAPI) {
             .map(([key, status]) => (key === "usage" ? dim(status) : status));
           const statuses = [mcpStatus(), ...otherStatuses].filter(Boolean).join("  ");
 
-          const row = sessionRow({ left, statuses, cwd: ctx.cwd, branch: footerData.getGitBranch() ?? undefined }, width, theme);
+          const branch = footerData.getGitBranch() ?? undefined;
+          const row = sessionRow(
+            {
+              left,
+              statuses,
+              cwd: ctx.cwd,
+              branch: branch && theme.fg(git?.detached ? "warning" : "dim", branch),
+              git: gitRow(git),
+            },
+            width,
+            theme,
+          );
           return [...activityRows(extensionStatuses, width, theme), row];
         },
       };

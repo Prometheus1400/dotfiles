@@ -1,5 +1,4 @@
-import { visibleWidth } from "@earendil-works/pi-tui";
-import { dockActivity, dockFill, dockQueue, dockTrailing, dockTurnSummary, type DockWidget } from "./roles.ts";
+import { dockActivity, dockFill, dockQueue, dockTurnSummary, type DockWidget } from "./roles.ts";
 
 export const isDockBlank = (line: string | undefined) => line !== undefined && line.replace(/\x1b\[[0-9;:]*m/g, "").trim() === "";
 
@@ -44,38 +43,17 @@ export function layoutDock(
   parts: readonly (readonly string[])[],
   working: readonly string[],
   statusEndsWithGap: boolean,
-  width: number,
 ): DockSegment[] {
-  if (!Number.isFinite(width) || width < 0) throw new Error("layoutDock requires a finite width");
   const placed: { rank: Rank; segment: DockSegment }[] = [];
-  // A trailing widget's right-aligned text joins the turn summary row when both fit on one line.
-  const trailing: string[] = [];
   children.forEach((child, index) => {
     if (index === 0) return;
     const rows = parts[index] ?? [];
-    if (child[dockTrailing]) {
-      const line = trimBlank(rows)[0]?.replace(/^ +/, "");
-      if (line) trailing.push(line);
-      return;
-    }
     const rank = rankOf(child, rows);
     placed.push({ rank, segment: { source: index, rows: rank === "fill" ? rows : trimBlank(rows) } });
   });
   const workingRows = trimBlank(working).map(flushLeft);
   if (workingRows.length) placed.push({ rank: "working", segment: { source: "working", rows: workingRows } });
   placed.sort((a, b) => RANKS.indexOf(a.rank) - RANKS.indexOf(b.rank));
-  for (const line of trailing) {
-    const host = placed.findLast(({ rank, segment }) => rank === "summary" && segment.rows.length > 0);
-    const row = host?.segment.rows.at(-1);
-    const gap = row === undefined ? 0 : width - visibleWidth(row) - visibleWidth(line);
-    if (host && row !== undefined && gap >= 2) {
-      host.segment = { ...host.segment, rows: [...host.segment.rows.slice(0, -1), row + " ".repeat(gap) + line] };
-    } else {
-      const own = " ".repeat(Math.max(0, width - visibleWidth(line))) + line;
-      const at = placed.findIndex(({ rank }) => RANKS.indexOf(rank) > RANKS.indexOf("summary"));
-      placed.splice(at === -1 ? placed.length : at, 0, { rank: "summary", segment: { source: "gap", rows: [own] } });
-    }
-  }
 
   const out: DockSegment[] = [];
   let previous: Rank | undefined;

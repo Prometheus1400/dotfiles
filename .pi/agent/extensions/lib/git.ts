@@ -13,8 +13,6 @@ export type GitStatus = {
   readonly conflicts: number;
   readonly ahead?: number;
   readonly behind?: number;
-  readonly added?: number;
-  readonly removed?: number;
   readonly stack?: Stack;
 };
 export type GraphiteState = Record<string, { trunk?: boolean; needs_restack?: boolean; parents?: { ref: string }[] }>;
@@ -35,12 +33,6 @@ export function parseStatus(out: string): GitStatus {
     ...(ab ? { ahead: Number(ab[1]), behind: Number(ab[2]) } : {}),
   };
 }
-
-/** `git diff HEAD --shortstat`: " 3 files changed, 120 insertions(+), 30 deletions(-)"; either count may be absent. */
-export const parseShortstat = (out: string): { added: number; removed: number } => ({
-  added: Number(/(\d+) insertion/.exec(out)?.[1] ?? 0),
-  removed: Number(/(\d+) deletion/.exec(out)?.[1] ?? 0),
-});
 
 /** Position of `branch` in its Graphite stack: ancestors down to trunk, plus descendants while the chain is unbranched. */
 export function stackPosition(state: GraphiteState, branch: string): Stack | undefined {
@@ -67,14 +59,12 @@ const run = promisify(execFile);
 export type ReadOptions = {
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
-  /** Add `added`/`removed` line counts against `HEAD` when the tree is dirty. */
-  readonly lines?: boolean;
   /** Add the Graphite stack position, only in repos Graphite already tracks. */
   readonly graphite?: boolean;
 };
 
 /** Status of the repository containing `cwd`, or `undefined` outside a repository or when git fails. */
-export async function readRepoStatus(cwd: string, { timeoutMs = 10_000, signal, lines = false, graphite = false }: ReadOptions = {}) {
+export async function readRepoStatus(cwd: string, { timeoutMs = 10_000, signal, graphite = false }: ReadOptions = {}) {
   const opts = {
     cwd,
     encoding: "utf8",
@@ -85,11 +75,7 @@ export async function readRepoStatus(cwd: string, { timeoutMs = 10_000, signal, 
   } as const;
   try {
     const { stdout } = await run("git", ["status", "--porcelain=v2", "--branch"], opts);
-    let git = parseStatus(stdout);
-    if (lines && (git.changed || git.conflicts)) {
-      const diff = await run("git", ["diff", "HEAD", "--shortstat"], opts).catch(() => undefined);
-      if (diff) git = { ...git, ...parseShortstat(diff.stdout) };
-    }
+    const git = parseStatus(stdout);
     if (!graphite || !git.branch) return git;
     // In a repo Graphite doesn't know, `gt` starts its interactive setup.
     const common = (await run("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], opts)).stdout.trim();

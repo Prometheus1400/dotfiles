@@ -23,7 +23,7 @@ Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load 
 | [links](#links)                             | Composer          | Underlined URLs; chips for Docs, Slack, Jenkins, and GitHub PR links     |
 | [footer](#footer)                           | Footer & status   | Footer: model, context %, statuses, cwd, branch, MCP health              |
 | [dashboard](#dashboard)                     | Footer & status   | Boxed startup header                                                     |
-| [turn-summary](#turn-summary)               | Footer & status   | Per-turn token, cache, time summary and git readout above the composer   |
+| [turn-summary](#turn-summary)               | Footer & status   | Per-turn token, cache, and time summary above the composer               |
 | [stock](#stock)                             | Footer & status   | `/stock` intraday chart widget                                           |
 | [work-dock](#work-dock)                     | Dock & agents     | Shared roster of live agents and processes below the composer            |
 | [agents](#agents)                           | Dock & agents     | Delegate to child agents; `/agents` browser; activity widget             |
@@ -210,7 +210,7 @@ Several of these attach through the shared decorator host in `composer/api.ts`; 
 
 ### composer-layout
 
-`composer-layout.ts` + `composer-layout/` (`roles.ts`, `dock-spacing.ts`, `header-fill.ts`). Lays out widgets above the composer in shared slots (`dockFill`, `dockActivity`, `dockTurnSummary`, `dockQueue`; `dockTrailing` text joins the turn summary row when it fits) and moves Pi's live working line into that dock. A `HEADER_FILL` row (the dashboard header ends with one) expands to the screen's spare rows, so a short conversation keeps the composer at the bottom. TUI only. Patches sibling render functions; a zero-row widget under the editor is how it finds them. Used by md-viewer, agents, work-dock processes, turn-summary, and the composer queue.
+`composer-layout.ts` + `composer-layout/` (`roles.ts`, `dock-spacing.ts`, `header-fill.ts`). Lays out widgets above the composer in shared slots (`dockFill`, `dockActivity`, `dockTurnSummary`, `dockQueue`) and moves Pi's live working line into that dock. A `HEADER_FILL` row (the dashboard header ends with one) expands to the screen's spare rows, so a short conversation keeps the composer at the bottom. TUI only. Patches sibling render functions; a zero-row widget under the editor is how it finds them. Used by md-viewer, agents, work-dock processes, turn-summary, and the composer queue.
 
 - Disable: delete `composer-layout.ts` (widgets then stack in Pi's default order). Delete `composer-layout/` only if you also remove everything that imports `roles.ts`.
 
@@ -292,25 +292,28 @@ Several of these attach through the shared decorator host in `composer/api.ts`; 
 
 ### footer
 
-`footer/` (`index.ts`, `layout.ts`, `routing.ts`, `mcp.ts`, tests in `test/`). Replaces Pi's footer:
+`footer/` (`index.ts`, `layout.ts`, `routing.ts`, `mcp.ts`, `git.ts`, tests in `test/`). Replaces Pi's footer:
 
 ```
-<Vim mode ·> <model> <window> <thinking> · <ctx %>     <statuses>  <cwd> · <branch>
+<Vim mode ·> <model> <window> <thinking> · <ctx %>     <statuses>  <cwd> · <branch> · <git>
 ```
 
 Context % turns yellow, then red, at the `contextPercent` thresholds. When a router model answers with a different model, the head reads `Auto → Opus 5.5 (O3 H2)` (latest routed model, plus per-prompt mix when not uniform). Extension statuses go right of center and yield to the cwd on a narrow row; the cwd shrinks to `…/` tails, then drops. Statuses `prompt-stash` and `pi-dashboard` get their own row(s) above. A `usage` status is dimmed.
 
+- Git state follows the branch as a dim phrase: `2 of 3 in stack · 2 ahead, 1 behind · 3 changed, 1 untracked`. It covers the branch's position in its Graphite stack (only in repos Graphite already tracks, only for stacks of two or more, and only while the whole cwd still fits), commits ahead of and behind the upstream, and changed and untracked paths. A clean, in-sync branch adds nothing. Only states that need action take a colour: `needs restack` and a `detached` branch in the warning colour, `N conflicts` in the error colour. On a narrow row the stack position goes first, then the cwd shrinks, then the phrase drops the upstream counts, then the cwd goes. It rereads every 30 s, when a run settles, and when the branch changes.
 - MCP health: reads `mcp.json` (global and `<cwd>/.pi/mcp.json`; servers with `enabled: false` are skipped). Shows `mcp connecting n/m` during the grace period, then `mcp down: <names>` for servers with no registered `mcp__<name>__*` tools. Tool presence is a proxy: a server that drops after registering still counts as up.
 - Settings: `settings.json` → `footer`:
 
 <!-- settings:footer -->
 
-| Key                      | Default | Set here | What it does                                                             |
-| ------------------------ | ------- | -------- | ------------------------------------------------------------------------ |
-| `contextPercent.warning` | `70`    | –        | Context use at which the percentage turns to the warning color           |
-| `contextPercent.error`   | `90`    | –        | Context use at which the percentage turns to the error color             |
-| `refreshMs`              | `3000`  | –        | Re-render interval for statuses that change without an event             |
-| `mcpGraceMs`             | `15000` | –        | How long missing MCP servers show as connecting before they show as down |
+| Key                      | Default | Set here | What it does                                                                       |
+| ------------------------ | ------- | -------- | ---------------------------------------------------------------------------------- |
+| `contextPercent.warning` | `70`    | –        | Context use at which the percentage turns to the warning color                     |
+| `contextPercent.error`   | `90`    | –        | Context use at which the percentage turns to the error color                       |
+| `refreshMs`              | `3000`  | –        | Re-render interval for statuses that change without an event                       |
+| `mcpGraceMs`             | `15000` | –        | How long missing MCP servers show as connecting before they show as down           |
+| `git`                    | `true`  | –        | Follow the branch with its git state (stack position, ahead/behind, changes)       |
+| `gitRefreshMs`           | `30000` | –        | How often the git state rereads the repository; it also rereads when a run settles |
 
 <!-- /settings -->
 
@@ -334,19 +337,15 @@ Context % turns yellow, then red, at the `contextPercent` thresholds. When a rou
 
 ### turn-summary
 
-`turn-summary/` (`index.ts`; `usage.ts` token accounting, `git.ts` readout). After each run, a dim line above the composer: `12K in · 1.2K out · cache 80% · 4.2s · 3m ago`, shortened to fit. Clears when the next run starts; after an abort or on resume it shows only the age of the last user message.
-
-A right-aligned git readout shares the turn summary row when both fit, and takes its own row otherwise: `stack 2/3 · ↑2 ↓1 · ✎3 ?1 +120 −30`. It shows the branch's position in its Graphite stack (only in repos Graphite already tracks, and only for stacks of two or more), commits ahead (`↑`, green) and behind (`↓`) the upstream, changed (`✎`) and untracked (`?`) paths, and lines added and removed against `HEAD` in the diff colours, or `clean`. `restack`, `detached`, and `N conflicted` show in the warning or error colour. Narrow widths drop the stack, then the upstream counts, then the line counts. It is hidden while a turn is running and refreshes when a run settles and every 30 s while idle.
+`turn-summary/` (`index.ts`; `usage.ts` token accounting). After each run, a dim line above the composer: `12K in · 1.2K out · cache 80% · 4.2s · 3m ago`, shortened to fit. Clears when the next run starts; after an abort or on resume it shows only the age of the last user message.
 
 - Settings: `settings.json` → `turnSummary`:
 
 <!-- settings:turnSummary -->
 
-| Key            | Default | Set here | What it does                                                                     |
-| -------------- | ------- | -------- | -------------------------------------------------------------------------------- |
-| `git`          | `true`  | –        | Show the git readout (branch position, ahead/behind, changes) on the summary row |
-| `gitRefreshMs` | `30000` | –        | How often the git readout rereads the repository between runs                    |
-| `ageRefreshMs` | `60000` | –        | How often the "3m ago" age redraws                                               |
+| Key            | Default | Set here | What it does                       |
+| -------------- | ------- | -------- | ---------------------------------- |
+| `ageRefreshMs` | `60000` | –        | How often the "3m ago" age redraws |
 
 <!-- /settings -->
 

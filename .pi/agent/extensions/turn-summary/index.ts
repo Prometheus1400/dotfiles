@@ -1,18 +1,15 @@
-// After each run, a dim summary row above the composer (tokens, cache, time, age) with the git readout beside it.
+// After each run, a dim summary row above the composer (tokens, cache, time, age).
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import { dockTurnSummary } from "../composer-layout/roles.ts";
 import { age } from "../lib/format.ts";
-import { defaults, flag, group, ms, readSettings, section, type Config } from "../lib/settings.ts";
+import { defaults, group, ms, readSettings, section, type Config } from "../lib/settings.ts";
 import { startTicker } from "../lib/tui.ts";
-import { gitKey, showGit } from "./git.ts";
 import { addUsage, startTurn, summaryVariants, type Turn } from "./usage.ts";
 
 export const settings = section(
   "turnSummary",
   group({
-    git: flag(true, "Show the git readout (branch position, ahead/behind, changes) on the summary row"),
-    gitRefreshMs: ms(30_000, "How often the git readout rereads the repository between runs", 1000),
     ageRefreshMs: ms(60_000, 'How often the "3m ago" age redraws', 1000),
   }),
 );
@@ -49,7 +46,6 @@ function showSummary(config: Settings, ctx: ExtensionContext, variants: string[]
 
 export default function (pi: ExtensionAPI) {
   let turn: Turn | undefined;
-  let refreshGit: (() => void) | undefined;
   let config = defaults(settings);
 
   const restore = (_event: unknown, ctx: ExtensionContext) => {
@@ -59,11 +55,6 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_start", (event, ctx) => {
     config = readSettings(pi, settings, ctx);
     restore(event, ctx);
-    refreshGit = showGit(config, ctx, () => turn !== undefined);
-  });
-  pi.on("session_shutdown", (_event, ctx) => {
-    refreshGit = undefined;
-    if (ctx.mode === "tui") ctx.ui.setWidget(gitKey, undefined);
   });
   pi.on("session_tree", restore);
 
@@ -81,7 +72,6 @@ export default function (pi: ExtensionAPI) {
     const done = turn;
     turn = undefined;
     if (ctx.mode !== "tui") return;
-    refreshGit?.();
     showSummary(config, ctx, aborted || !done ? [] : summaryVariants(done, performance.now()));
   });
 }

@@ -2,14 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { layoutDock } from "../agent/extensions/composer-layout/dock-spacing.ts";
 import { expandFill, HEADER_FILL } from "../agent/extensions/composer-layout/header-fill.ts";
-import {
-  dockActivity,
-  dockFill,
-  dockQueue,
-  dockTrailing,
-  dockTurnSummary,
-  type DockWidget,
-} from "../agent/extensions/composer-layout/roles.ts";
+import { dockActivity, dockFill, dockQueue, dockTurnSummary, type DockWidget } from "../agent/extensions/composer-layout/roles.ts";
 
 const fill = { [dockFill]: true } as const;
 const activity = { [dockActivity]: true } as const;
@@ -17,13 +10,8 @@ const summary = { [dockTurnSummary]: true } as const;
 const queue = { [dockQueue]: true } as const;
 const spacer: DockWidget = {};
 
-const rows = (
-  children: readonly DockWidget[],
-  parts: readonly (readonly string[])[],
-  working: readonly string[] = [],
-  statusGap = false,
-  width = 80,
-) => layoutDock(children, parts, working, statusGap, width).flatMap(segment => segment.rows);
+const rows = (children: readonly DockWidget[], parts: readonly (readonly string[])[], working: readonly string[] = [], statusGap = false) =>
+  layoutDock(children, parts, working, statusGap).flatMap(segment => segment.rows);
 
 test("groups go reference, activity, then the turn group, with one gap between groups", () => {
   const children = [spacer, summary, activity, {}, queue, activity];
@@ -53,13 +41,6 @@ test("one separator on top, reusing a blank row the status area ends with", () =
   assert.deepEqual(rows([spacer, {}, {}], [[""], ["PR #1", ""], ["", "Stock"]]), ["", "PR #1", "Stock"]);
 });
 
-test("a trailing widget shares the summary row, and a non-finite width is rejected", () => {
-  const trailing = { [dockTrailing]: true } as const;
-  assert.deepEqual(rows([spacer, summary, trailing], [[""], ["Usage"], ["branch"]], [], false, 20), ["", "Usage         branch"]);
-  assert.throws(() => layoutDock([spacer, trailing], [[""], ["branch"]], [], false, Infinity), /finite width/);
-  assert.throws(() => layoutDock([spacer, trailing], [[""], ["branch"]], [], false, Number.NaN), /finite width/);
-});
-
 test("fill and blank-only widgets keep their rows and sit first without gaps", () => {
   const preview = ["", "", "Preview"];
   const hold = ["", ""];
@@ -68,7 +49,7 @@ test("fill and blank-only widgets keep their rows and sit first without gaps", (
 });
 
 test("internal breaks survive trimming, and segments map rows back to their widgets", () => {
-  const segments = layoutDock([spacer, {}, activity], [[""], ["Title", "", "Body", ""], ["Agents"]], [], false, 80);
+  const segments = layoutDock([spacer, {}, activity], [[""], ["Title", "", "Body", ""], ["Agents"]], [], false);
   assert.deepEqual(segments, [
     { source: 0, rows: [""] },
     { source: 1, rows: ["Title", "", "Body"] },

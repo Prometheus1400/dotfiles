@@ -1,10 +1,11 @@
 // Optional stash and review activity, followed by the session status row.
-//   <model> <window> <thinking> · <ctx %>          <extension statuses>  <cwd> · <branch>
-// The cwd gives way first when the row is tight: its leading directories shrink to `…/`, then it
-// is dropped and only the branch stays.
+//   <model> <window> <thinking> · <ctx %>          <extension statuses>  <cwd> · <branch> · <git>
+// When the row is tight, statuses go first, then the stack position. The cwd's leading directories
+// then shrink to `…/` while the git phrase shortens, the cwd is dropped, and the branch always stays.
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getOsc8LinkAtColumn, hyperlink, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { tailPath, tildePath } from "../lib/layout.ts";
+import type { GitPhrases } from "./git.ts";
 
 type Theme = ExtensionContext["ui"]["theme"];
 
@@ -28,6 +29,8 @@ export function activityRows(statuses: ReadonlyMap<string, string>, width: numbe
 
 /** Room the location keeps before statuses give way. */
 const MIN_WHERE = 14;
+/** Room the cwd keeps before the git phrase shortens. */
+const MIN_PATH = 12;
 const GAP = 3;
 
 export type SessionRow = {
@@ -36,21 +39,30 @@ export type SessionRow = {
   /** Already styled and joined. */
   readonly statuses: string;
   readonly cwd: string;
+  /** Already styled. */
   readonly branch: string | undefined;
+  /** Already styled. */
+  readonly git: GitPhrases<string>;
 };
 
-export function sessionRow({ left, statuses: allStatuses, cwd, branch }: SessionRow, width: number, theme: Theme): string {
+export function sessionRow({ left, statuses: allStatuses, cwd, branch, git }: SessionRow, width: number, theme: Theme): string {
   const dim = (s: string) => theme.fg("dim", s);
   const separator = dim(" · ");
   const separatorWidth = visibleWidth(separator);
   const statuses =
     allStatuses && width - visibleWidth(left) - visibleWidth(allStatuses) - separatorWidth - GAP >= MIN_WHERE ? allStatuses : "";
   const taken = visibleWidth(left) + (statuses ? visibleWidth(statuses) + separatorWidth : 0) + GAP;
-  const room = Math.max(0, width - taken);
-  const branchPart = branch ?? "";
-  const pathRoom = room - (branchPart ? visibleWidth(branchPart) + 3 : 0);
-  const path = pathRoom > 0 ? tailPath(tildePath(cwd), pathRoom) : "";
-  const where = dim([path, branchPart].filter(Boolean).join(" · "));
+  const room = Math.max(0, width - taken - (branch ? visibleWidth(branch) + separatorWidth : 0));
+  const home = tildePath(cwd);
+  const fits = (phrase: string, keep: number) => visibleWidth(phrase) + separatorWidth + keep <= room;
+  const phrase =
+    (git.wide !== undefined && fits(git.wide, visibleWidth(home)) ? git.wide : undefined) ??
+    git.fit.find(p => fits(p, Math.min(MIN_PATH, visibleWidth(home)))) ??
+    git.fit.findLast(p => fits(p, 0)) ??
+    "";
+  const pathRoom = room - (phrase ? visibleWidth(phrase) + separatorWidth : 0);
+  const path = pathRoom > 0 ? dim(tailPath(home, pathRoom)) : "";
+  const where = [path, branch ?? "", phrase].filter(Boolean).join(separator);
   const right = [statuses, where].filter(Boolean).join(separator);
   const space = width - visibleWidth(left) - visibleWidth(right);
   return truncateToWidth(space >= 1 ? left + " ".repeat(space) + right : left, width);
