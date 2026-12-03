@@ -13,7 +13,7 @@
     "npm:@aliou/pi-processes",
     "npm:@juicesharp/rpiv-ask-user-question",
     "npm:pi-web-search",
-    "npm:billion-context-pi",
+    "npm:billion-context-pi@0.1.83-pr.692.512",
     "npm:@narumitw/pi-tool",
     "npm:@narumitw/pi-btw",
     "npm:@narumitw/pi-usage"

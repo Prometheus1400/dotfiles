@@ -606,3 +606,13 @@ Paths expand `~` to the home directory; relative paths resolve from the home dir
 <!-- /settings -->
 
 Set either flag to `true` to leave that startup check enabled.
+
+## Installed packages
+
+### billion-context-pi (ACP)
+
+Package in `settings.json` `packages`; provides the `compress` / `decompress` tools and context nudges. It cancels Pi's own compaction (`session_before_compact`), so a failed request has no automatic recovery.
+
+`settings.json` pins `npm:billion-context-pi@0.1.83-pr.692.512` because release 0.1.83 drops the `timestamp` of `custom_message` entries (process notifications, agent-complete messages) when it rebuilds the context. Pi's `estimateContextTokens` skips the last real usage count when a message has no timestamp, and estimates the rest by characters. The estimate then grows past the real size, `clampMaxTokensToContext` leaves the model a 16-token output budget, and the reply stops with `stopReason: "length"`. Pi then removes that reply, and the footer re-counts the whole raw session (several hundred percent). The session stays unusable because ACP cancels compaction.
+
+The fix is in [ranxianglei/billion-context-pi#692](https://github.com/ranxianglei/billion-context-pi/pull/692) (issue #691), which is not merged yet. The pinned build is that PR's preview. Switch back to `npm:billion-context-pi` once a release includes it.
