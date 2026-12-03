@@ -58,11 +58,11 @@ Also renders the working row (elapsed time, tokens, call in flight), ACP nudge e
 
 **Views**
 
-| View       | Shows                                                                                                                                                       |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Collapsed  | Compact or grouped summaries; live and persistent blocks still show                                                                                         |
-| Highlights | Collapsed, plus short previews of failed calls and selected successful calls (file changes, user-question answers, agent calls) without unfolding neighbors |
-| Expanded   | Every call open (Pi's tools-expanded state)                                                                                                                 |
+| View       | Shows                                                                                                                                                                                        |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Collapsed  | Compact or grouped summaries; live and persistent blocks still show                                                                                                                          |
+| Highlights | Collapsed, plus thinking and short previews of failed calls and selected successful calls (file changes, user-question answers, agent calls); successful bash and codemode calls stay folded |
+| Expanded   | Every call open, with each thought in full (Pi's tools-expanded state)                                                                                                                       |
 
 Leaving Expanded through Pi's own toggle lands on Collapsed.
 

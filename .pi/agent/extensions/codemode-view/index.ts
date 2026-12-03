@@ -93,7 +93,6 @@ export default function (pi: ExtensionAPI) {
   };
   publishToolPresentation(pi.events, "codemode", {
     body: (call, options) => body(config, call, options, format),
-    highlight: true,
     revision: ({ code }) => (typeof code === "string" ? formatGeneration(code) : 0),
   });
 

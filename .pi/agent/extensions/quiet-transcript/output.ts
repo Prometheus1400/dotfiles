@@ -73,6 +73,25 @@ export const thoughtRow = (ctx: SummaryContext, d: Draw, text: string, indent: s
   );
 };
 
+/** The whole thought on the output rail under a thinking header, for Expanded. */
+export const thoughtBlock = (d: Draw, text: string, indent: string): string[] => {
+  const { th } = d;
+  const room = Math.max(10, d.width - visibleWidth(d.pad + indent) - 2);
+  const lines = text
+    .trim()
+    .replace(/^[ \t]*\*\*([^*\r\n]+)\*\*[ \t]*$/gm, "$1")
+    .split("\n")
+    .flatMap(line => (line.trim() ? wrapTextWithAnsi(line.replaceAll("\t", "  "), room) : [""]));
+  return [
+    withRight(
+      d,
+      `${indent}${th.fg("thinkingMedium", THINK_ICON)} ${th.fg("thinkingMedium", "thinking")}`,
+      th.fg("dim", lineLabel(lineCount(text))),
+    ),
+    ...lines.map((line, i) => fit(d, `${indent}${outputRail(th, i === lines.length - 1)}${th.italic(th.fg("thinkingText", line))}`)),
+  ];
+};
+
 const hasBody = (ctx: SummaryContext, c: Call): boolean => !!ctx.toolPresentations.get(c.name)?.body;
 
 const bodyOf = (ctx: SummaryContext, rows: PreviewRows, th: Draw["th"], c: Call, view: ToolBodyView): readonly string[] => {

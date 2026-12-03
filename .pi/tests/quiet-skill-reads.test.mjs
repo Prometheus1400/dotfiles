@@ -3,7 +3,7 @@ import { test } from "node:test";
 import quietTranscript from "../agent/extensions/quiet-transcript.ts";
 import { publishToolPresentation, requestQuietTranscript } from "../agent/extensions/quiet-transcript/api.ts";
 
-const theme = { fg: (_role, text) => text, bold: text => text };
+const theme = { fg: (_role, text) => text, bold: text => text, italic: text => text };
 
 let fixtureId = 0;
 function setup(quietTranscriptSettings, calls, publish = () => {}, thinking) {
@@ -288,11 +288,37 @@ test("Highlights shows completed question receipts without opening choices or pe
   assert.doesNotMatch(h.render(), /Session only|PENDING-BODY/);
 });
 
-test("thinking stays folded above a highlighted call", async () => {
-  const h = setup({}, [fixture("bash", { command: "check-all" }, "FAILURE-BODY", { isError: true })], undefined, "Hidden thinking text");
+test("Highlights previews thinking and keeps successful bash and codemode folded", async () => {
+  const h = setup(
+    {},
+    [
+      fixture("bash", { command: "check-all" }, "BASH-BODY"),
+      fixture("codemode", { code: "return 1" }, "CODEMODE-BODY"),
+      fixture("bash", { command: "check-all" }, "FAILURE-BODY", { isError: true }),
+    ],
+    undefined,
+    "Weighing the options",
+  );
+  assert.doesNotMatch(h.render(), /Weighing the options/);
   await h.command("highlights");
-  assert.match(h.render(), /▸ .*thinking 1[\s\S]*▾ .*bash[\s\S]*FAILURE-BODY/);
-  assert.doesNotMatch(h.render(), /Hidden thinking text/);
+  const highlights = h.render();
+  assert.match(highlights, /thinking · Weighing the options[\s\S]*▾ .*bash[\s\S]*FAILURE-BODY/);
+  assert.doesNotMatch(highlights, /thinking 1|BASH-BODY|CODEMODE-BODY|return 1/);
+});
+
+test("Expanded draws the whole thought; Collapsed labels thinking above a persistent block", async () => {
+  const thought = "Weighing the options\nSECOND-THOUGHT-LINE";
+  const folded = setup({}, [fixture("bash", { command: "check-all" }, "BASH-BODY")], undefined, thought);
+  folded.toggleExpanded();
+  assert.match(folded.render(), /Weighing the options *\n.*SECOND-THOUGHT-LINE[\s\S]*BASH-BODY/);
+
+  const own = setup({ levels: { bash: "persistent" } }, [fixture("bash", { command: "own-block" }, "OWN-BODY")], undefined, thought);
+  assert.match(own.render(), /▸ .*thinking[\s\S]*own-block/);
+  assert.doesNotMatch(own.render(), /Weighing the options/);
+  await own.command("highlights");
+  assert.match(own.render(), /thinking · Weighing the options[\s\S]*own-block/);
+  own.toggleExpanded();
+  assert.match(own.render(), /Weighing the options *\n.*SECOND-THOUGHT-LINE[\s\S]*own-block/);
 });
 
 test("Ctrl+O cycles all three states only from the composer and is removed on shutdown", () => {

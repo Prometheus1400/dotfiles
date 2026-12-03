@@ -49,7 +49,7 @@ export const mountInlineThinking = (
   level: Exclude<Level, "native">,
   levelOf: (name: string) => Level,
   getTheme: () => Theme | undefined,
-  getToolsExpanded: () => boolean,
+  showsThinking: (message: AssistantMessage, expanded: boolean) => boolean,
   foldsBack: (message: AssistantMessage) => boolean,
   thinkingRows: number,
 ): ThinkingMount => {
@@ -59,14 +59,18 @@ export const mountInlineThinking = (
   const live = new Set<AssistantMessageComponent>();
   const standalone = new WeakSet<AssistantMessageComponent>();
   const visibility = new WeakMap<AssistantMessageComponent, boolean>();
+  const expandedOf = new WeakMap<AssistantMessageComponent, boolean>();
   const syncVisibility = (component: AssistantMessageComponent) => {
-    const hide = level !== "persistent" && !live.has(component) && !(standalone.has(component) && getToolsExpanded());
+    const message = thinkingMessages.get(component);
+    const shown = standalone.has(component) && !!message && showsThinking(message, expandedOf.get(component) ?? false);
+    const hide = level !== "persistent" && !live.has(component) && !shown;
     if (visibility.get(component) === hide) return;
     // Pi rebuilds the message in the setter, so record visibility first.
     visibility.set(component, hide);
     component.setHideThinkingBlock(hide);
   };
   const expand = function (this: AssistantMessageComponent, expanded: boolean) {
+    expandedOf.set(this, expanded);
     setExpanded?.call(this, expanded);
     if (standalone.has(this)) syncVisibility(this);
   };

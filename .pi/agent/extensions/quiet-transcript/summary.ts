@@ -285,7 +285,7 @@ const groupedDetails = (ctx: SummaryContext, th: Draw["th"], kind: string, calls
   return [...new Set(calls.map(c => labelOf(summarize(ctx, c))).filter(Boolean))].map(label => th.fg("toolOutput", label));
 };
 
-const foldedThinkingRow = (d: Draw, count: number): string => {
+export const foldedThinkingRow = (d: Draw, count: number): string => {
   const { th } = d;
   return fit(d, th.fg("accent", "▸ ") + summaryTitle(th, THINK_ICON, "thinking") + summaryCount(th, count));
 };
@@ -340,8 +340,6 @@ export const collapsedSummary = (ctx: SummaryContext, d: Draw, group: readonly C
     ? groupedSummary(ctx, d, group)
     : [fit(d, compact)];
 };
-
-export const foldedThinking = foldedThinkingRow;
 
 export const summaryOpenLine = (ctx: SummaryContext, d: Draw, group: readonly Call[]): string => fit(d, summaryLine(ctx, d, group, true));
 

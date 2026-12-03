@@ -72,15 +72,22 @@ export default function (pi: ExtensionAPI) {
   let tuiHandle: TUI | undefined;
   let offToolViewInput: (() => void) | undefined;
 
-  // Agent transcript views keep their own call stores; a message's thinking folds by the store that committed it.
-  const viewStores = new Set<WeakRef<typeof rows.calls>>();
-  const foldsBack = (message: AssistantMessage): boolean => {
-    for (const ref of viewStores) {
-      const store = ref.deref();
-      if (!store) viewStores.delete(ref);
-      else if (store.hasCommitted(message)) return store.foldsBack(message);
+  // Agent transcript views keep their own rows; a message's thinking folds and shows by the rows that committed it.
+  const viewRows = new Set<WeakRef<typeof rows>>();
+  const ownerOf = (message: AssistantMessage): typeof rows | undefined => {
+    for (const ref of viewRows) {
+      const own = ref.deref();
+      if (!own) viewRows.delete(ref);
+      else if (own.calls.hasCommitted(message)) return own;
     }
-    return rows.calls.foldsBack(message);
+    return undefined;
+  };
+  const foldsBack = (message: AssistantMessage): boolean => (ownerOf(message) ?? rows).calls.foldsBack(message);
+  // An agent view expands its messages itself; the main transcript follows Pi's tools-expanded state.
+  const showsThinking = (message: AssistantMessage, expanded: boolean): boolean => {
+    const own = ownerOf(message);
+    if (own) return expanded || own.toolView(false) === "highlights";
+    return ui ? rows.toolView(ui.getToolsExpanded()) !== "collapsed" : false;
   };
 
   const restoreBranch = (ctx: ExtensionContext): void => {
@@ -104,7 +111,10 @@ export default function (pi: ExtensionAPI) {
   };
   const syncToolsExpanded = (): void => {
     const expanded = expansionUi?.getToolsExpanded() ?? false;
-    if (lastToolsExpanded && !expanded) rows.setHighlights(false);
+    if (lastToolsExpanded && !expanded) {
+      rows.setHighlights(false);
+      thinkingUI?.refresh();
+    }
     lastToolsExpanded = expanded;
     syncViewStatus();
   };
@@ -118,6 +128,7 @@ export default function (pi: ExtensionAPI) {
     if (next !== "expanded") rows.setHighlights(next === "highlights");
     if ((next === "expanded") !== expanded) ui.setToolsExpanded(next === "expanded");
     lastToolsExpanded = next === "expanded";
+    thinkingUI?.refresh();
     syncViewStatus();
     tuiHandle?.requestRender(true);
   };
@@ -126,7 +137,7 @@ export default function (pi: ExtensionAPI) {
   // Other transcripts (an agent's, in its inspector) get their own rows with the same settings.
   provideQuietTranscript(pi.events, () => {
     const own = createToolRows({ config, presentations, levelOf, inlineThinking: () => !!thinkingUI });
-    viewStores.add(new WeakRef(own.calls));
+    viewRows.add(new WeakRef(own));
     return {
       renderersFor: own.renderersFor,
       restore(messages) {
@@ -175,14 +186,7 @@ export default function (pi: ExtensionAPI) {
     const thinkingLevel = levelOf("thinking");
     thinkingUI =
       ctx.mode === "tui" && thinkingLevel !== "native"
-        ? mountInlineThinking(
-            thinkingLevel,
-            levelOf,
-            () => ui?.theme,
-            () => ui?.getToolsExpanded() ?? false,
-            foldsBack,
-            config.previewRows.thinking,
-          )
+        ? mountInlineThinking(thinkingLevel, levelOf, () => ui?.theme, showsThinking, foldsBack, config.previewRows.thinking)
         : undefined;
     ui?.setHiddenThinkingLabel(thinkingUI ? "" : undefined);
     disposeUserShell?.();

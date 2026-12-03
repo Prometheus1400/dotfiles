@@ -5,11 +5,11 @@ import { type Config, toolLevel, type ToolView } from "./config.ts";
 import { type Draw, drawInlineThinking, fit, highlight, kindOf, type Layout, outputRail, styleOf } from "./draw.ts";
 import { diffStats, fileBlock } from "./diff-blocks.ts";
 import { askBlock } from "./question.ts";
-import { highlightBlock, outputBlock, shouldHighlight, standaloneBlock, thoughtRow } from "./output.ts";
+import { highlightBlock, outputBlock, shouldHighlight, standaloneBlock, thoughtBlock, thoughtRow } from "./output.ts";
 import {
   collapsedSummary,
   drawWorkingRow,
-  foldedThinking,
+  foldedThinkingRow,
   showsLiveBlock,
   splitGroups,
   summaryOpenLine,
@@ -62,9 +62,9 @@ export const createCallRenderer = (
       group.flatMap(c => {
         const k = kindOf(c.name);
         const think = transcript.getThought(c.id);
-        const before = think ? [thoughtRow(ctx, d, think, "  ")] : [];
+        const before = think ? thoughtBlock(d, think, "  ") : [];
         const thinkAfter = transcript.getThoughtAfter(c.id);
-        const after = thinkAfter ? [thoughtRow(ctx, d, thinkAfter, "  ")] : [];
+        const after = thinkAfter ? thoughtBlock(d, thinkAfter, "  ") : [];
         const level = levelOf(c.name);
         if (level === "hidden") return [before, after];
         if (k === "edit" || k === "write") return [before, fileBlock(ctx, d, c, true, "  "), after];
@@ -82,28 +82,35 @@ export const createCallRenderer = (
     return group.filter(c => levelOf(c.name) !== "hidden").length === 1 ? openedLead(d, lines) : [summaryOpenLine(ctx, d, group), ...lines];
   };
 
-  // Preserve chronology by folding only consecutive calls between previews.
+  // Highlights shows each thought in full order; the folded summaries then leave thinking out.
+  const unthought: SummaryContext = {
+    ...ctx,
+    transcript: { ...transcript, getThought: () => undefined, getThoughtAfter: () => undefined },
+  };
+
+  // Preserve chronology by folding only consecutive calls between previews and thoughts.
   const highlightedGroup = (d: Draw, group: readonly Call[]): string[] => {
     const blocks: string[][] = [];
     let folded: Call[] = [];
     const flush = () => {
-      if (folded.length) blocks.push(collapsedSummary(ctx, d, folded));
+      if (folded.length) blocks.push(collapsedSummary(unthought, d, folded));
       folded = [];
     };
-    for (const c of group) {
-      const level = levelOf(c.name);
-      if (level === "hidden" || level === "native") continue;
-      if (!shouldHighlight(ctx, c)) {
-        folded.push(c);
-        continue;
-      }
+    const thought = (text: string | undefined) => {
+      if (!text) return;
       flush();
-      const preview = openedLead(d, highlightBlock(ctx, rows, d, c, "  "));
-      blocks.push([
-        ...(transcript.getThought(c.id) ? [foldedThinking(d, 1)] : []),
-        ...preview,
-        ...(transcript.getThoughtAfter(c.id) ? [foldedThinking(d, 1)] : []),
-      ]);
+      blocks.push([thoughtRow(ctx, d, text, "  ")]);
+    };
+    for (const c of group) {
+      thought(transcript.getThought(c.id));
+      const level = levelOf(c.name);
+      if (level !== "hidden" && level !== "native") {
+        if (shouldHighlight(ctx, c)) {
+          flush();
+          blocks.push(openedLead(d, highlightBlock(ctx, rows, d, c, "  ")));
+        } else folded.push(c);
+      }
+      thought(transcript.getThoughtAfter(c.id));
     }
     flush();
     return spaceBlocks(blocks);
@@ -130,8 +137,16 @@ export const createCallRenderer = (
         ? highlightBlock(ctx, rows, d, self)
         : standaloneBlock(ctx, rows, d, self, expanded);
     if (level === "persistent") {
-      const thinking = expanded ? transcript.getThought(id) : undefined;
-      return spaceBlocks([thinking ? [thoughtRow(ctx, d, thinking, "")] : [], standalone()]);
+      // The block has no summary to count its thinking, so Collapsed draws the folded label itself.
+      const thought = (text: string | undefined): string[] =>
+        !text
+          ? []
+          : expanded
+            ? thoughtBlock(d, text, "")
+            : view === "highlights"
+              ? [thoughtRow(ctx, d, text, "")]
+              : [foldedThinkingRow(d, 1)];
+      return spaceBlocks([thought(transcript.getThought(id)), standalone(), thought(transcript.getThoughtAfter(id))]);
     }
     const seg = transcript.getSegment(id);
     const ids = seg?.ids ?? [id];
