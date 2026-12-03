@@ -21,7 +21,7 @@
 - Launch subagents in the background, even when the user is waiting on the result. End the turn or keep working; the completion notification brings you back. Reserve `background: false` for nested runs. Use `agent_message` to steer or resume a run and `agent_stop` to cancel it. Scope the assignment rather than imposing a time limit.
 - When you create a PR or are handed one to shepherd, call `pr` with `action: "track"` right away. Call `pr` with `action: "untrack"` once it is merged or closed.
 - A background agent can use `contact_supervisor` when it needs a decision or missing information. Answer it with `agent_reply`, asking the user first when needed. A foreground agent should report that blocker in its result.
-- Give each agent one bounded unit (one bug, one file split, one extension group) so a slow run holds up only that item. Run at most two at once, and never queue dependent work behind a running agent; do it directly instead.
+- Give each agent one bounded unit (one bug, one file split, one extension group) so a slow run holds up only that item. Never queue dependent work behind a running agent; do it directly instead.
 - Do sequential changes in one area yourself. Delegate independent work that can run in parallel or needs a second perspective.
 - Watch for stalls: an agent with no file change or commit for about ten minutes, or long `Thinking…` gaps in `agent_status`, is stuck. Stop it and hand the rest to a faster model or do it yourself rather than waiting.
 - Before reporting work as done, check the todo list and `git status`: every item is committed or named as still open.
