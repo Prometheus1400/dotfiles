@@ -1,4 +1,4 @@
-// Read a PR's state, CI, and review status with `gh`, trusting only fields that decode.
+// Read a PR's merge target and status with `gh`, trusting only fields that decode.
 import { runJson } from "../lib/exec.ts";
 import { samePr } from "../lib/gh.ts";
 import type { Metadata } from "./view.ts";
@@ -9,6 +9,7 @@ const mergeStates = ["BEHIND", "BLOCKED", "CLEAN", "DIRTY", "DRAFT", "HAS_HOOKS"
 
 export type GhMetadata = {
   readonly title: string;
+  readonly baseRefName?: string;
   readonly state: (typeof pullRequestStates)[number];
   readonly isDraft: boolean;
   readonly statusCheckRollup: NonNullable<Metadata["statusCheckRollup"]>;
@@ -45,7 +46,7 @@ const decodeChecks = (value: unknown): GhMetadata["statusCheckRollup"] | undefin
   return checks;
 };
 
-/** `gh pr view --json` output for `url`, or `undefined` when any field is missing or malformed. */
+/** `gh pr view --json` output for `url`, or `undefined` when required fields are missing or malformed. */
 export const decodeGhMetadata = (value: unknown, url: string): GhMetadata | undefined => {
   if (!isRecord(value)) return;
   const reviewDecision = value.reviewDecision === "" ? null : value.reviewDecision;
@@ -62,6 +63,7 @@ export const decodeGhMetadata = (value: unknown, url: string): GhMetadata | unde
   if (!statusCheckRollup) return;
   return {
     title: value.title,
+    ...(typeof value.baseRefName === "string" && value.baseRefName ? { baseRefName: value.baseRefName } : {}),
     state: value.state,
     isDraft: value.isDraft,
     statusCheckRollup,
@@ -74,7 +76,7 @@ export const decodeGhMetadata = (value: unknown, url: string): GhMetadata | unde
 export const readPr = (url: string, cwd: string): Promise<GhMetadata | undefined> =>
   runJson(
     "gh",
-    ["pr", "view", url, "--json", "url,title,state,isDraft,statusCheckRollup,reviewDecision,mergeStateStatus"],
+    ["pr", "view", url, "--json", "url,title,baseRefName,state,isDraft,statusCheckRollup,reviewDecision,mergeStateStatus"],
     { cwd, env: { GH_HOST: new URL(url).hostname }, timeoutMs: 8000, maxBuffer: 1024 * 1024 },
     value => decodeGhMetadata(value, url),
   ).catch(() => undefined);

@@ -6,6 +6,7 @@ type Color = Parameters<ExtensionContext["ui"]["theme"]["fg"]>[0];
 type Field = readonly [color: Color, text: string];
 export type Metadata = {
   title?: string;
+  baseRefName?: string;
   state?: string;
   isDraft?: boolean;
   statusCheckRollup?: { conclusion?: string; state?: string }[];
@@ -84,6 +85,14 @@ export function renderPrRow(
     if (cost > room) continue;
     fitting.add(field);
     room -= cost;
+  }
+  const base = clean(metadata?.baseRefName);
+  const arrow = "→ ";
+  const targetOverhead = visibleWidth(separator + arrow);
+  if (base && room > targetOverhead + 1) {
+    const target = arrow + truncateToWidth(base, room - targetOverhead, "…");
+    row += sep + fg("muted", target);
+    room -= visibleWidth(separator + target);
   }
   for (const field of fields) if (fitting.has(field)) row += sep + fg(...field);
   const title = clean(metadata?.title);

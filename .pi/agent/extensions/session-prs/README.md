@@ -1,6 +1,6 @@
 # Session PRs
 
-Tracks pull requests for a Pi session through a `pr` tool the agent calls, shows them in a quiet widget, and tells the agent when one needs attention. Rows look like `PR · owner/repo#42 ↗ · open · CI passed · approved · Title`. When GitHub reports a review decision, the row shows `approved`, `review required`, or `changes requested`. An approved PR that GitHub still won't merge after CI passed (usually a missing required or code-owner review) shows `approved, merge blocked`. On narrow terminals the title and secondary details give way to the clickable PR number.
+Tracks pull requests for a Pi session through a `pr` tool the agent calls, shows them in a quiet widget, and tells the agent when one needs attention. Rows look like `PR · owner/repo#42 ↗ · → feature/parent · open · CI passed · approved · Title`. The arrow points to the PR's base branch. When GitHub reports a review decision, the row shows `approved`, `review required`, or `changes requested`. An approved PR that GitHub still won't merge after CI passed (usually a missing required or code-owner review) shows `approved, merge blocked`. On narrow terminals the base branch takes space before the title, but the clickable PR number and status take priority.
 
 ## `pr` tool
 

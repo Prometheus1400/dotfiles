@@ -99,7 +99,7 @@ const harness = state => {
 const tick = () => new Promise(r => setTimeout(r, 150));
 
 test("track, refresh, untrack via tool", async () => {
-  const h = harness({ state: "OPEN", statusCheckRollup: pass, reviewDecision: "REVIEW_REQUIRED" });
+  const h = harness({ state: "OPEN", baseRefName: "feature/parent", statusCheckRollup: pass, reviewDecision: "REVIEW_REQUIRED" });
   try {
     await h.handlers.session_start({}, h.ctx);
     const t = h.tool();
@@ -110,11 +110,11 @@ test("track, refresh, untrack via tool", async () => {
       h.entries.map(e => e.customType),
       ["session-prs.track.v1"],
     );
-    assert.match(h.widgets.at(-1)[0], /open · CI passed · review required/);
-    h.setState({ state: "OPEN", statusCheckRollup: fail, reviewDecision: "APPROVED" });
+    assert.match(h.widgets.at(-1)[0], /→ feature\/parent · open · CI passed · review required/);
+    h.setState({ state: "OPEN", baseRefName: "main", statusCheckRollup: fail, reviewDecision: "APPROVED" });
     const refreshed = await t.execute("2", { action: "refresh" });
     assert.match(refreshed.content[0].text, /CI failed/);
-    assert.match(h.widgets.at(-1)[0], /open · CI failed · approved/);
+    assert.match(h.widgets.at(-1)[0], /→ main · open · CI failed · approved/);
     assert.deepEqual(h.snapshot(), [{ url, state: "OPEN", ci: "failed", review: "APPROVED" }]);
     assert.equal(h.messages.length, 0);
     const untracked = await t.execute("3", { action: "untrack", url });
