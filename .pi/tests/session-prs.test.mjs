@@ -63,7 +63,9 @@ const harness = state => {
     messages = [],
     widgets = [];
   let tool;
+  const events = new Map();
   const pi = {
+    events: { on: (name, handler) => events.set(name, handler) },
     on: (n, f) => {
       handlers[n] = f;
     },
@@ -87,7 +89,12 @@ const harness = state => {
     process.env.PATH = oldPath;
     rmSync(dir, { recursive: true, force: true });
   };
-  return { handlers, entries, messages, widgets, ctx, tool: () => tool, setState, done };
+  const snapshot = () => {
+    let rows;
+    events.get("session-prs:v1:snapshot")({ reply: result => (rows = result) });
+    return rows;
+  };
+  return { handlers, entries, messages, widgets, ctx, tool: () => tool, snapshot, setState, done };
 };
 const tick = () => new Promise(r => setTimeout(r, 150));
 
@@ -108,10 +115,28 @@ test("track, refresh, untrack via tool", async () => {
     const refreshed = await t.execute("2", { action: "refresh" });
     assert.match(refreshed.content[0].text, /CI failed/);
     assert.match(h.widgets.at(-1)[0], /open · CI failed · approved/);
+    assert.deepEqual(h.snapshot(), [{ url, state: "OPEN", ci: "failed", review: "APPROVED" }]);
     assert.equal(h.messages.length, 0);
     const untracked = await t.execute("3", { action: "untrack", url });
     assert.match(untracked.content[0].text, /Stopped tracking/);
+    assert.deepEqual(h.snapshot(), []);
     assert.match((await t.execute("4", { action: "refresh" })).content[0].text, /No PRs tracked/);
+  } finally {
+    h.done();
+  }
+});
+
+test("an empty gh review decision does not block tracking or refresh", async () => {
+  const h = harness({ state: "OPEN", statusCheckRollup: pass, reviewDecision: "" });
+  try {
+    await h.handlers.session_start({}, h.ctx);
+    const t = h.tool();
+    const tracked = await t.execute("1", { action: "track", url });
+    assert.match(tracked.content[0].text, /Tracking acme\/repo#42 · open · CI passed/);
+    assert.doesNotMatch(tracked.content[0].text, /review:/);
+    h.setState({ state: "OPEN", statusCheckRollup: fail, reviewDecision: "" });
+    const refreshed = await t.execute("2", { action: "refresh", url });
+    assert.match(refreshed.content[0].text, /CI failed/);
   } finally {
     h.done();
   }

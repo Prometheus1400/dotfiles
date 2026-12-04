@@ -47,14 +47,15 @@ const decodeChecks = (value: unknown): GhMetadata["statusCheckRollup"] | undefin
 
 /** `gh pr view --json` output for `url`, or `undefined` when any field is missing or malformed. */
 export const decodeGhMetadata = (value: unknown, url: string): GhMetadata | undefined => {
+  if (!isRecord(value)) return;
+  const reviewDecision = value.reviewDecision === "" ? null : value.reviewDecision;
   if (
-    !isRecord(value) ||
     typeof value.url !== "string" ||
     !samePr(value.url, url) ||
     typeof value.title !== "string" ||
     !isPullRequestState(value.state) ||
     typeof value.isDraft !== "boolean" ||
-    !isReviewDecision(value.reviewDecision)
+    !isReviewDecision(reviewDecision)
   )
     return;
   const statusCheckRollup = decodeChecks(value.statusCheckRollup);
@@ -64,7 +65,7 @@ export const decodeGhMetadata = (value: unknown, url: string): GhMetadata | unde
     state: value.state,
     isDraft: value.isDraft,
     statusCheckRollup,
-    reviewDecision: value.reviewDecision,
+    reviewDecision,
     ...(isMergeState(value.mergeStateStatus) ? { mergeStateStatus: value.mergeStateStatus } : {}),
   };
 };

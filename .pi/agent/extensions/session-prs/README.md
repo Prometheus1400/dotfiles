@@ -20,6 +20,8 @@ In the transcript it renders as a Quiet Transcript notice, `▸ pr · merged · 
 
 If GitHub is unreachable the widget keeps its last known status.
 
+Other extensions can emit `session-prs:v1:snapshot` with `{ reply(rows) { … } }`. The provider calls `reply` synchronously with the active session’s tracked PR URLs and any cached state, CI outcome, and review decision. It doesn’t fetch or change anything. The row types are in [`snapshot.ts`](snapshot.ts).
+
 ## `/prs`
 
 - `/prs` or `/prs refresh` fetches current status for every tracked PR.

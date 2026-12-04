@@ -15,7 +15,7 @@ export const describeAcpNudge = (text: string): TranscriptNotice => {
   return {
     status: emergency ? "emergency nudge" : "nudge",
     tone: emergency ? "error" : "warning",
-    fields: [`${percent}% context`, tier],
+    fields: [`${percent}% of input budget`, tier],
     // The largest compressible range shows once the row is expanded.
     ...(more.length ? { details: more } : {}),
   };

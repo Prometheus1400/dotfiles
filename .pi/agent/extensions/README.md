@@ -50,7 +50,7 @@ Two names to keep apart: `dashboard.ts` is the startup header; the `/dashboard` 
 ▸ 󰏫 src/config.ts +2 -1 · 󰈙 2 󰍉  3 · 󰅖 1 failed · 14.2s
 ```
 
-Also renders the working row (elapsed time, tokens, call in flight), ACP nudge entries as `▸ acp · nudge · <usage> · <tier>` notices, and compacts delegate notifications in user messages. Footer status `tools <view>` shows the current view.
+Also renders the working row (elapsed time, tokens, call in flight), ACP nudge entries as `▸ acp · nudge · 35% of input budget · T1` notices, and compacts delegate notifications in user messages. The nudge measures against ACP's budget after output headroom; the footer measures against the full model window. Footer status `tools <view>` shows the current view.
 
 - Commands: `/tool-view [collapsed|highlights|expanded]`
 - Keys: `Ctrl+O` cycles Collapsed → Highlights → Expanded (only while the composer has focus)

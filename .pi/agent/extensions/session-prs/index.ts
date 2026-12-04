@@ -5,10 +5,11 @@ import { Type } from "typebox";
 import { parsePr, samePr } from "../lib/gh.ts";
 import { readSessionPrs } from "./config.ts";
 import { detectEvent, eventMessage, prLabel, summarize, type PrEvent } from "./events.ts";
-import { readPr } from "./github.ts";
+import { readPr, type GhMetadata } from "./github.ts";
+import { PR_SNAPSHOT, type PrSnapshot } from "./snapshot.ts";
 import { renderPrStatus, type PrStatusDetails } from "./status-notice.ts";
 import { CLEARED, exactPrUrl, notifiedKey, replay, STATUS, track, TRACK, untrack, UNTRACK } from "./tracked.ts";
-import { renderPrRow, type Metadata } from "./view.ts";
+import { approvedButBlocked, ciOutcome, renderPrRow } from "./view.ts";
 
 const widgetKey = "session-prs";
 
@@ -17,11 +18,25 @@ export default function sessionPrs(pi: ExtensionAPI) {
   let ctx: ExtensionContext | undefined;
   let urls: string[] = [],
     generation = 0;
-  const meta = new Map<string, Metadata>();
+  const meta = new Map<string, GhMetadata>();
   const nudged = new Set<string>();
-  const inFlight = new Map<string, Promise<Metadata | undefined>>();
+  const inFlight = new Map<string, Promise<GhMetadata | undefined>>();
   let timer: ReturnType<typeof setInterval> | undefined;
   let requestRender: (() => void) | undefined;
+
+  pi.events.on(PR_SNAPSHOT, request => {
+    (request as PrSnapshot).reply(
+      urls.map(url => {
+        const pr = meta.get(url);
+        return {
+          url,
+          state: pr?.isDraft && pr.state === "OPEN" ? "DRAFT" : pr?.state,
+          ci: ciOutcome(pr?.statusCheckRollup),
+          review: approvedButBlocked(pr) ? "APPROVED_BLOCKED" : (pr?.reviewDecision ?? undefined),
+        };
+      }),
+    );
+  });
 
   const draw = () => {
     if (!ctx?.hasUI) return;
@@ -56,7 +71,7 @@ export default function sessionPrs(pi: ExtensionAPI) {
     );
   };
 
-  const fetchMeta = (url: string): Promise<Metadata | undefined> => {
+  const fetchMeta = (url: string): Promise<GhMetadata | undefined> => {
     const key = `${generation}:${url}`;
     const existing = inFlight.get(key);
     if (existing) return existing;
@@ -82,7 +97,7 @@ export default function sessionPrs(pi: ExtensionAPI) {
     );
   };
 
-  const apply = (url: string, data: Metadata, notify: boolean) => {
+  const apply = (url: string, data: GhMetadata, notify: boolean) => {
     meta.set(url, data);
     draw();
     const event = notify ? detectEvent(data) : undefined;
