@@ -1,4 +1,4 @@
-// A compact live row per running process in the composer dock, like the agents widget.
+// A compact live row per running process in the composer dock, like the subagents widget.
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { dockActivity } from "../composer-layout/roles.ts";

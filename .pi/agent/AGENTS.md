@@ -16,13 +16,14 @@
 
 # Workflow
 
-- Use `agent` with the general-purpose `delegate` by default. Put the assignment, scope, file permissions, and deliverable in `task`, and keep `label` short. Set `agent` to a discovered definition name when that role fits the task.
+- Use `subagent` with the general-purpose `delegate` by default. Put the assignment, scope, file permissions, and deliverable in `task`, and keep `label` short. Set `definition` to a discovered definition name when that role fits the task.
 - Pick a configured model by task type and set `model` explicitly when it is a better fit. Use a faster model for read-only scans or mechanical work and a stronger one for difficult debugging, architecture, or high-stakes review. Otherwise inherit the parent model. Fall back to the parent if an override is unavailable.
-- Launch subagents in the background, even when the user is waiting on the result. End the turn or keep working; the completion notification brings you back. Reserve `background: false` for nested runs. Use `agent_message` to steer or resume a run and `agent_stop` to cancel it. Scope the assignment rather than imposing a time limit.
+- Set `thinking` explicitly whenever you set `model`. An override can inherit `off`, and some models reject it with a 400 on `reasoning.effort` or `thinking`. Use `medium` for research and mechanical work, `high` for difficult debugging, architecture, or review. If a run fails with such a 400, relaunch the same assignment with a supported `thinking` level; the model choice was fine.
+- Launch subagents in the background, even when the user is waiting on the result. End the turn or keep working; the completion notification brings you back. Reserve `background: false` for nested runs. Use `subagent_message` to steer or resume a run and `subagent_stop` to cancel it. Scope the assignment rather than imposing a time limit.
 - When you create a PR or are handed one to shepherd, call `pr` with `action: "track"` right away. Call `pr` with `action: "untrack"` once it is merged or closed.
-- A background agent can use `contact_supervisor` when it needs a decision or missing information. Answer it with `agent_reply`, asking the user first when needed. A foreground agent should report that blocker in its result.
-- Give each agent one bounded unit (one bug, one file split, one extension group) so a slow run holds up only that item. Never queue dependent work behind a running agent; do it directly instead.
+- A background subagent can use `contact_supervisor` when it needs a decision or missing information. Answer it with `subagent_reply`, asking the user first when needed. A foreground subagent should report that blocker in its result.
+- Give each subagent one bounded unit (one bug, one file split, one extension group) so a slow run holds up only that item. Never queue dependent work behind a running subagent; do it directly instead.
 - Do sequential changes in one area yourself. Delegate independent work that can run in parallel or needs a second perspective.
-- Watch for stalls: an agent with no file change or commit for about ten minutes, or long `Thinking…` gaps in `agent_status`, is stuck. Stop it and hand the rest to a faster model or do it yourself rather than waiting.
+- Watch for stalls: a subagent with no file change or commit for about ten minutes, or long `Thinking…` gaps in `subagent_status`, is stuck. Stop it and hand the rest to a faster model or do it yourself rather than waiting.
 - Before reporting work as done, check the todo list and `git status`: every item is committed or named as still open.
 - Before a large change, settle where it lands (which branches, shared or work-only) and keep machine- or employer-specific values in settings from the start.

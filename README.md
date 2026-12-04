@@ -7,8 +7,8 @@ Clone this repository in `~/dotfiles` and use Stow for the configuration files.
 Reserve the `todo` tool for complex tasks where tracking dependencies or progress helps. For routine work, including small edits and their verification, just do the work. A turn having several steps is not enough reason to start a task list.
 
 Press **Ctrl+O** (or run `/tool-view`) to cycle tool output between Collapsed,
-Highlights, and Expanded. Use `agent` to delegate and `/agents` to browse runs.
-With an empty composer, **↓** or **←** opens the shared agent and process dock.
+Highlights, and Expanded. Use `subagent` to delegate and `/subagents` to browse runs.
+With an empty composer, **↓** or **←** opens the shared subagent and process dock.
 Use `/toast [message]` to preview a transient notification; toasts never enter
 the transcript, so use normal notifications for anything that needs action.
 

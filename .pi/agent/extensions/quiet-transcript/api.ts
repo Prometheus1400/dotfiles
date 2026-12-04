@@ -43,7 +43,7 @@ export const collectToolPresentations = (events: Events): ReadonlyMap<string, To
   return presentations;
 };
 
-/** Quiet tool rows for a transcript that Pi's interactive mode does not draw, such as an agent's. */
+/** Quiet tool rows for a transcript that Pi's interactive mode does not draw, such as a subagent's. */
 export type QuietTranscript = {
   /** Quiet renderers for a tool, or undefined when the tool keeps its own renderer. */
   renderersFor(name: string): ToolRenderers | undefined;

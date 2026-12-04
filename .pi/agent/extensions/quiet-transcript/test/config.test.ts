@@ -29,7 +29,7 @@ test("valid overrides replace defaults and unlisted tools stay minimal", () => {
     writeLines: 4,
     previewRows: { output: 1, read: 0, highlights: 2, short: 3, thinking: 4, command: 5, body: 6 },
     levels: { edit: "persistent", todo: "hidden" },
-    highlights: { agent: false, web_search: true },
+    highlights: { subagent: false, web_search: true },
   });
   assert.equal(config.collapsedView, "auto");
   assert.equal(config.lead, "bar");
@@ -41,7 +41,7 @@ test("valid overrides replace defaults and unlisted tools stay minimal", () => {
   assert.equal(toolLevel(config, "edit"), "persistent");
   assert.equal(toolLevel(config, "todo"), "hidden");
   assert.equal(toolLevel(config, "write"), "inline");
-  assert.equal(config.highlights.get("agent"), false);
+  assert.equal(config.highlights.get("subagent"), false);
   assert.equal(config.highlights.get("web_search"), true);
 });
 

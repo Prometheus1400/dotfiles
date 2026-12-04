@@ -137,7 +137,7 @@ test("opening an inspector unsubscribes on close", async () => {
     },
   } as unknown as ExtensionContext["ui"];
   await openInspector({ ui } as ExtensionContext, {
-    read: () => ({ title: "Agent", status: "starting", live: true, empty: "No output yet", output: [], details: [] }),
+    read: () => ({ title: "Subagent", status: "starting", live: true, empty: "No output yet", output: [], details: [] }),
     subscribe: () => {
       subscribed = true;
       return () => {
@@ -152,7 +152,7 @@ test("the header shows elapsed time, counting while live and frozen once ended",
   let now = 125_000;
   let renders = 0;
   let snapshot: InspectorSnapshot = {
-    title: "Agent · demo",
+    title: "Subagent · demo",
     status: "running",
     live: true,
     output: [],

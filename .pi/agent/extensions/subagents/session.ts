@@ -48,11 +48,11 @@ type ChildContext = Pick<ExtensionContext, "cwd" | "isProjectTrusted" | "model" 
 export type Transcripts = "persist" | "memory";
 
 /** The folder for a session's child transcripts: beside its file and named after it, so `/resume` never lists them. */
-export const transcriptDir = (sessionFile: string): string => `${sessionFile.replace(/\.jsonl$/u, "")}.agents`;
+export const transcriptDir = (sessionFile: string): string => `${sessionFile.replace(/\.jsonl$/u, "")}.subagents`;
 
 const childSessionManager = (cwd: string, transcripts: Transcripts, parentFile: string | undefined, run: { id: string; label: string }) => {
   if (transcripts === "memory" || !parentFile) return SessionManager.inMemory(cwd);
-  // The session ID is the run ID, so `/agents` can tell saved transcripts from runs it still holds.
+  // The session ID is the run ID, so `/subagents` can tell saved transcripts from runs it still holds.
   const manager = SessionManager.create(cwd, transcriptDir(parentFile), { id: run.id, parentSession: parentFile });
   manager.appendSessionInfo(run.label);
   return manager;
@@ -67,6 +67,12 @@ const resolveModel = (reference: string | undefined, context: ChildContext) => {
   if (matches.length === 1) return matches[0];
   throw new Error(matches.length ? `Ambiguous model ${reference}; use provider/model` : `Unknown model ${reference}`);
 };
+
+export type BlockedModel = { readonly model: string; readonly message?: string };
+
+/** The entry of `blocked` that names the model, by `provider/model` or by bare model ID. */
+export const findBlockedModel = (model: { provider: string; id: string }, blocked: readonly BlockedModel[]): BlockedModel | undefined =>
+  blocked.find(entry => entry.model === `${model.provider}/${model.id}` || entry.model === model.id);
 
 const modelActivity = (session: AgentSession): Activity => ({
   status: "Thinking…",
@@ -157,14 +163,14 @@ const wrapSession = (session: AgentSession): ChildSession => {
         .flatMap(message => (message.role === "assistant" ? [contentText(message.content).trim()] : []))
         .findLast(Boolean) ?? "",
     async prompt(task, onActivity) {
-      if (closed) throw new Error("Agent session is closed");
+      if (closed) throw new Error("Subagent session is closed");
       const unsubscribe = observeActivity(session, onActivity, () => performance.now());
       start = session.messages.length;
       try {
         await session.prompt(task, { expandPromptTemplates: false });
         const last = session.messages.slice(start).findLast(message => message.role === "assistant");
         if (last?.stopReason === "error" || last?.stopReason === "aborted") {
-          throw new Error(last.errorMessage ?? `Agent ${last.stopReason}`);
+          throw new Error(last.errorMessage ?? `Subagent ${last.stopReason}`);
         }
         return last ? contentText(last.content) : "";
       } finally {
@@ -172,8 +178,8 @@ const wrapSession = (session: AgentSession): ChildSession => {
       }
     },
     async steer(message) {
-      if (closed) throw new Error("Agent session is closed");
-      if (!session.isStreaming) throw new Error("Agent is no longer streaming; retry to resume it");
+      if (closed) throw new Error("Subagent session is closed");
+      if (!session.isStreaming) throw new Error("Subagent is no longer streaming; retry to resume it");
       await session.steer(message, undefined, { source: "extension" });
     },
     transcript: sessionSource(session),
@@ -193,21 +199,27 @@ const wrapSession = (session: AgentSession): ChildSession => {
 export const createChild = async (
   request: SpawnRequest<ChildContext>,
   {
-    agentDir,
+    piAgentDir,
     controls,
     transcripts = "persist",
+    blockedModels = [],
     mcp: mcpOptions = {},
   }: {
-    agentDir: string;
+    piAgentDir: string;
+    blockedModels?: readonly BlockedModel[];
     controls: (deny: Denials) => ExtensionFactory;
     transcripts?: Transcripts;
     mcp?: McpExtensionOptions;
   },
 ): Promise<ChildSession> => {
+  const model = resolveModel(request.model ?? request.definition.model, request.context);
+  const blocked = model && findBlockedModel(model, blockedModels);
+  if (model && blocked)
+    throw new Error(`Model ${model.provider}/${model.id} is blocked for subagents. ${blocked.message ?? "Pick another model."}`);
   const cwd = realpathSync(request.run.cwd);
   if (!statSync(cwd).isDirectory()) throw new Error(`Not a directory: ${cwd}`);
-  const settings = SettingsManager.create(cwd, agentDir, { projectTrusted: false });
-  const savedTrust = new ProjectTrustStore(agentDir).get(cwd);
+  const settings = SettingsManager.create(cwd, piAgentDir, { projectTrusted: false });
+  const savedTrust = new ProjectTrustStore(piAgentDir).get(cwd);
   const trusted =
     cwd === realpathSync(request.context.cwd)
       ? request.context.isProjectTrusted()
@@ -217,19 +229,19 @@ export const createChild = async (
   const allowed = (name: string) => !deny.tools.includes(name);
   const guard: ExtensionFactory = pi => {
     pi.on("tool_call", event => {
-      if (!allowed(event.toolName)) return { block: true, reason: "Tool denied for this agent" };
+      if (!allowed(event.toolName)) return { block: true, reason: "Tool denied for this subagent" };
     });
   };
   const mcpConfig: NonNullable<McpExtensionOptions["loadConfig"]> =
     mcpOptions.loadConfig ??
     (await loadPiMcpConfig().then(
-      load => (ctx: ExtensionContext) => load({ cwd: ctx.cwd, agentDir, projectTrusted: ctx.isProjectTrusted() }),
+      load => (ctx: ExtensionContext) => load({ cwd: ctx.cwd, agentDir: piAgentDir, projectTrusted: ctx.isProjectTrusted() }),
     ));
   request.signal.throwIfAborted();
   const mcp = createMcpExtension({ ...mcpOptions, loadConfig: ctx => filterMcpConfig(mcpConfig(ctx), deny) });
   const resources = new DefaultResourceLoader({
     cwd,
-    agentDir,
+    agentDir: piAgentDir,
     settingsManager: settings,
     noExtensions: true,
     noPromptTemplates: true,
@@ -250,12 +262,12 @@ export const createChild = async (
   if (error) throw new Error(`${error.path}: ${error.error}`);
   const { session } = await createAgentSession({
     cwd,
-    agentDir,
+    agentDir: piAgentDir,
     settingsManager: settings,
     resourceLoader: resources,
     sessionManager: childSessionManager(cwd, transcripts, request.context.sessionManager.getSessionFile(), request.run),
     excludeTools: [...deny.tools],
-    model: resolveModel(request.model ?? request.definition.model, request.context),
+    model,
     thinkingLevel: request.thinking ?? request.definition.thinking ?? request.context.thinkingLevel,
   });
   const child = wrapSession(session);

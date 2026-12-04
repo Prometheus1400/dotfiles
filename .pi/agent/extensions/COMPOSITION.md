@@ -98,7 +98,7 @@ needs one of the shared positions, put a marker from
 by the widget factory:
 
 - `dockFill`: an expanding panel, such as the Markdown viewer.
-- `dockActivity`: a small live activity group, such as running Agents.
+- `dockActivity`: a small live activity group, such as running subagents.
 - `dockTurnSummary`: the final summary immediately above the editor.
 
 For example, `{ [dockActivity]: true, render, invalidate }` opts a component

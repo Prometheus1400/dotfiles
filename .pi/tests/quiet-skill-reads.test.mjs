@@ -225,10 +225,10 @@ test("Highlights keeps chronological folded runs around bounded failure and agen
       fixture("read", { path: "before.ts" }, "FIRST-READ-BODY"),
       fixture("bash", { command: "check-all" }, error, { isError: true }),
       fixture("web_search", { query: "reference" }, "SEARCH-BODY"),
-      fixture("agent", { label: "Review checks" }, "AGENT-BODY"),
+      fixture("subagent", { label: "Review checks" }, "AGENT-BODY"),
       fixture("read", { path: "after.ts" }, "SECOND-READ-BODY"),
     ],
-    events => publishToolPresentation(events, "agent", { highlight: true }),
+    events => publishToolPresentation(events, "subagent", { highlight: true }),
   );
   assert.doesNotMatch(h.render(), /FAILURE-|AGENT-BODY|READ-BODY|SEARCH-BODY/);
   await h.command(); // Collapsed → Highlights.
@@ -253,17 +253,17 @@ test("Highlights keeps chronological folded runs around bounded failure and agen
 test("user overrides take precedence on successes, but not over failures or hidden/native levels", async () => {
   const h = setup(
     {
-      highlights: { agent: false, read: true, bash: false, suppressed: true, delegated: true },
+      highlights: { subagent: false, read: true, bash: false, suppressed: true, delegated: true },
       levels: { suppressed: "hidden", delegated: "native" },
     },
     [
-      fixture("agent", { label: "Review checks" }, "AGENT-BODY"),
+      fixture("subagent", { label: "Review checks" }, "AGENT-BODY"),
       fixture("read", { path: "selected.ts" }, "SELECTED-BODY"),
       fixture("bash", { command: "check-all" }, "FAILURE-BODY", { isError: true }),
       fixture("suppressed", {}, "HIDDEN-BODY", { isError: true }),
       fixture("delegated", {}, "NATIVE-BODY", { isError: true }),
     ],
-    events => publishToolPresentation(events, "agent", { highlight: true }),
+    events => publishToolPresentation(events, "subagent", { highlight: true }),
   );
   await h.command("highlights");
   const out = h.render();

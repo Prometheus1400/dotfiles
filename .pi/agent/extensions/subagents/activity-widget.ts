@@ -44,8 +44,8 @@ export const renderActivity = <Session>(
     const waiting = run.state === "waiting";
     const activity = "activity" in run ? run.activity : undefined;
     const mark = theme.fg(waiting ? "warning" : "text", waiting ? "? " : `${SPINNER[frame % SPINNER.length]} `);
-    // The default agent is implied; only other definitions need naming.
-    const agent = run.agent === DELEGATE.name ? "" : singleLine(run.agent);
+    // The default definition is implied; only other definitions need naming.
+    const definition = run.definition === DELEGATE.name ? "" : singleLine(run.definition);
     let status = waiting ? "waiting on supervisor" : singleLine(activity?.status ?? "starting");
     const model = singleLine(activity?.model ?? "");
     const effort = model && activity?.effort ? `/${activity.effort}` : "";
@@ -60,20 +60,20 @@ export const renderActivity = <Session>(
     const essentials = () => use(mark, label, SEP, status);
     if (waiting && essentials() > bodyWidth) status = "needs reply";
     // Stable identity leads and the changing status trails. When space runs out, shed effort, then model, then tokens,
-    // then context, then the agent name, and the elapsed time last: it is what shows a run is stuck.
+    // then context, then the subagent name, and the elapsed time last: it is what shows a run is stuck.
     const layouts = [
-      { identity: [agent, model + effort], facts: [tokens, context, time] },
-      { identity: [agent, model], facts: [tokens, context, time] },
-      { identity: [agent], facts: [tokens, context, time] },
-      { identity: [agent], facts: [context, time] },
-      { identity: [agent], facts: [time] },
+      { identity: [definition, model + effort], facts: [tokens, context, time] },
+      { identity: [definition, model], facts: [tokens, context, time] },
+      { identity: [definition], facts: [tokens, context, time] },
+      { identity: [definition], facts: [context, time] },
+      { identity: [definition], facts: [time] },
       { identity: [], facts: [time] },
       { identity: [], facts: [] },
     ].map(({ identity, facts }) => ({ identity: identity.filter(Boolean), facts: facts.filter(Boolean) }));
     const extra = ({ identity, facts }: (typeof layouts)[number]) => use(...[...identity, ...facts].map(field => field + SEP));
     const layout = layouts.find(candidate => essentials() + extra(candidate) <= bodyWidth) ?? { identity: [], facts: [] };
     const { identity } = layout;
-    const [name, modelField] = agent ? identity : ["", identity[0] ?? ""];
+    const [name, modelField] = definition ? identity : ["", identity[0] ?? ""];
     const labelRoom = bodyWidth - use(mark, SEP, status) - extra(layout);
     const divider = theme.fg("dim", SEP);
     const tone = (fact: string) => theme.fg(fact === context ? "warning" : "muted", fact);
@@ -90,7 +90,7 @@ export const renderActivity = <Session>(
     if (inline && room >= Math.min(8, visibleWidth(inline))) body += divider + theme.fg("muted", fit(inline, room));
     return { body, details: output[index] ?? [] };
   });
-  return renderRail(theme, "Agents", entries, runs.length - visible.length, width, height);
+  return renderRail(theme, "Subagents", entries, runs.length - visible.length, width, height);
 };
 
 export const mountActivity = <Session>(
@@ -111,13 +111,13 @@ export const mountActivity = <Session>(
     const runs = live();
     if (ctx.mode !== "tui") {
       ctx.ui.setWidget(
-        "agents",
+        "subagents",
         runs.length
           ? runs
               .slice(0, settings.maxRuns)
               .map(
                 run =>
-                  `${singleLine(run.agent)} · ${singleLine(run.label)} · ${run.state === "waiting" ? "waiting on supervisor" : run.state}`,
+                  `${singleLine(run.definition)} · ${singleLine(run.label)} · ${run.state === "waiting" ? "waiting on supervisor" : run.state}`,
               )
           : undefined,
       );
@@ -133,7 +133,7 @@ export const mountActivity = <Session>(
     render?.();
   };
   if (ctx.mode === "tui") {
-    ctx.ui.setWidget("agents", (tui, theme) => {
+    ctx.ui.setWidget("subagents", (tui, theme) => {
       render = () => tui.requestRender();
       return {
         [dockActivity]: true as const,
@@ -151,6 +151,6 @@ export const mountActivity = <Session>(
   return () => {
     unsubscribe();
     clearTimeout(timer);
-    ctx.ui.setWidget("agents", undefined);
+    ctx.ui.setWidget("subagents", undefined);
   };
 };

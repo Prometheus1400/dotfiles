@@ -40,7 +40,7 @@ export const resultStats = <Session>(run: Run<Session> | undefined, transcriptFi
   return `[${fields.join(" · ")}]`;
 };
 
-/** A failure or stop message followed by the reply the agent had written so far, when there is one. */
+/** A failure or stop message followed by the reply the subagent had written so far, when there is one. */
 export const withPartial = (message: string, partial: string | undefined): string =>
   partial ? `${message}\n\nLatest reply before it ended:\n${partial}` : message;
 
@@ -85,7 +85,7 @@ export const describeRunStatus = <Session>(run: Run<Session>, now: number, inclu
         ? ` (${bounded(activity.status, 120)})`
         : "";
   const lines = [
-    `${bounded(run.agent, 80)} · ${bounded(run.label, 160)} · ${run.state}${phase}`,
+    `${bounded(run.definition, 80)} · ${bounded(run.label, 160)} · ${run.state}${phase}`,
     `Run ID: ${run.id}`,
     `${live ? "Elapsed" : "Duration"}: ${elapsed((live ? now : run.stateSince) - run.startedAt)}`,
   ];

@@ -26,13 +26,14 @@ export type Definition = {
 
 export const DELEGATE: Definition = {
   name: "delegate",
-  description: "General-purpose agent for delegated coding and research tasks",
+  description: "General-purpose subagent for delegated coding and research tasks",
   prompt: "",
   source: "built-in",
   deny: EMPTY_DENIALS,
 };
 
 const namePattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
+const legacySubagentTool = /^agent(?:_(?:message|status|stop|reply))?$/;
 const nonempty = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 const readDenials = (value: unknown): Denials => {
   if (value === undefined) return EMPTY_DENIALS;
@@ -43,7 +44,14 @@ const readDenials = (value: unknown): Denials => {
     if (values === undefined) return [];
     if (!Array.isArray(values) || !values.every(nonempty)) throw new Error(`deny.${key} must contain only nonempty names`);
     if (key === "tools" && values.some(name => name.includes("*"))) throw new Error("deny.tools requires exact tool names");
-    return [...new Set(values.map(name => name.trim()))];
+    return [
+      ...new Set(
+        values.map(name => {
+          const trimmed = name.trim();
+          return key === "tools" && legacySubagentTool.test(trimmed) ? `sub${trimmed}` : trimmed;
+        }),
+      ),
+    ];
   };
   for (const key of Object.keys(record)) {
     if (!Object.hasOwn(EMPTY_DENIALS, key)) throw new Error(`unknown deny key: ${key}`);
@@ -63,7 +71,7 @@ export const parseDefinition = (text: string, source: string): Definition => {
   return { name, description: description.trim(), prompt: body.trim(), source, model: model?.trim(), thinking, deny: readDenials(deny) };
 };
 
-export const loadDefinitions = (agentDir: string, trustedProject?: string) => {
+export const loadDefinitions = (piAgentDir: string, trustedProject?: string) => {
   const definitions = new Map([[DELEGATE.name, DELEGATE]]);
   const errors: string[] = [];
   const report = (path: string, error: unknown) => errors.push(`${path}: ${error instanceof Error ? error.message : String(error)}`);
@@ -82,7 +90,7 @@ export const loadDefinitions = (agentDir: string, trustedProject?: string) => {
               if (previous) scope.delete(def.name);
               if (previous || duplicates.has(def.name)) {
                 duplicates.add(def.name);
-                throw new Error(`duplicate agent ${def.name}${previous ? ` (also ${previous.source})` : ""}`);
+                throw new Error(`duplicate subagent ${def.name}${previous ? ` (also ${previous.source})` : ""}`);
               }
               scope.set(def.name, def);
             } catch (error) {
@@ -98,7 +106,7 @@ export const loadDefinitions = (agentDir: string, trustedProject?: string) => {
     for (const name of duplicates) definitions.delete(name);
     for (const [name, def] of scope) definitions.set(name, def);
   };
-  readScope(join(agentDir, "agents"));
-  if (trustedProject) readScope(join(trustedProject, ".pi", "agents"));
+  readScope(join(piAgentDir, "subagents"));
+  if (trustedProject) readScope(join(trustedProject, ".pi", "subagents"));
   return { definitions, errors };
 };

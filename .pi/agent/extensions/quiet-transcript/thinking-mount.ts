@@ -86,7 +86,7 @@ export const mountInlineThinking = (
   const syncLabel = (component: AssistantMessageComponent) => {
     if (level === "hidden" || level === "persistent") return;
     const label = standalone.has(component) ? "▸ thinking" : "";
-    // Components built outside Pi's transcript (the agents view) start with Pi's default "Thinking..." label.
+    // Components built outside Pi's transcript (the subagents view) start with Pi's default "Thinking..." label.
     if (labels.get(component) === label) return;
     // The setter re-renders the message, so record the label before calling it.
     labels.set(component, label);

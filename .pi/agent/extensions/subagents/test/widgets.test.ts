@@ -9,7 +9,15 @@ import type { ActivitySettings } from "../config.ts";
 import type { LiveRun, RunInfo } from "../registry.ts";
 
 const theme = { fg: (_tone: string, text: string) => text, bold: (text: string) => text } as Theme;
-const info: RunInfo = { id: "run", label: "Fix flaky test", agent: "delegate", depth: 1, task: "Fix test", cwd: "/", background: true };
+const info: RunInfo = {
+  id: "run",
+  label: "Fix flaky test",
+  definition: "delegate",
+  depth: 1,
+  task: "Fix test",
+  cwd: "/",
+  background: true,
+};
 const working: LiveRun<null> = {
   ...info,
   startedAt: 0,
@@ -22,7 +30,7 @@ const working: LiveRun<null> = {
 const waiting: LiveRun<null> = {
   ...working,
   id: "wait",
-  agent: "reviewer",
+  definition: "reviewer",
   label: "Audit migrations",
   state: "waiting",
   activity: { ...working.activity, model: "Haiku", effort: undefined },
@@ -36,7 +44,7 @@ test("activity gives newest output and agent status priority within pane height"
   const stacked = { maxRuns: 3, outputLayout: "stacked", stackedPreviewLines: 2, contextThreshold: 70 } as const;
   const rows = renderActivity([working, waiting], stacked, 88, 6, 0, theme, now);
   assert.deepEqual(rows, [
-    "Agents",
+    "Subagents",
     "│ ⠋ Sonnet/high · Fix flaky test · 3m 12s · running tests",
     "│ │ older",
     "│ ╰ newest",
@@ -54,7 +62,7 @@ test("activity gives newest output and agent status priority within pane height"
   assert.equal(inline.length, 3);
   assert.match(inline[1] ?? "", /Sonnet\/high · Fix flaky test · 3m 12s · running tests · newest$/);
   assert.deepEqual(renderActivity([working, waiting], { ...stacked, maxRuns: 3, outputLayout: "off" }, 88, 6, 0, theme, now), [
-    "Agents",
+    "Subagents",
     "│ ⠋ Sonnet/high · Fix flaky test · 3m 12s · running tests",
     "╰ ? reviewer · Haiku · Audit migrations · 3m 12s · waiting on supervisor",
   ]);

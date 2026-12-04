@@ -172,7 +172,7 @@ export const elapsed = (ctx: SummaryContext, c: Call): string | undefined =>
 
 export const metaOf = (c: Call): string | undefined => exitNote(c);
 
-const LINE_COUNTED = new Set(["bash", "read", "grep", "find", "ls", "codemode", "mcp", "process", "agent"]);
+const LINE_COUNTED = new Set(["bash", "read", "grep", "find", "ls", "codemode", "mcp", "process", "subagent"]);
 
 export const lineCount = (s: string): number => s.split("\n").filter(l => l.trim()).length;
 export const lineLabel = (count: number): string => `${count} ${count === 1 ? "line" : "lines"}`;

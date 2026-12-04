@@ -27,7 +27,7 @@ const isTranscriptEvent = (event: { readonly type: string }): event is Transcrip
 
 /**
  * Quiet tool rows for one transcript: the call store fed by that transcript's events, and the renderers whose rows
- * read it. Each transcript (the main session, an agent's) needs its own so calls and segments never mix.
+ * read it. Each transcript (the main session, a subagent's) needs its own so calls and segments never mix.
  */
 export const createToolRows = (options: {
   config: Config;

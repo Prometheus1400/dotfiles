@@ -1,6 +1,6 @@
-// Live activity rows hung off a rail under a heading, shared by the agents and processes widgets:
+// Live activity rows hung off a rail under a heading, shared by the subagents and processes widgets:
 //
-//   Agents
+//   Subagents
 //   │ ● row
 //   │ │ detail
 //   │ ╰ detail

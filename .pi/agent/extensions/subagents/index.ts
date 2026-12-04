@@ -4,13 +4,13 @@ import { getAgentDir, type ExtensionAPI, type ExtensionContext, type ExtensionFa
 import { publishToolPresentation, requestQuietTranscript } from "../quiet-transcript/api.ts";
 import { publishDockProvider } from "../work-dock/api.ts";
 import { mountActivity } from "./activity-widget.ts";
-import { browseAgents, inspectAgent } from "./browser.ts";
-import { renderAgentCompletion } from "./completion-notice.ts";
-import { parseAgentSettings } from "./config.ts";
+import { browseSubagents, inspectSubagent } from "./browser.ts";
+import { renderSubagentCompletion } from "./completion-notice.ts";
+import { parseSubagentSettings } from "./config.ts";
 import { loadDefinitions, type Definition } from "./definitions.ts";
 import { isLive } from "./registry.ts";
 import { listSaved } from "./saved.ts";
-import { createAgentRuntime, type AgentRuntime } from "./run.ts";
+import { createSubagentRuntime, type SubagentRuntime } from "./run.ts";
 import { createChild } from "./session.ts";
 import {
   ANSWER_ENTRY,
@@ -19,7 +19,7 @@ import {
   renderSupervisorAnswer,
   renderSupervisorQuestion,
 } from "./supervisor-notice.ts";
-import { registerAgentTools } from "./tools.ts";
+import { registerSubagentTools } from "./tools.ts";
 
 const projectRoot = (cwd: string): string => {
   for (let dir = cwd; ; dir = dirname(dir)) {
@@ -28,45 +28,51 @@ const projectRoot = (cwd: string): string => {
   }
 };
 
-export default function agents(pi: ExtensionAPI) {
-  let current: { runtime: AgentRuntime<ExtensionContext>; dispose(): Promise<void> } | undefined;
+export default function subagents(pi: ExtensionAPI) {
+  let current: { runtime: SubagentRuntime<ExtensionContext>; dispose(): Promise<void> } | undefined;
   let definitions: ReadonlyMap<string, Definition> = new Map();
   const runtime = () => {
-    if (!current) throw new Error("Agents are not available for this session");
+    if (!current) throw new Error("Subagents are not available for this session");
     return current.runtime;
   };
-  registerAgentTools(pi, { runtime, definitions: () => definitions, canLaunch: true });
+  registerSubagentTools(pi, { runtime, definitions: () => definitions, canLaunch: true });
   pi.registerMessageRenderer(QUESTION_MESSAGE, renderSupervisorQuestion);
-  pi.registerMessageRenderer("agents-complete", renderAgentCompletion);
+  pi.registerMessageRenderer("subagents-complete", renderSubagentCompletion);
   pi.registerEntryRenderer(ANSWER_ENTRY, renderSupervisorAnswer);
-  publishToolPresentation(pi.events, "agent", {
+  publishToolPresentation(pi.events, "subagent", {
     icon: "\u{f06a9}",
     color: "toolTitle",
     highlight: true,
-    summarize: ({ agent, label }) => `${typeof agent === "string" ? agent : "delegate"} · ${typeof label === "string" ? label : ""}`,
+    summarize: ({ definition, label }) =>
+      `${typeof definition === "string" ? definition : "delegate"} · ${typeof label === "string" ? label : ""}`,
   });
-  publishToolPresentation(pi.events, "agent_reply", { label: "agent reply", summarize: () => "" });
+  publishToolPresentation(pi.events, "contact_supervisor", {
+    label: "contact supervisor",
+    highlight: true,
+    summarize: ({ question }) => (typeof question === "string" ? question : ""),
+  });
+  publishToolPresentation(pi.events, "subagent_reply", { label: "subagent reply", summarize: () => "" });
   const quiet = () => requestQuietTranscript(pi.events);
-  pi.registerCommand("agents", {
-    description: "Browse agent runs and definitions",
+  pi.registerCommand("subagents", {
+    description: "Browse subagent runs and definitions",
     handler: async (_args, ctx) => {
       const { registry } = runtime();
       const retained = new Set(registry.snapshot().map(run => run.id));
       const saved = await listSaved(ctx.sessionManager.getSessionFile(), retained);
-      await browseAgents(ctx, { ...registry, definitions, quiet, saved, agentDir: getAgentDir() });
+      await browseSubagents(ctx, { ...registry, definitions, quiet, saved, piAgentDir: getAgentDir() });
     },
   });
   pi.on("session_start", async (_event, ctx) => {
     await current?.dispose();
     current = undefined;
-    const agentDir = getAgentDir();
+    const piAgentDir = getAgentDir();
     const report = (error: unknown) => ctx.ui.notify(error instanceof Error ? error.message : String(error), "warning");
-    const { value: settings, problems } = parseAgentSettings(pi.getSettings());
+    const { value: settings, problems } = parseSubagentSettings(pi.getSettings());
     for (const problem of problems) report(`settings.json ${problem}`);
-    const loaded = loadDefinitions(agentDir, ctx.isProjectTrusted() ? projectRoot(ctx.cwd) : undefined);
+    const loaded = loadDefinitions(piAgentDir, ctx.isProjectTrusted() ? projectRoot(ctx.cwd) : undefined);
     definitions = loaded.definitions;
     for (const error of loaded.errors) report(error);
-    const instance: AgentRuntime<ExtensionContext> = createAgentRuntime({
+    const instance: SubagentRuntime<ExtensionContext> = createSubagentRuntime({
       settings,
       definitions,
       onError: report,
@@ -88,7 +94,7 @@ export default function agents(pi: ExtensionAPI) {
             break;
           case "complete":
             pi.sendMessage(
-              { customType: "agents-complete", content: notice.content, display: true, details: notice.details },
+              { customType: "subagents-complete", content: notice.content, display: true, details: notice.details },
               { triggerTurn: true, deliverAs: "followUp" },
             );
             break;
@@ -98,12 +104,13 @@ export default function agents(pi: ExtensionAPI) {
         createChild(
           { ...request, definition: { ...request.definition, model: request.definition.model ?? settings.defaultModel } },
           {
-            agentDir,
+            piAgentDir,
             transcripts: settings.transcripts,
+            blockedModels: settings.blockedModels,
             controls:
               (deny): ExtensionFactory =>
               childPi => {
-                registerAgentTools(childPi, {
+                registerSubagentTools(childPi, {
                   runtime: () => instance,
                   definitions: () => loaded.definitions,
                   parentId: request.run.id,
@@ -118,9 +125,9 @@ export default function agents(pi: ExtensionAPI) {
     const source = { ...instance.registry, definitions, quiet };
     const activity = mountActivity(ctx, instance.registry, settings.activityWidget);
     const dock = publishDockProvider(pi.events, {
-      id: "agents",
-      singular: "agent",
-      plural: "agents",
+      id: "subagents",
+      singular: "subagent",
+      plural: "subagents",
       snapshot: () =>
         instance.registry
           .snapshot()
@@ -131,11 +138,11 @@ export default function agents(pi: ExtensionAPI) {
             parentId: run.parentId,
             label: run.label,
             status: run.state,
-            secondary: "agent",
+            secondary: "subagent",
             tone: run.state === "waiting" ? "warning" : undefined,
           })),
       subscribe: instance.registry.subscribe,
-      inspect: (id, inspector) => inspectAgent(inspector, source, id),
+      inspect: (id, inspector) => inspectSubagent(inspector, source, id),
       kill(id) {
         instance.stop(id);
       },

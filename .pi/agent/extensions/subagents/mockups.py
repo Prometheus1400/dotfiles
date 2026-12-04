@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Preview agents and the work dock with simulated activity. No Pi session required."""
+"""Preview subagents and the work dock with simulated activity. No Pi session required."""
 
 import argparse
 from collections.abc import Callable
@@ -18,7 +18,7 @@ from typing import Literal
 from unicodedata import combining, east_asian_width
 
 
-Tone = Literal["heading", "accent", "dim", "muted", "agent", "rail", "running", "waiting", "done", "error", "composer"]
+Tone = Literal["heading", "accent", "dim", "muted", "subagent", "rail", "running", "waiting", "done", "error", "composer"]
 Paint = Callable[[Tone, str], str]
 OutputLayout = Literal["inline", "stacked"]
 DEFAULT_OUTPUT_LAYOUT: OutputLayout = "stacked"
@@ -30,7 +30,7 @@ THEME_ROLE: dict[Tone, str] = {
     "accent": "accent",
     "dim": "dim",
     "muted": "muted",
-    "agent": "muted",
+    "subagent": "muted",
     "rail": "borderMuted",
     "running": "text",
     "waiting": "warning",
@@ -43,7 +43,7 @@ THEME_ROLE: dict[Tone, str] = {
 @dataclass(frozen=True)
 class Run:
     label: str
-    agent: str
+    definition: str
     symbol: str
     status: str
     tone: Tone
@@ -83,7 +83,7 @@ def palette(enabled: bool) -> Paint:
         key = theme["colors"][role]
         rgb = ";".join(str(channel) for channel in bytes.fromhex(theme["vars"].get(key, key)[1:]))
         styles[tone] = ("48;2;" if tone == "composer" else "38;2;") + rgb
-        if tone in {"heading", "agent", "error"}:
+        if tone in {"heading", "subagent", "error"}:
             styles[tone] = "1;" + styles[tone]
 
     def paint(tone: Tone, text: str) -> str:
@@ -110,16 +110,16 @@ def truncate(text: str, width: int) -> str:
 
 def row(
     run: Run, width: int, detail: tuple[str, ...], paint: Paint, marker: str = "", *,
-    show_agent: bool = False, preview: str = "",
+    show_definition: bool = False, preview: str = "",
 ) -> str:
     symbol = run.symbol + " "
-    agent = run.agent + SEP if show_agent else ""
+    definition = run.definition + SEP if show_definition else ""
     suffix = SEP + run.status
-    label = truncate(run.label, width - cells(marker + symbol + agent + suffix))
-    used = cells(marker + symbol + agent + label + suffix)
+    label = truncate(run.label, width - cells(marker + symbol + definition + suffix))
+    used = cells(marker + symbol + definition + label + suffix)
     line = paint("accent", marker) + paint(run.tone, symbol)
-    if show_agent:
-        line += paint("agent", run.agent) + paint("dim", SEP)
+    if show_definition:
+        line += paint("subagent", run.definition) + paint("dim", SEP)
     line += label
     line += paint("dim", SEP) + paint(run.tone, run.status)
     for field in detail:
@@ -135,7 +135,7 @@ def row(
 
 
 def activity_row(run: Run, width: int, paint: Paint, compact_status: str, *, preview: str = "") -> str:
-    prefix = f"{run.symbol} {run.agent}{SEP}{run.label}{SEP}"
+    prefix = f"{run.symbol} {run.definition}{SEP}{run.label}{SEP}"
     if cells(prefix + run.status + SEP + run.model) > width:
         run = replace(run, status=compact_status)
     model = run.model
@@ -143,7 +143,7 @@ def activity_row(run: Run, width: int, paint: Paint, compact_status: str, *, pre
         with_effort = f"{model}/{run.effort}"
         if cells(prefix + run.status + SEP + with_effort) <= width:
             model = with_effort
-    return row(run, width, (model,) if model else (), paint, show_agent=True, preview=preview)
+    return row(run, width, (model,) if model else (), paint, show_definition=True, preview=preview)
 
 
 def activity(
@@ -160,7 +160,7 @@ def activity(
             for i, line in enumerate(tail)
         ]
     return [
-        paint("accent", "Agents"),
+        paint("accent", "Subagents"),
         paint("rail", "│ ") + activity_row(working, width - 2, paint, "tests", preview=inline),
         *stacked,
         paint("rail", "╰ ") + activity_row(WAITING, width - 2, paint, "needs reply"),
@@ -197,7 +197,7 @@ def dock(
 ) -> list[str]:
     return [
         *workspace(width, paint, frame=frame, output_layout=output_layout, stacked_lines=stacked_lines),
-        "2 agents" + paint("dim", SEP) + "1 process" + paint("dim", SEP + "↓/← expand"),
+        "2 subagents" + paint("dim", SEP) + "1 process" + paint("dim", SEP + "↓/← expand"),
         footer(width, paint),
     ]
 
@@ -232,17 +232,17 @@ def question(width: int, paint: Paint) -> list[str]:
 
 def tab_line(paint: Paint, runs_active: bool) -> str:
     runs = paint("accent", "[Runs]") if runs_active else paint("muted", "Runs")
-    agents = paint("muted", "Agents") if runs_active else paint("accent", "[Agents]")
-    return paint("heading", "/agents") + paint("muted", SEP) + runs + "  " + agents
+    definitions = paint("muted", "Subagents") if runs_active else paint("accent", "[Subagents]")
+    return paint("heading", "/subagents") + paint("muted", SEP) + runs + "  " + definitions
 
 
 def runs(width: int, paint: Paint) -> list[str]:
     return [
         tab_line(paint, runs_active=True),
         "",
-        *(row(run, width, (run.agent,), paint, "› " if run == WAITING else "  ") for run in RUNS),
+        *(row(run, width, (run.definition,), paint, "› " if run == WAITING else "  ") for run in RUNS),
         "",
-        paint("heading", WAITING.agent) + paint("muted", f" · child of {RUNNING.label}"),
+        paint("heading", WAITING.definition) + paint("muted", f" · child of {RUNNING.label}"),
         paint("muted", "←→ view · ↑↓ move"),
         paint("muted", "Enter transcript · Esc close"),
     ]
@@ -256,7 +256,7 @@ def catalog(width: int, paint: Paint) -> list[str]:
         paint("accent", "› reviewer") + paint("muted", " · project"),
         "",
         *wrap("Reviews changes for correctness and missing tests.", width),
-        paint("muted", ".pi/agents/reviewer.md"),
+        paint("muted", ".pi/subagents/reviewer.md"),
         "",
         paint("muted", "←→ view · ↑↓ move · Esc close"),
     ]
@@ -264,7 +264,7 @@ def catalog(width: int, paint: Paint) -> list[str]:
 
 def transcript(width: int, paint: Paint) -> list[str]:
     return [
-        paint("heading", WAITING.label + SEP + WAITING.agent),
+        paint("heading", WAITING.label + SEP + WAITING.definition),
         paint("muted", f"Child of {RUNNING.label}"),
         paint("waiting", WAITING.status),
         "",

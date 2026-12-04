@@ -5,7 +5,7 @@
 //   node scripts/settings-docs.ts --check   exit 1 when README.md is out of date
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { agentSettings } from "../agent/extensions/agents/config.ts";
+import { subagentSettings } from "../agent/extensions/subagents/config.ts";
 import { settings as codeBlocks } from "../agent/extensions/code-blocks.ts";
 import { codemodeSettings } from "../agent/extensions/codemode-view/index.ts";
 import { composerSettings } from "../agent/extensions/composer/config.ts";
@@ -30,7 +30,7 @@ import { settings as turnSummary } from "../agent/extensions/turn-summary/index.
 import { workDockSettings } from "../agent/extensions/work-dock/config.ts";
 
 export const sections: readonly Section[] = [
-  agentSettings,
+  subagentSettings,
   changedFilesSettings,
   codeBlocks,
   codemodeSettings,

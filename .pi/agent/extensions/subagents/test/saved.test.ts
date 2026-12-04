@@ -33,7 +33,7 @@ const save = (parentFile: string, id: string, label: string, reply: string) => {
 };
 
 test("saved transcripts list newest first, skip retained runs, and replay their messages", async t => {
-  const dir = mkdtempSync(join(tmpdir(), "agents-saved-"));
+  const dir = mkdtempSync(join(tmpdir(), "subagents-saved-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const parentFile = join(dir, "parent.jsonl");
   save(parentFile, "run-a", "audit", "first");
@@ -62,7 +62,7 @@ test("saved transcripts list newest first, skip retained runs, and replay their 
 
   const view = { render: () => [], invalidate() {}, dispose() {} };
   const snapshot = readSaved(saved[0]!, view);
-  assert.equal(snapshot.title, "Agent · fix");
+  assert.equal(snapshot.title, "Subagent · fix");
   assert.equal(snapshot.live, false);
   assert.ok(snapshot.details.some(detail => detail.text === "Run ID: run-c"));
 });

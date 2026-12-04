@@ -20,7 +20,7 @@ test("elapsed time uses the registry clock, not the wall clock", () => {
       throw error;
     },
   });
-  const run = registry.start({ agent: "delegate", label: "demo", task: "Work", cwd: "/tmp", background: true });
+  const run = registry.start({ definition: "delegate", label: "demo", task: "Work", cwd: "/tmp", background: true });
   now = 6_000;
   const session = { transcript: { messages: () => [], subscribe: () => () => {}, dispose() {} } } as unknown as ChildSession;
   registry.attach(run.id, run.attempt, session, { status: "Thinking…", output: [] });

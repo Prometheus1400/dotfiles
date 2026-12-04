@@ -37,10 +37,10 @@ export const listSaved = async (sessionFile: string | undefined, retained: Reado
 };
 
 /** A finished transcript read from its file. */
-export const savedSource = (file: string, agentDir: string): TranscriptSource => {
+export const savedSource = (file: string, piAgentDir: string): TranscriptSource => {
   const manager = SessionManager.open(file);
   const messages = manager.buildSessionContext().messages;
-  const settings = SettingsManager.create(manager.getCwd(), agentDir, { projectTrusted: false });
+  const settings = SettingsManager.create(manager.getCwd(), piAgentDir, { projectTrusted: false });
   return {
     messages: () => messages,
     streaming: () => undefined,
@@ -57,12 +57,12 @@ export const savedSource = (file: string, agentDir: string): TranscriptSource =>
 };
 
 export const readSaved = (run: SavedRun, view: Pick<TranscriptView, "render" | "invalidate" | "dispose">): InspectorSnapshot => ({
-  title: `Agent · ${run.label}`,
+  title: `Subagent · ${run.label}`,
   status: "saved",
   live: false,
   output: [],
   view,
-  empty: "No agent output",
+  empty: "No subagent output",
   runtime: { startedAt: run.created.getTime(), endedAt: run.modified.getTime() },
   details: [{ text: `Run ID: ${run.id}` }, { text: `Workspace: ${run.cwd}` }, { text: `Transcript: ${tildePath(run.file)}` }],
 });

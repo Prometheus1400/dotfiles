@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseAgentSettings } from "../config.ts";
+import { parseSubagentSettings } from "../config.ts";
 import { createRunRegistry } from "../registry.ts";
 import { describeRunStatus, recentActions } from "../status.ts";
 
@@ -17,15 +17,16 @@ const setup = (maxLiveRuns = 4, maxDepth = 2, now?: () => number) => {
       throw error;
     },
   });
-  const input = { agent: "delegate", label: "Check tests", task: "Run the tests", cwd: "/tmp", background: true };
+  const input = { definition: "delegate", label: "Check tests", task: "Run the tests", cwd: "/tmp", background: true };
   return { registry, disposed, input };
 };
 const activity = { status: "Thinking…", output: [] };
 
 test("runtime and preview settings have validated defaults and overrides", () => {
-  const read = (agents: unknown) => parseAgentSettings({ agents });
+  const read = (subagents: unknown) => parseSubagentSettings({ subagents });
   assert.deepEqual(read(undefined), {
     value: {
+      blockedModels: [],
       maxDepth: 2,
       maxLiveRuns: 4,
       maxRetainedRuns: 20,
@@ -38,11 +39,13 @@ test("runtime and preview settings have validated defaults and overrides", () =>
     read({
       maxLiveRuns: 7,
       maxDepth: 3,
+      blockedModels: [{ model: "p/m", message: "Use q/n." }],
       maxRetainedRuns: 5,
       transcripts: "memory",
       activityWidget: { maxRuns: 2, outputLayout: "inline", stackedPreviewLines: 5, contextThreshold: 90 },
     }).value,
     {
+      blockedModels: [{ model: "p/m", message: "Use q/n." }],
       maxDepth: 3,
       maxLiveRuns: 7,
       maxRetainedRuns: 5,
@@ -82,10 +85,10 @@ test("reserves slots during startup and while waiting, and enforces depth and ow
   assert.equal(child.depth, 2);
   registry.attach(child.id, child.attempt, "child", activity);
   assert.throws(() => registry.start({ ...input, parentId: child.id, background: false }), /depth is 2/);
-  assert.throws(() => registry.stop(child.id), /No child agent/);
+  assert.throws(() => registry.stop(child.id), /No child subagent/);
   registry.wait(child.id, child.attempt, { id: "question", text: "Which test?", finish: () => {} });
   registry.start(input);
-  assert.throws(() => registry.start(input), /All 3 agent slots/);
+  assert.throws(() => registry.start(input), /All 3 subagent slots/);
   await registry.shutdown();
 });
 

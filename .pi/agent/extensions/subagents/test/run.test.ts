@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
 import { test } from "node:test";
-import { parseAgentSettings } from "../config.ts";
+import { parseSubagentSettings } from "../config.ts";
 import { DELEGATE } from "../definitions.ts";
-import { createAgentRuntime, type ChildSession, type Notice, type SpawnRequest } from "../run.ts";
+import { createSubagentRuntime, type ChildSession, type Notice, type SpawnRequest } from "../run.ts";
 
 const input = { task: "Check the tests", label: "test run", cwd: "/tmp" };
-const settings = parseAgentSettings({}).value;
+const settings = parseSubagentSettings({}).value;
 const setup = (prompt: (request: SpawnRequest<null>, task: string, turn: number) => Promise<string>) => {
   const notices: Notice[] = [];
   const disposals: string[] = [];
   const steers: string[] = [];
   const touched: string[] = [];
   const activity = { status: "Thinking…", output: [], model: "Mock", effort: "high" };
-  const runtime = createAgentRuntime({
+  const runtime = createSubagentRuntime({
     settings,
     definitions: new Map([[DELEGATE.name, DELEGATE]]),
     notify: notice => notices.push(notice),
@@ -71,7 +71,7 @@ test("background asks, completes, and resumes with its original session", async 
     type: "question",
     details: {
       questionId: question,
-      agentPath: "delegate · test run",
+      subagentPath: "delegate · test run",
       question: "Which test?",
       context: "One test is flaky",
     },
@@ -85,7 +85,7 @@ test("background asks, completes, and resumes with its original session", async 
       type: "answered",
       details: {
         questionId: question,
-        agentPath: "delegate · test run",
+        subagentPath: "delegate · test run",
         answer: "unit tests",
       },
     },
@@ -110,7 +110,7 @@ test("a foreground call rejects supervisor requests instead of deadlocking", asy
   const { runtime, notices } = setup(async request => request.ask("Which test?"));
   const result = await runtime.launch({ ...input, background: false }, { context: null });
   assert.equal(result.error, true);
-  assert.match(result.text, /blocked on a foreground agent/);
+  assert.match(result.text, /blocked on a foreground subagent/);
   assert.deepEqual(notices, []);
   await runtime.shutdown();
 });
@@ -141,7 +141,7 @@ test("a running child receives steering and shuts down quietly", async () => {
   assert.match(runtime.status(launch.id).text, /running \(responding\)/);
   assert.doesNotMatch(runtime.status(launch.id).text, /Check the tests/);
   assert.match(runtime.status(launch.id, true).text, /Recent output[\s\S]*Check the tests/);
-  assert.throws(() => runtime.status(launch.id!, true, "another-owner"), /No child agent run/);
+  assert.throws(() => runtime.status(launch.id!, true, "another-owner"), /No child subagent run/);
   await runtime.message(launch.id, "Focus on a single test");
   assert.deepEqual(steers, ["Focus on a single test"]);
   await runtime.shutdown();

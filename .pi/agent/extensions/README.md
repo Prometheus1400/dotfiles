@@ -25,8 +25,8 @@ Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load 
 | [dashboard](#dashboard)                     | Footer & status   | Boxed startup header                                                     |
 | [turn-summary](#turn-summary)               | Footer & status   | Per-turn token, cache, and time summary above the composer               |
 | [stock](#stock)                             | Footer & status   | `/stock` intraday chart widget                                           |
-| [work-dock](#work-dock)                     | Dock & agents     | Shared roster of live agents and processes below the composer            |
-| [agents](#agents)                           | Dock & agents     | Delegate to child agents; `/agents` browser; activity widget             |
+| [work-dock](#work-dock)                     | Dock & subagents  | Shared roster of live subagents and processes below the composer         |
+| [subagents](#subagents)                     | Dock & subagents  | Delegate to subagents; `/subagents` browser; activity widget              |
 | [md-viewer](#md-viewer)                     | Review & files    | `/md` live Markdown widget above the composer                            |
 | [review](#review)                           | Review & files    | Local web dashboard: context usage, code and Markdown review             |
 | [session-files](#session-files)             | Review & files    | `/changed` opens session-edited files; `/rewind` restores files and chat |
@@ -61,7 +61,7 @@ Also renders the working row (elapsed time, tokens, call in flight), ACP nudge e
 | View       | Shows                                                                                                                                                                                        |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Collapsed  | Compact or grouped summaries; live and persistent blocks still show                                                                                                                          |
-| Highlights | Collapsed, plus thinking and short previews of failed calls and selected successful calls (file changes, user-question answers, agent calls); successful bash and codemode calls stay folded |
+| Highlights | Collapsed, plus thinking and short previews of failed calls and selected successful calls (file changes, user-question answers, subagent calls); successful bash and codemode calls stay folded |
 | Expanded   | Every call open, with each thought in full (Pi's tools-expanded state)                                                                                                                       |
 
 Leaving Expanded through Pi's own toggle lands on Collapsed.
@@ -71,7 +71,7 @@ Leaving Expanded through Pi's own toggle lands on Collapsed.
 | Key                      | Values                                                                                                                                     | Default   | Set here  |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ | --------- | --------- |
 | `collapsedView`          | `compact`, `grouped`, `auto` (group when the compact summary would be clipped)                                                             | `compact` | `auto`    |
-| `highlights`             | `{ [tool]: boolean }`: override whether successful calls of that tool preview in Highlights, e.g. `{ "agent": false, "web_search": true }` | none      | –         |
+| `highlights`             | `{ [tool]: boolean }`: override whether successful calls of that tool preview in Highlights, e.g. `{ "subagent": false, "web_search": true }` | none      | –         |
 | `lead`                   | `icon`, `dot`, `icon+dot`, `bar`                                                                                                           | `icon`    | –         |
 | `levels`                 | `{ [tool]: level }`, see below                                                                                                             | see below | see below |
 | `skillReads`             | `true` labels `SKILL.md` reads as `skill` (display only; uses the `read` level)                                                            | `false`   | `true`    |
@@ -210,7 +210,7 @@ Several of these attach through the shared decorator host in `composer/api.ts`; 
 
 ### composer-layout
 
-`composer-layout.ts` + `composer-layout/` (`roles.ts`, `dock-spacing.ts`, `header-fill.ts`). Lays out widgets above the composer in shared slots (`dockFill`, `dockActivity`, `dockTurnSummary`, `dockQueue`) and moves Pi's live working line into that dock. A `HEADER_FILL` row (the dashboard header ends with one) expands to the screen's spare rows, so a short conversation keeps the composer at the bottom. TUI only. Patches sibling render functions; a zero-row widget under the editor is how it finds them. Used by md-viewer, agents, work-dock processes, turn-summary, and the composer queue.
+`composer-layout.ts` + `composer-layout/` (`roles.ts`, `dock-spacing.ts`, `header-fill.ts`). Lays out widgets above the composer in shared slots (`dockFill`, `dockActivity`, `dockTurnSummary`, `dockQueue`) and moves Pi's live working line into that dock. A `HEADER_FILL` row (the dashboard header ends with one) expands to the screen's spare rows, so a short conversation keeps the composer at the bottom. TUI only. Patches sibling render functions; a zero-row widget under the editor is how it finds them. Used by md-viewer, subagents, work-dock processes, turn-summary, and the composer queue.
 
 - Disable: delete `composer-layout.ts` (widgets then stack in Pi's default order). Delete `composer-layout/` only if you also remove everything that imports `roles.ts`.
 
@@ -364,18 +364,18 @@ Context % turns yellow, then red, at the `contextPercent` thresholds. When a rou
 
 <!-- /settings -->
 
-## Dock & agents
+## Dock & subagents
 
-Work Dock has two states: a collapsed one-line count below the composer, and an expanded roster. Providers are published by `agents` and work-dock's processes adapter; API in [COMPOSITION.md](COMPOSITION.md#work-dock-publish-live-rows).
+Work Dock has two states: a collapsed one-line count below the composer, and an expanded roster. Providers are published by `subagents` and work-dock's processes adapter; API in [COMPOSITION.md](COMPOSITION.md#work-dock-publish-live-rows).
 
 ### work-dock
 
-`work-dock/index.ts` (+ `config.ts`, `api.ts`, `inspector.ts`, processes adapter in `processes.ts`, `process-events.ts`, `process-inspector.ts`, `process-activity.ts`, `process-notice.ts`). Collects rows from published providers and shows counts like `2 agents · 1 process` below the composer. RPC clients get the collapsed counts only.
+`work-dock/index.ts` (+ `config.ts`, `api.ts`, `inspector.ts`, processes adapter in `processes.ts`, `process-events.ts`, `process-inspector.ts`, `process-activity.ts`, `process-notice.ts`). Collects rows from published providers and shows counts like `2 subagents · 1 process` below the composer. RPC clients get the collapsed counts only.
 
 - With the composer empty, **↓** or **←** opens the roster. Use **↑**/**↓** to select, **Enter** to inspect, and **x** to stop the selected item. You’ll see a toast if the item doesn’t support stopping. **Esc**, `Ctrl+C`, and `Ctrl+D` close the roster.
 - Inspector keys: `Tab` (or `←`/`→`) switches Output / Details, `↑`/`↓`, `PageUp`/`PageDown`, `Ctrl+U`/`Ctrl+D`, `Home`/`End` scroll (scrolling up pauses following; `End` resumes), `Ctrl+O` toggles the provider's view when offered, `Esc` goes back.
-- **Processes**: publishes live background processes from the `@aliou/pi-processes` package (in `settings.json` `packages`) to the dock, and draws a one-line-per-process activity widget (last output line) in the composer dock, on the same rail as the agents widget (`lib/rail.ts`). Talks to pi-processes over `processes:*` events, decoded in `process-events.ts`, and inspects output through the Work Dock inspector. Renders `ad-process:notification` messages as quiet notice headings (also with the adapter off, so old sessions replay). Needs `npm:@aliou/pi-processes` installed.
-- `agents` imports `work-dock/api.ts`; deleting the directory removes its dock rows too.
+- **Processes**: publishes live background processes from the `@aliou/pi-processes` package (in `settings.json` `packages`) to the dock, and draws a one-line-per-process activity widget (last output line) in the composer dock, on the same rail as the subagents widget (`lib/rail.ts`). Talks to pi-processes over `processes:*` events, decoded in `process-events.ts`, and inspects output through the Work Dock inspector. Renders `ad-process:notification` messages as quiet notice headings (also with the adapter off, so old sessions replay). Needs `npm:@aliou/pi-processes` installed.
+- `subagents` imports `work-dock/api.ts`; deleting the directory removes its dock rows too.
 - Settings: `settings.json` → `workDock` (none set here). `processes.enabled` takes effect on `/reload`:
 
 <!-- settings:workDock -->
@@ -391,41 +391,43 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 - `processes.json` (next to the extensions) is pi-processes' settings file, edited by that package's `/ps:settings`: here `widget.showStatusWidget: false` and `widget.dockDefaultState: "closed"`. Its location and format are that package's; not verified here.
 
-### agents
+### subagents
 
-`agents/index.ts` + modules (`tools.ts`, `run.ts`, `session.ts`, `registry.ts`, `status.ts`, `saved.ts`, `activity-widget.ts`, `browser.ts`, `definitions.ts`, `config.ts`, `completion-notice.ts`, `supervisor-notice.ts`, `transcript-view.ts`, `prompt.md`, tests in `test/`). Delegates work to child agent sessions and shows them in a live widget above the composer and in the Work Dock.
+`subagents/index.ts` + modules (`tools.ts`, `run.ts`, `session.ts`, `registry.ts`, `status.ts`, `saved.ts`, `activity-widget.ts`, `browser.ts`, `definitions.ts`, `config.ts`, `completion-notice.ts`, `supervisor-notice.ts`, `transcript-view.ts`, `prompt.md`, tests in `test/`). Delegates work to child subagent sessions and shows them in a live widget above the composer and in the Work Dock.
 
-- Tools registered: `agent`, `agent_message`, `agent_status`, `agent_stop`, `agent_reply`, `contact_supervisor`. Children get a subset (`contact_supervisor` for asking the parent; `agent` only while below `maxDepth`). Children have built-in `bash` but do not load or share `pi-processes`.
-- Commands: `/agents` browses runs and definitions (`←`/`→`/`Tab` switch tab, `↑`/`↓` select, `Enter` opens a run, `Esc` closes). Below the retained runs it lists transcripts saved by this session's earlier runs, which open read-only.
-- Definitions: Markdown files with front matter (`name`, `description`, optional `model`, `thinking`, `deny`) in `~/.pi/agent/agents/` and, in trusted projects, `<repo>/.pi/agents/`. A built-in `delegate` agent always exists. Duplicate names within one scope are dropped with a warning.
-- Settings: `settings.json` → `agents`:
+- Tools registered: `subagent`, `subagent_message`, `subagent_status`, `subagent_stop`, `subagent_reply`, `contact_supervisor`. Children get a subset (`contact_supervisor` for asking the parent; `subagent` only while below `maxDepth`). Children have built-in `bash` but do not load or share `pi-processes`.
+- Commands: `/subagents` browses runs and definitions (`←`/`→`/`Tab` switch tab, `↑`/`↓` select, `Enter` opens a run, `Esc` closes). Below the retained runs it lists transcripts saved by this session's earlier runs, which open read-only.
+- Definitions: Markdown files with front matter (`name`, `description`, optional `model`, `thinking`, `deny`) in `~/.pi/agent/subagents/` and, in trusted projects, `<repo>/.pi/subagents/`. A built-in `delegate` subagent always exists. Duplicate names within one scope are dropped with a warning.
+- Settings: `settings.json` → `subagents`:
 
-<!-- settings:agents -->
+<!-- settings:subagents -->
 
 | Key                                  | Default     | Set here | What it does                                                                                                                                     |
 | ------------------------------------ | ----------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `defaultModel`                       | unset       | –        | Model for agents whose request and definition name none (`provider/model` or a unique model ID); the parent's model when unset                   |
-| `maxDepth`                           | `2`         | –        | Deepest nesting of agents; the main session is depth 0                                                                                           |
+| `defaultModel`                       | unset       | –        | Model for subagents whose request and definition name none (`provider/model` or a unique model ID); the parent's model when unset                |
+| `blockedModels`                      | `[]`        | –        | Models subagents may not run on; a launch naming one, or inheriting one from the parent, fails with the entry's message                          |
+| `maxDepth`                           | `2`         | –        | Deepest nesting of subagents; the main session is depth 0                                                                                        |
 | `maxLiveRuns`                        | `4`         | –        | Live runs across the session, including waiting and nested runs                                                                                  |
 | `maxRetainedRuns`                    | `20`        | –        | Finished runs kept for inspection and follow-up messages; older ones are dropped                                                                 |
 | `transcripts`                        | `"persist"` | –        | Where child sessions live: persisted beside the parent session's file, or in memory only (always in memory when the parent session is not saved) |
 | `activityWidget.maxRuns`             | `3`         | –        | Most runs listed in the activity widget                                                                                                          |
-| `activityWidget.outputLayout`        | `"off"`     | –        | Where live output from running agents appears in the widget: stacked previews under each run, one inline line, or off                            |
+| `activityWidget.outputLayout`        | `"off"`     | –        | Where live output from running subagents appears in the widget: stacked previews under each run, one inline line, or off                         |
 | `activityWidget.stackedPreviewLines` | `3`         | –        | Preview rows per run in the stacked layout                                                                                                       |
 | `activityWidget.contextThreshold`    | `70`        | –        | Context use, in percent, at which a run's row shows it                                                                                           |
 
 <!-- /settings -->
 
-- Transcript: completion (`agents-complete`) and supervisor question/answer rows are custom messages/entries rendered as quiet notices by `completion-notice.ts` and `supervisor-notice.ts`. Child transcripts are separate and inspected with `/agents` or the dock.
-- Settings are read when a session starts, so after editing `agents` in `settings.json` (for example `defaultModel`), run `/reload` before launching agents.
-- Child transcripts: with `transcripts: "persist"`, each child session is saved as `<parent session file without .jsonl>.agents/<timestamp>_<run id>.jsonl`, named after the run's label and pointing back at the parent. `/resume` does not list them. They hold every message with its usage, stop reason, and errors, so a slow or failed run can be examined after it ends. A parent started without a session file keeps its children in memory.
-- Activity widget rows: agent, model, label, output tokens, context use once it reaches `activityWidget.contextThreshold`, elapsed time, and status. Narrow rows drop effort, model, tokens, context, and the agent name in that order; elapsed time goes last because it is what shows a run is stuck. Waiting runs keep ticking each second.
-- Usage: each run tracks turns, context use (`getContextUsage`), compactions, and provider retries. The inspector status line and `agent_status` show them as `ctx 41% of 256K · compacted 1× · 2 retries`.
+- Transcript: completion (`subagents-complete`) and supervisor question/answer rows are custom messages/entries rendered as quiet notices by `completion-notice.ts` and `supervisor-notice.ts`. Child transcripts are separate and inspected with `/subagents` or the dock.
+- Settings are read when a session starts, so after editing `subagents` in `settings.json` (for example `defaultModel`), run `/reload` before launching subagents.
+- Child transcripts: with `transcripts: "persist"`, each child session is saved as `<parent session file without .jsonl>.subagents/<timestamp>_<run id>.jsonl`, named after the run's label and pointing back at the parent. `/resume` does not list them. They hold every message with its usage, stop reason, and errors, so a slow or failed run can be examined after it ends. A parent started without a session file keeps its children in memory.
+- Activity widget rows: subagent, model, label, output tokens, context use once it reaches `activityWidget.contextThreshold`, elapsed time, and status. Narrow rows drop effort, model, tokens, context, and the subagent name in that order; elapsed time goes last because it is what shows a run is stuck. Waiting runs keep ticking each second.
+- Usage: each run tracks turns, context use (`getContextUsage`), compactions, and provider retries. The inspector status line and `subagent_status` show them as `ctx 41% of 256K · compacted 1× · 2 retries`.
 - Compaction: children use Pi's built-in auto-compaction. They load no user extensions, so the parent's context-management tools and hooks do not apply to them.
-- Results: the parent receives the child's final message followed by one stats line, e.g. `[Claude Sonnet 5.5 · 14 turns · 3m 12s · ctx 41% of 256K · transcript: ~/.pi/agent/sessions/…/x.jsonl]`. A failed or stopped run also returns the latest reply it had written. `agent_status` with `includeActions` lists the run's latest tool calls, one line each with ✓, ✗, or … for still running.
-- A run that shows `Thinking…` for minutes with no new output is waiting on the model. `agent_status` with `includeOutput` shows its latest output and `includeActions` its latest tool calls; steer it with `agent_message` or stop it with `agent_stop`.
+- Results: the parent receives the child's final message followed by one stats line, e.g. `[Claude Sonnet 5.5 · 14 turns · 3m 12s · ctx 41% of 256K · transcript: ~/.pi/agent/sessions/…/x.jsonl]`. A failed or stopped run also returns the latest reply it had written. `subagent_status` with `includeActions` lists the run's latest tool calls, one line each with ✓, ✗, or … for still running.
+- A run that shows `Thinking…` for minutes with no new output is waiting on the model. `subagent_status` with `includeOutput` shows its latest output and `includeActions` its latest tool calls; steer it with `subagent_message` or stop it with `subagent_stop`.
 - `thinking` has no effect on models whose `models.json` entry sets `compat.supportsReasoningEffort: false`.
-- Needs `work-dock/api.ts` and `quiet-transcript/api.ts`. Disable by deleting `agents/`.
+- Needs `work-dock/api.ts` and `quiet-transcript/api.ts`. Disable by deleting `subagents/`.
+- Migrating from `agents`: close Pi and back up your Pi config and sessions. From the dotfiles root, run `node .pi/scripts/migrate-subagents.mjs --dry-run` to preview, then run it without `--dry-run` to move definitions and transcripts and update settings and saved entries. Add `--project <repo>` for each repo with `.pi/agents/` or project-level settings. If both old and new paths exist, the script reports the conflict without overwriting either.
 
 ## Review & files
 
@@ -613,6 +615,6 @@ Set either flag to `true` to leave that startup check enabled.
 
 Package in `settings.json` `packages`; provides the `compress` / `decompress` tools and context nudges. It cancels Pi's own compaction (`session_before_compact`), so a failed request has no automatic recovery.
 
-`settings.json` pins `npm:billion-context-pi@0.1.83-pr.692.512` because release 0.1.83 drops the `timestamp` of `custom_message` entries (process notifications, agent-complete messages) when it rebuilds the context. Pi's `estimateContextTokens` skips the last real usage count when a message has no timestamp, and estimates the rest by characters. The estimate then grows past the real size, `clampMaxTokensToContext` leaves the model a 16-token output budget, and the reply stops with `stopReason: "length"`. Pi then removes that reply, and the footer re-counts the whole raw session (several hundred percent). The session stays unusable because ACP cancels compaction.
+`settings.json` pins `npm:billion-context-pi@0.1.83-pr.692.512` because release 0.1.83 drops the `timestamp` of `custom_message` entries (process notifications, subagent-complete messages) when it rebuilds the context. Pi's `estimateContextTokens` skips the last real usage count when a message has no timestamp, and estimates the rest by characters. The estimate then grows past the real size, `clampMaxTokensToContext` leaves the model a 16-token output budget, and the reply stops with `stopReason: "length"`. Pi then removes that reply, and the footer re-counts the whole raw session (several hundred percent). The session stays unusable because ACP cancels compaction.
 
 The fix is in [ranxianglei/billion-context-pi#692](https://github.com/ranxianglei/billion-context-pi/pull/692) (issue #691), which is not merged yet. The pinned build is that PR's preview. Switch back to `npm:billion-context-pi` once a release includes it.

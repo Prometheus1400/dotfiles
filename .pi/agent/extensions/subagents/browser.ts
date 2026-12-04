@@ -38,7 +38,14 @@ export const readRun = (
   const runs = source.snapshot();
   const run = runs.find(entry => entry.id === id);
   if (!run)
-    return { title: "Agent", status: "no longer retained", live: false, output: [], details: [], empty: "This run is no longer retained" };
+    return {
+      title: "Subagent",
+      status: "no longer retained",
+      live: false,
+      output: [],
+      details: [],
+      empty: "This run is no longer retained",
+    };
   const parent = runs.find(({ id }) => id === run.parentId);
   const activity = "activity" in run ? run.activity : undefined;
   const view = "session" in run ? transcript(run.session) : undefined;
@@ -54,7 +61,7 @@ export const readRun = (
     if (run.state === "failed") output.push({ label: "Error", text: run.error, tone: "error", separate: true });
   }
   return {
-    title: `Agent · ${run.label}`,
+    title: `Subagent · ${run.label}`,
     status: [runStatus(run), usageSummary(activity)].filter(Boolean).join(" · "),
     live: isLive(run),
     output,
@@ -67,10 +74,10 @@ export const readRun = (
           : run.state === "done"
             ? "success"
             : undefined,
-    empty: isLive(run) ? "Waiting for agent output…" : "No agent output",
+    empty: isLive(run) ? "Waiting for subagent output…" : "No subagent output",
     runtime: { startedAt: run.startedAt, endedAt: isLive(run) ? undefined : run.stateSince },
     details: [
-      { text: `Definition: ${run.agent}` },
+      { text: `Definition: ${run.definition}` },
       ...(activity?.model ? [{ text: `Model: ${activity.model}${activity.effort ? ` · ${activity.effort}` : ""}` }] : []),
       ...(parent ? [{ text: `Parent: ${parent.label}` }] : []),
       { text: `Run ID: ${run.id}` },
@@ -103,11 +110,11 @@ const runReader = (source: RunSource, id: string) => {
 };
 
 /** Reads a saved run for an inspector, replaying its transcript file once. */
-const savedReader = (run: SavedRun, agentDir: string, quiet: RunSource["quiet"]) => {
+const savedReader = (run: SavedRun, piAgentDir: string, quiet: RunSource["quiet"]) => {
   let view: TranscriptView | undefined;
   return {
     read: (tui: TUI) => {
-      view ??= createTranscriptView(savedSource(run.file, agentDir), tui, { quiet: quiet(), changed: () => tui.requestRender() });
+      view ??= createTranscriptView(savedSource(run.file, piAgentDir), tui, { quiet: quiet(), changed: () => tui.requestRender() });
       return readSaved(run, view);
     },
     dispose() {
@@ -117,7 +124,7 @@ const savedReader = (run: SavedRun, agentDir: string, quiet: RunSource["quiet"])
   };
 };
 
-export const inspectAgent = (ctx: ExtensionContext, source: RunSource, id: string) => {
+export const inspectSubagent = (ctx: ExtensionContext, source: RunSource, id: string) => {
   if (ctx.mode !== "tui") return;
   const reader = runReader(source, id);
   return openInspector(ctx, {
@@ -133,13 +140,13 @@ export const inspectAgent = (ctx: ExtensionContext, source: RunSource, id: strin
   });
 };
 
-export const browseAgents = async (
+export const browseSubagents = async (
   ctx: ExtensionContext,
   source: RunSource & {
     definitions: ReadonlyMap<string, Definition>;
     /** Transcripts saved by earlier runs of this session that the registry no longer holds. */
     saved: readonly SavedRun[];
-    agentDir: string;
+    piAgentDir: string;
   },
 ) => {
   if (!ctx.hasUI) return;
@@ -147,7 +154,7 @@ export const browseAgents = async (
   if (ctx.mode !== "tui") {
     ctx.ui.notify(
       [
-        ...source.snapshot().map(run => `${singleLine(run.label)} · ${run.agent} · ${runStatus(run)}`),
+        ...source.snapshot().map(run => `${singleLine(run.label)} · ${run.definition} · ${runStatus(run)}`),
         ...source.saved.map(savedLabel),
         ...[...source.definitions.values()].map(def => `${def.name} · ${singleLine(def.description)}`),
       ].join("\n"),
@@ -157,7 +164,7 @@ export const browseAgents = async (
   let off: (() => void) | undefined;
   try {
     await ctx.ui.custom<void>((tui, theme, _keys, done) => {
-      let tab: "runs" | "agents" = "runs";
+      let tab: "runs" | "definitions" = "runs";
       let inspector: ReturnType<typeof createInspector> | undefined;
       let selected = 0;
       off = source.subscribe(() => (inspector ? inspector.refresh() : tui.requestRender()));
@@ -174,7 +181,7 @@ export const browseAgents = async (
           if (isKeyRelease(data)) return;
           if (matchesKey(data, "escape")) return done(undefined);
           if (matchesKey(data, "left") || matchesKey(data, "right") || matchesKey(data, "tab")) {
-            tab = tab === "runs" ? "agents" : "runs";
+            tab = tab === "runs" ? "definitions" : "runs";
             selected = 0;
           } else if (matchesKey(data, "up")) selected--;
           else if (matchesKey(data, "down")) selected++;
@@ -182,7 +189,7 @@ export const browseAgents = async (
             const runs = source.snapshot();
             const id = runs[selected]?.id;
             const saved = id ? undefined : source.saved[selected - runs.length];
-            const reader = id ? runReader(source, id) : saved ? savedReader(saved, source.agentDir, source.quiet) : undefined;
+            const reader = id ? runReader(source, id) : saved ? savedReader(saved, source.piAgentDir, source.quiet) : undefined;
             if (reader)
               inspector = createInspector({
                 read: () => reader.read(tui),
@@ -205,17 +212,19 @@ export const browseAgents = async (
           const dim = (text: string) => theme.fg("dim", text);
           const labels =
             tab === "runs"
-              ? [...runs.map(run => `${singleLine(run.label)} · ${runStatus(run)} · ${run.agent}`), ...source.saved.map(savedLabel)]
+              ? [...runs.map(run => `${singleLine(run.label)} · ${runStatus(run)} · ${run.definition}`), ...source.saved.map(savedLabel)]
               : definitions.map(def => `${def.name} · ${singleLine(def.description)}`);
           selected = Math.max(0, Math.min(selected, labels.length - 1));
           const limit = Math.max(1, height - 4);
           const start = Math.max(0, Math.min(labels.length - limit, selected - Math.floor(limit / 2)));
-          const choice = tab === "agents" ? definitions[selected] : undefined;
+          const choice = tab === "definitions" ? definitions[selected] : undefined;
           const parent = tab === "runs" ? runs.find(({ id }) => id === runs[selected]?.parentId) : undefined;
           const title =
-            theme.fg("accent", "/agents") +
+            theme.fg("accent", "/subagents") +
             dim(" · ") +
-            (tab === "runs" ? theme.fg("accent", "[Runs]") + "  " + dim("Agents") : dim("Runs") + "  " + theme.fg("accent", "[Agents]"));
+            (tab === "runs"
+              ? theme.fg("accent", "[Runs]") + "  " + dim("Subagents")
+              : dim("Runs") + "  " + theme.fg("accent", "[Subagents]"));
           const rows = labels
             .slice(start, start + limit)
             .map((text, index) => (index + start === selected ? theme.fg("accent", "› " + text) : "  " + text));

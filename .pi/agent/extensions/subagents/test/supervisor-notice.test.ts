@@ -13,7 +13,7 @@ import {
 
 const question = {
   questionId: "e171e6ab-afd4-4b13-9ab7-f089f4f79510",
-  agentPath: "delegate · 見直し",
+  subagentPath: "delegate · 見直し",
   question: "Which tests should I run?\nThe full suite is slow.",
   context: "One test is **flaky**.",
 };
@@ -37,14 +37,14 @@ test("structured and replayed questions show a compact preview and expand for co
     const notice = message(details);
     const collapsed = renderSupervisorQuestion(notice, options(false), theme);
     assert.deepEqual(collapsed?.render(100), [
-      " ▸ agent · question · delegate · 見直し",
+      " ▸ subagent · question · delegate · 見直し",
       " ╰ Which tests should I run? The full suite is slow.",
     ]);
     const expanded = renderSupervisorQuestion(notice, options(true), theme);
     const rows = expanded?.render(100).map(plain) ?? [];
     assert.match(rows.join("\n"), new RegExp(question.questionId));
     assert.match(rows.join("\n"), /Context: One test is flaky\./);
-    assert.match(rows.join("\n"), /Answer using agent_reply/);
+    assert.match(rows.join("\n"), /Answer using subagent_reply/);
     assert.equal(notice.content, content);
     for (const component of [collapsed, expanded]) {
       assert.ok(component?.render(17).every(line => visibleWidth(line) <= 17));
@@ -59,11 +59,15 @@ test("answer receipt shows what was delivered and shares the expanded question I
     id: "receipt",
     parentId: null,
     timestamp: "2026-01-01T00:00:00Z",
-    data: { questionId: question.questionId, agentPath: question.agentPath, answer: "Run unit tests.\n\nSkip the **full suite**.\x1b[31m" },
+    data: {
+      questionId: question.questionId,
+      subagentPath: question.subagentPath,
+      answer: "Run unit tests.\n\nSkip the **full suite**.\x1b[31m",
+    },
   };
   const collapsed = renderSupervisorAnswer(entry, options(false), theme);
   const expanded = renderSupervisorAnswer(entry, options(true), theme);
-  assert.equal(collapsed?.render(44)[0], " ▸ agent · answered · delegate · 見直し");
+  assert.equal(collapsed?.render(44)[0], " ▸ subagent · answered · delegate · 見直し");
   assert.match(collapsed?.render(44)[1] ?? "", /^ ╰ Run unit tests\./);
   assert.doesNotMatch(collapsed?.render(100).join("\n") ?? "", /\x1b|Question ID/);
   const rows = expanded?.render(80).map(plain).join("\n") ?? "";

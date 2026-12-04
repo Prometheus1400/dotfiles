@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AgentSettings } from "./config.ts";
+import type { SubagentSettings } from "./config.ts";
 import type { Definition, Denials, Thinking } from "./definitions.ts";
 import { createRunRegistry, isLive, type Activity, type Attempt, type Outcome, type RunInfo } from "./registry.ts";
 import { describeRunStatus, resultStats, withPartial } from "./status.ts";
@@ -22,7 +22,7 @@ export type Launch = {
   task: string;
   label: string;
   cwd: string;
-  agent?: string;
+  definition?: string;
   model?: string;
   thinking?: Thinking;
   background?: boolean;
@@ -50,8 +50,8 @@ const required = (value: string, field: string) => {
   return value;
 };
 
-export const createAgentRuntime = <Context>(options: {
-  settings: AgentSettings;
+export const createSubagentRuntime = <Context>(options: {
+  settings: SubagentSettings;
   definitions: ReadonlyMap<string, Definition>;
   spawn(request: SpawnRequest<Context>): Promise<ChildSession>;
   notify(notice: Notice): void;
@@ -75,17 +75,17 @@ export const createAgentRuntime = <Context>(options: {
   };
   const chain = (run: RunInfo): string => {
     const parent = run.parentId ? registry.get(run.parentId) : undefined;
-    const label = `${run.agent} · ${run.label}`;
+    const label = `${run.definition} · ${run.label}`;
     return parent ? `${chain(parent)} → ${label}` : label;
   };
   const ask = (id: string, text: string, context?: string, signal?: AbortSignal): Promise<string> => {
-    if (closed || signal?.aborted) throw new Error("Agent is stopping");
-    if (rootForeground) throw new Error("The root is blocked on a foreground agent. Use a background run to ask the supervisor.");
+    if (closed || signal?.aborted) throw new Error("Subagent is stopping");
+    if (rootForeground) throw new Error("The root is blocked on a foreground subagent. Use a background run to ask the supervisor.");
     const run = registry.get(id);
-    if (run?.state !== "running") throw new Error("Agent is not running or already has a question");
+    if (run?.state !== "running") throw new Error("Subagent is not running or already has a question");
     required(text, "question");
     const questionId = randomUUID();
-    const agentPath = chain(run);
+    const subagentPath = chain(run);
     return new Promise((resolve, reject) => {
       const cancel = () => {
         registry.reply(questionId);
@@ -95,14 +95,14 @@ export const createAgentRuntime = <Context>(options: {
         if (answer === undefined) reject(new Error("Supervisor question cancelled"));
         else {
           resolve(answer);
-          announce({ type: "answered", details: { questionId, agentPath, answer } });
+          announce({ type: "answered", details: { questionId, subagentPath, answer } });
         }
       };
       registry.wait(id, run.attempt, { id: questionId, text, context, finish });
       signal?.addEventListener("abort", cancel, { once: true });
       if (signal?.aborted) cancel();
       if (registry.get(id)?.state === "waiting") {
-        announce({ type: "question", details: { questionId, agentPath, question: text, context } });
+        announce({ type: "question", details: { questionId, subagentPath, question: text, context } });
       }
     });
   };
@@ -126,7 +126,7 @@ export const createAgentRuntime = <Context>(options: {
       let session: ChildSession | undefined;
       try {
         session = registry.live(run.id, run.attempt) ? await getSession() : undefined;
-        if (!session || !registry.live(run.id, run.attempt)) return { text: "Agent stopped", id: run.id, error: true };
+        if (!session || !registry.live(run.id, run.attempt)) return { text: "Subagent stopped", id: run.id, error: true };
         const result = await session.prompt(task, activity => registry.update(run.id, run.attempt, activity));
         outcome = { state: "done", result };
       } catch (error) {
@@ -136,14 +136,18 @@ export const createAgentRuntime = <Context>(options: {
       const partial = outcome.state === "failed" ? session?.lastReply() : undefined;
       const transcriptFile = session?.transcriptFile;
       if (!registry.complete(run.id, run.attempt, outcome))
-        return { text: withPartial("Agent stopped", session?.lastReply()), id: run.id, error: true };
+        return { text: withPartial("Subagent stopped", session?.lastReply()), id: run.id, error: true };
       const body = outcome.state === "done" ? outcome.result : withPartial(outcome.error, partial);
       const stats = resultStats(registry.get(run.id), transcriptFile);
       const text = stats ? `${body}\n\n${stats}` : body;
       if (run.background) {
         const finished = registry.get(run.id);
         const model = finished && "activity" in finished ? finished.activity?.model : undefined;
-        announce({ type: "complete", content: `Agent ${outcome.state}: ${chain(run)}\nRun ID: ${run.id}\n\n${text}`, details: { model } });
+        announce({
+          type: "complete",
+          content: `Subagent ${outcome.state}: ${chain(run)}\nRun ID: ${run.id}\n\n${text}`,
+          details: { model },
+        });
       }
       return { text, id: run.id, error: outcome.state === "failed" };
     })().finally(() => {
@@ -161,13 +165,13 @@ export const createAgentRuntime = <Context>(options: {
       owner: { context: Context; parentId?: string; deny?: Denials },
       signal?: AbortSignal,
     ): ToolResponse | Promise<ToolResponse> {
-      const agent = input.agent ?? "delegate";
-      const definition = options.definitions.get(agent);
-      if (!definition) throw new Error(`Unknown agent ${JSON.stringify(agent)}`);
+      const definitionName = input.definition ?? "delegate";
+      const definition = options.definitions.get(definitionName);
+      if (!definition) throw new Error(`Unknown subagent ${JSON.stringify(definitionName)}`);
       const task = required(input.task, "task");
       const label = required(input.label, "label").trim();
       const background = input.background ?? owner.parentId === undefined;
-      const run = registry.start({ task, label, agent, cwd: input.cwd, parentId: owner.parentId, background });
+      const run = registry.start({ task, label, definition: definitionName, cwd: input.cwd, parentId: owner.parentId, background });
       const work = execute(
         run,
         async () => {
@@ -195,7 +199,7 @@ export const createAgentRuntime = <Context>(options: {
         await previous.session.steer(message);
         return { text: `Steered ${previous.label}`, id };
       }
-      if (previous.state === "waiting") throw new Error("Agent is waiting for agent_reply");
+      if (previous.state === "waiting") throw new Error("Subagent is waiting for subagent_reply");
       const run = registry.resume(id, parentId);
       const work = execute(run, async () => run.session, message, signal);
       return run.background ? { text: `Resumed ${run.label}\nRun ID: ${id}`, id } : work;
@@ -207,7 +211,7 @@ export const createAgentRuntime = <Context>(options: {
     },
     stop(id: string, parentId?: string): ToolResponse {
       const run = registry.own(id, parentId);
-      if (!isLive(run) || !registry.stop(id, parentId)) throw new Error("Agent is not active");
+      if (!isLive(run) || !registry.stop(id, parentId)) throw new Error("Subagent is not active");
       return { text: `Stopped ${run.label}`, id };
     },
     reply(questionId: string, answer: string): ToolResponse {
@@ -222,4 +226,4 @@ export const createAgentRuntime = <Context>(options: {
     },
   };
 };
-export type AgentRuntime<Context> = ReturnType<typeof createAgentRuntime<Context>>;
+export type SubagentRuntime<Context> = ReturnType<typeof createSubagentRuntime<Context>>;

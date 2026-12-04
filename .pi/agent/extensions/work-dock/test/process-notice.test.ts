@@ -28,7 +28,7 @@ const render = (overrides: Partial<ProcessNotification> = {}, expanded = false, 
     theme,
   )?.render(width);
 
-test("process completion uses the agent heading pattern in both expansion states", () => {
+test("process completion uses the subagent heading pattern in both expansion states", () => {
   assert.deepEqual(render(), [" ▸ process · done · dev server · 12s"]);
   assert.deepEqual(render({}, true), [
     " ▾ process · done · dev server · 12s",

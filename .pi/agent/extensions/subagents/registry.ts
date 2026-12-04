@@ -6,7 +6,7 @@ export type RunInfo = {
   parentId?: RunId;
   depth: number;
   background: boolean;
-  agent: string;
+  definition: string;
   label: string;
   task: string;
   cwd: string;
@@ -52,7 +52,7 @@ const info = ({
   parentId,
   depth,
   background,
-  agent,
+  definition,
   label,
   task,
   cwd,
@@ -64,7 +64,7 @@ const info = ({
   parentId,
   depth,
   background,
-  agent,
+  definition,
   label,
   task,
   cwd,
@@ -110,9 +110,9 @@ export const createRunRegistry = <Session>({
     void closing.then(() => closings.delete(closing));
   };
   const requireSlot = () => {
-    if (closed) throw new Error("The agent registry is closed");
+    if (closed) throw new Error("The subagent registry is closed");
     if (Array.from(runs.values()).filter(isLive).length >= maxLiveRuns) {
-      throw new Error(`All ${maxLiveRuns} agent slots are occupied`);
+      throw new Error(`All ${maxLiveRuns} subagent slots are occupied`);
     }
   };
   const live = (id: string, attempt: Attempt): LiveRun<Session> | undefined => {
@@ -121,7 +121,7 @@ export const createRunRegistry = <Session>({
   };
   const requireOwned = (id: string, parentId?: RunId) => {
     const run = runs.get(id);
-    if (!run || run.parentId !== parentId) throw new Error(`No child agent run with id ${id}`);
+    if (!run || run.parentId !== parentId) throw new Error(`No child subagent run with id ${id}`);
     return run;
   };
   const rememberFinished = (id: string) => {
@@ -163,11 +163,11 @@ export const createRunRegistry = <Session>({
       requireSlot();
       const parent = input.parentId !== undefined ? runs.get(input.parentId) : undefined;
       if (input.parentId !== undefined && (!parent || parent.state !== "running")) {
-        throw new Error("Only a running agent can start a child");
+        throw new Error("Only a running subagent can start a child");
       }
       const depth = (parent?.depth ?? 0) + 1;
-      if (depth > maxDepth) throw new Error(`Maximum agent depth is ${maxDepth}`);
-      if (parent && input.background) throw new Error("Nested agents must run in the foreground");
+      if (depth > maxDepth) throw new Error(`Maximum subagent depth is ${maxDepth}`);
+      if (parent && input.background) throw new Error("Nested subagents must run in the foreground");
       const startedAt = now();
       const run = {
         ...input,
@@ -200,7 +200,7 @@ export const createRunRegistry = <Session>({
     },
     wait(id: string, attempt: Attempt, question: Question) {
       const run = live(id, attempt);
-      if (run?.state !== "running") throw new Error("Agent is not running or already has a question");
+      if (run?.state !== "running") throw new Error("Subagent is not running or already has a question");
       const stateSince = now();
       runs.set(id, { ...run, state: "waiting", stateSince, lastActivityAt: stateSince, question });
       emit();
@@ -226,7 +226,7 @@ export const createRunRegistry = <Session>({
       if (outcome.state === "done" && "session" in run) {
         runs.set(id, { ...info(run), ...outcome, stateSince, session: run.session, activity: run.activity });
       } else {
-        const error = outcome.state === "failed" ? outcome.error : "Agent session was not initialized";
+        const error = outcome.state === "failed" ? outcome.error : "Subagent session was not initialized";
         const activity = "activity" in run ? run.activity : undefined;
         runs.set(id, { ...info(run), state: "failed", stateSince, error, activity });
         if ("session" in run) close(run.session);

@@ -13,7 +13,7 @@ import { createChild, transcriptDir } from "../session.ts";
 import { createTranscriptView } from "../transcript-view.ts";
 
 const fixture = (t: { after(fn: () => void): void }) => {
-  const dir = mkdtempSync(join(tmpdir(), "pi-agents-test-"));
+  const dir = mkdtempSync(join(tmpdir(), "pi-subagents-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const write = (path: string, text: string) => {
     const dest = join(dir, path);
@@ -23,36 +23,38 @@ const fixture = (t: { after(fn: () => void): void }) => {
   return { dir, write };
 };
 
-test("agent definitions use trusted project precedence and report invalid files", t => {
+test("subagent definitions use trusted project precedence and report invalid files", t => {
   const { dir, write } = fixture(t);
   const home = join(dir, "agent");
   const project = join(dir, "project");
-  write("agent/agents/reviewer.md", "---\nname: reviewer\ndescription: User reviewer\n---\nUser instructions");
+  write("agent/subagents/reviewer.md", "---\nname: reviewer\ndescription: User reviewer\n---\nUser instructions");
   write(
-    "project/.pi/agents/nested/reviewer.md",
-    "---\nname: reviewer\ndescription: Project reviewer\nthinking: high\ndeny:\n  mcp: [private]\n---\nProject instructions",
+    "project/.pi/subagents/nested/reviewer.md",
+    "---\nname: reviewer\ndescription: Project reviewer\nthinking: high\ndeny:\n  mcp: [private]\n  tools: [agent, subagent, agent_message, read]\n---\nProject instructions",
   );
-  write("project/.pi/agents/bad.md", "---\nname: bad\ndescription: Invalid denial\ndeny:\n  tools: [read*]\n---\nBad");
-  for (const suffix of [1, 2]) write(`project/.pi/agents/dup-${suffix}.md`, `---\nname: duplicate\ndescription: Duplicate ${suffix}\n---`);
+  write("project/.pi/subagents/bad.md", "---\nname: bad\ndescription: Invalid denial\ndeny:\n  tools: [read*]\n---\nBad");
+  for (const suffix of [1, 2])
+    write(`project/.pi/subagents/dup-${suffix}.md`, `---\nname: duplicate\ndescription: Duplicate ${suffix}\n---`);
   assert.equal(loadDefinitions(home).definitions.get("reviewer")?.prompt, "User instructions");
   const loaded = loadDefinitions(home, project);
   assert.equal(loaded.definitions.get("reviewer")?.thinking, "high");
   assert.deepEqual(loaded.definitions.get("reviewer")?.deny.mcp, ["private"]);
+  assert.deepEqual(loaded.definitions.get("reviewer")?.deny.tools, ["subagent", "subagent_message", "read"]);
   assert.equal(loaded.definitions.get("reviewer")?.prompt, "Project instructions");
   assert.equal(loaded.definitions.has("duplicate"), false);
   assert.match(loaded.errors.join("\n"), /bad\.md: deny\.tools requires exact tool names/);
-  assert.match(loaded.errors.join("\n"), /duplicate agent duplicate/);
+  assert.match(loaded.errors.join("\n"), /duplicate subagent duplicate/);
 });
 
 test("SDK child isolates extensions and enforces inherited denials after MCP connects", { timeout: 12_000 }, async t => {
   const { dir, write } = fixture(t);
-  const agentDir = join(dir, "agent");
+  const piAgentDir = join(dir, "agent");
   const cwd = join(dir, "project");
   write("agent/extensions/not-loaded.ts", 'throw new Error("global extension must not load")');
   write("project/.pi/extensions/not-loaded.ts", 'throw new Error("project extension must not load")');
   write("project/.pi/skills/allowed/SKILL.md", "---\nname: allowed\ndescription: Allowed test skill\n---\nAllowed skill");
   write("project/.pi/skills/blocked/SKILL.md", "---\nname: blocked\ndescription: Blocked test skill\n---\nBlocked skill");
-  const faux = createFauxCore({ provider: "agents-test", models: [{ id: "fake", name: "Mock", reasoning: true }] });
+  const faux = createFauxCore({ provider: "subagents-test", models: [{ id: "fake", name: "Mock", reasoning: true }] });
   const model = faux.getModel();
   const connect: string[] = [];
   const called: string[] = [];
@@ -132,10 +134,10 @@ test("SDK child isolates extensions and enforces inherited denials after MCP con
         thinkingLevel: "high",
         sessionManager: { getSessionFile: () => undefined },
       },
-      run: { id: "test", cwd, label: "hidden label", agent: "delegate", depth: 1, background: true, task: "Try tools" },
+      run: { id: "test", cwd, label: "hidden label", definition: "delegate", depth: 1, background: true, task: "Try tools" },
       definition: {
         ...DELEGATE,
-        prompt: "Selected agent instructions",
+        prompt: "Selected subagent instructions",
         deny: { tools: ["mcp__mock__script_block"], mcp: [], skills: ["blocked"] },
       },
       inherited: { tools: ["write", "mcp__mock__direct_block"], mcp: ["blocked-server"], skills: [] },
@@ -143,7 +145,7 @@ test("SDK child isolates extensions and enforces inherited denials after MCP con
       ask: async () => "answer",
     },
     {
-      agentDir,
+      piAgentDir,
       controls: () => pi => {
         api = pi;
         pi.registerProvider(model.provider, {
@@ -169,7 +171,7 @@ test("SDK child isolates extensions and enforces inherited denials after MCP con
     assert.deepEqual(called, ["ping"]);
     assert.ok(all.includes("mcp__mock__ping") && declared.includes("codemode"));
     assert.ok(![...all, ...declared].some(name => ["write", "mcp__mock__direct_block", "mcp__mock__script_block"].includes(name)));
-    assert.match(prompt, /Selected agent instructions/);
+    assert.match(prompt, /Selected subagent instructions/);
     assert.match(prompt, /Allowed test skill/);
     assert.doesNotMatch(prompt, /Blocked test skill|hidden label/);
     initTheme("dark");
@@ -191,7 +193,7 @@ test(
   async t => {
     const { dir } = fixture(t);
     const parentFile = join(dir, "sessions", "parent.jsonl");
-    const faux = createFauxCore({ provider: "agents-bash-test", models: [{ id: "fake", name: "Mock" }] });
+    const faux = createFauxCore({ provider: "subagents-bash-test", models: [{ id: "fake", name: "Mock" }] });
     const model = faux.getModel();
     faux.setResponses([
       fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 0.2; printf 'bash fixture output\\n'" })]),
@@ -207,13 +209,13 @@ test(
           thinkingLevel: "off",
           sessionManager: { getSessionFile: () => parentFile },
         },
-        run: { id: "test", cwd: dir, label: "bash fixture", agent: "delegate", depth: 1, background: true, task: "Run the fixture" },
+        run: { id: "test", cwd: dir, label: "bash fixture", definition: "delegate", depth: 1, background: true, task: "Run the fixture" },
         definition: DELEGATE,
         signal: new AbortController().signal,
         ask: async () => "answer",
       },
       {
-        agentDir: dir,
+        piAgentDir: dir,
         controls: () => pi => {
           pi.registerProvider(model.provider, {
             baseUrl: model.baseUrl,
@@ -248,3 +250,71 @@ test(
     }
   },
 );
+
+test("createChild refuses blocked models by qualified or bare ID, including an inherited parent model", async t => {
+  const { dir } = fixture(t);
+  const faux = createFauxCore({ provider: "subsubagents-blocked-test", models: [{ id: "fake", name: "Mock" }] });
+  const model = faux.getModel();
+  const request = (reference?: string) => ({
+    context: {
+      cwd: dir,
+      isProjectTrusted: () => true,
+      model,
+      modelRegistry: { getAll: () => [model] },
+      thinkingLevel: "off" as const,
+      sessionManager: { getSessionFile: () => undefined },
+    },
+    run: { id: "test", cwd: dir, label: "blocked", definition: "delegate", depth: 1, background: true, task: "x" },
+    definition: { ...DELEGATE, model: reference },
+    signal: new AbortController().signal,
+    ask: async () => "answer",
+  });
+  const options = (blockedModels: { model: string; message?: string }[]) => ({
+    piAgentDir: dir,
+    blockedModels,
+    transcripts: "memory" as const,
+    controls: () => () => {},
+  });
+  const message = /is blocked for subagents\. Use other\/model instead\./;
+  await assert.rejects(
+    createChild(
+      request("subsubagents-blocked-test/fake"),
+      options([{ model: "subsubagents-blocked-test/fake", message: "Use other/model instead." }]),
+    ),
+    message,
+  );
+  await assert.rejects(
+    createChild(request("subsubagents-blocked-test/fake"), options([{ model: "fake", message: "Use other/model instead." }])),
+    message,
+  );
+  await assert.rejects(
+    createChild(request(), options([{ model: "subsubagents-blocked-test/fake", message: "Use other/model instead." }])),
+    message,
+  );
+});
+
+test("createChild's block error falls back to a generic hint without a message", async t => {
+  const { dir } = fixture(t);
+  const faux = createFauxCore({ provider: "subsubagents-blocked-test", models: [{ id: "fake", name: "Mock" }] });
+  const model = faux.getModel();
+  await assert.rejects(
+    createChild(
+      {
+        context: {
+          cwd: dir,
+          isProjectTrusted: () => true,
+          model,
+          modelRegistry: { getAll: () => [model] },
+          thinkingLevel: "off",
+          sessionManager: { getSessionFile: () => undefined },
+        },
+        run: { id: "test", cwd: dir, label: "blocked", definition: "delegate", depth: 1, background: true, task: "x" },
+        definition: DELEGATE,
+        signal: new AbortController().signal,
+        ask: async () => "answer",
+      },
+      { piAgentDir: dir, blockedModels: [{ model: "fake" }], transcripts: "memory", controls: () => () => {} },
+    ),
+    /is blocked for subagents\. Pick another model\./,
+  );
+});
