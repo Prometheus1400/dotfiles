@@ -18,6 +18,15 @@ export const codemodeSettings = section(
 );
 type CodemodeConfig = Config<typeof codemodeSettings>;
 
+// Results open with a "Script completed|failed" / "Wall time" / "Output:" header. A collapsed script shows only an
+// error its result leads with, such as one a script caught and returned as text.
+const SCRIPT_HEADER = /^Script (?:completed|failed)\nWall time [\d.]+ seconds\nOutput:\n+/;
+const ERROR_LINE = /^(?:[A-Z]\w*)?Error\b/;
+const scriptError = (output: string): string => {
+  const text = output.replace(SCRIPT_HEADER, "");
+  return ERROR_LINE.test(text) ? text : "";
+};
+
 const scriptLines = (code: string): string[] => {
   const text = code.replace(/\r/g, "").replaceAll("\t", "  ").trimEnd();
   try {
@@ -92,7 +101,7 @@ export default function (pi: ExtensionAPI) {
     if (config.format) prefetch(code, config.printWidth);
   };
   publishToolPresentation(pi.events, "codemode", {
-    hideCollapsedOutput: true,
+    collapsedOutput: { rows: 1, text: scriptError },
     body: (call, options) => body(config, call, options, format),
     revision: ({ code }) => (typeof code === "string" ? formatGeneration(code) : 0),
   });

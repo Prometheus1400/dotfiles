@@ -115,7 +115,7 @@ test("the default window keeps five eligible calls open only during the current 
   assert.match(plain(drawCall("e", layout, "expanded")), /Check the next call[\s\S]*BODY e/);
 });
 
-test("open collapsed codemode shows the script and nested calls without ordinary result text", () => {
+test("open collapsed codemode shows the script and nested calls, and result text only for errors", () => {
   const config = readConfig({ levels: { codemode: "inline-until-done", bash: "inline-until-done" } });
   const store = createCallStore(name => toolLevel(config, name));
   const script = Array.from({ length: 10 }, (_, i) => `// script-${i + 1}`);
@@ -135,7 +135,7 @@ test("open collapsed codemode shows the script and nested calls without ordinary
       const text = plain(lines);
       for (const line of script) assert.ok(text.includes(line));
       assert.match(text, /✓ nested_probe/);
-      assert.doesNotMatch(text, /result-|earlier lines/);
+      assert.doesNotMatch(text, /result-|Script completed|earlier lines|more lines/);
       assert.ok(lines.every(row => visibleWidth(row) <= width));
     }
   };
@@ -144,9 +144,18 @@ test("open collapsed codemode shows the script and nested calls without ordinary
   assertCollapsed();
   assert.deepEqual(shownResults(plain(drawCall("code", layout, "expanded"))), output.slice(-5));
 
-  store.observeRender("codemode", call, payload);
+  store.observeRender("codemode", call, {
+    ...payload,
+    content: [{ type: "text", text: "Script completed\nWall time 0.1 seconds\nOutput:\n" }, ...payload.content],
+  });
   assertCollapsed();
   assert.deepEqual(shownResults(plain(drawCall("code", layout, "expanded"))), output);
+
+  const caught = "Script completed\nWall time 0.1 seconds\nOutput:\n\nTypeError: tools.missing does not exist.\nat line 2";
+  store.observeRender("codemode", call, { ...payload, content: [{ type: "text", text: caught }] });
+  const caughtText = plain(drawCall("code", layout, "collapsed"));
+  assert.match(caughtText, /TypeError: tools\.missing does not exist\.[\s\S]*… 1 more lines/);
+  assert.doesNotMatch(caughtText, /Script completed|at line 2/);
 
   store.observeRender("bash", observation("shell", { command: "show results" }), result(output.join("\n")));
   assert.deepEqual(shownResults(plain(drawCall("shell", layout, "collapsed"))), output.slice(-5));

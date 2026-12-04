@@ -23,8 +23,11 @@ export type ToolPresentation = {
   readonly highlight?: boolean;
   /** Lines drawn under the call's header in its opened block (live, Expanded, failed in Highlights). Styled, unclipped. */
   readonly body?: (call: ToolBodyCall, options: ToolBodyOptions) => readonly string[] | undefined;
-  /** Hide ordinary result text in open Collapsed rows, keeping failures visible. */
-  readonly hideCollapsedOutput?: boolean;
+  /**
+   * Open Collapsed rows show only the first `rows` lines of a successful result, then a count of the rest; `text`
+   * picks the part worth previewing. Running calls show no result text; failures show in full.
+   */
+  readonly collapsedOutput?: { readonly rows: number; readonly text?: (output: string) => string };
   readonly summarize?: (args: Readonly<Record<string, unknown>>, cwd: string) => string | undefined;
   /** Changes whenever `body` would draw the same call differently, such as once background formatting settles. */
   readonly revision?: (args: Readonly<Record<string, unknown>>) => unknown;

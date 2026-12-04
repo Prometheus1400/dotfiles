@@ -115,18 +115,20 @@ export const outputBlock = (
 ): string[] => {
   const { th } = d;
   const body = bodyOf(ctx, th, c, full ? Number.POSITIVE_INFINITY : rows.body, view);
-  const hideOutput =
-    c.status !== "fail" &&
-    ((view === "highlights" && body.length > 0) || (view === "live" && ctx.toolPresentations.get(c.name)?.hideCollapsedOutput));
-  const output = hideOutput ? "" : stripTerminalSequences(c.output).trimEnd().replaceAll("\t", "  ");
+  const preview = view === "live" && c.status !== "fail" ? ctx.toolPresentations.get(c.name)?.collapsedOutput : undefined;
+  const hideOutput = c.status !== "fail" && ((view === "highlights" && body.length > 0) || (!!preview && c.status !== "ok"));
+  const text = preview?.text ? preview.text(c.output) : c.output;
+  const output = hideOutput ? "" : stripTerminalSequences(text).trimEnd().replaceAll("\t", "  ");
   const room = Math.max(1, d.width - visibleWidth(d.pad + indent) - 2);
   const lines = output ? wrapTextWithAnsi(output, room) : [];
   const kind = kindOf(c.name);
   const cap =
     maxRows ?? (kind === "read" && c.status !== "fail" ? rows.read : kind === "bash" || kind === "codemode" ? rows.short : rows.output);
   // Expanded bash shows the whole command and the tail of its output.
-  const tail = full && kind !== "bash" ? lines : lines.slice(-(full ? rows.output : cap));
+  const tail = preview ? lines.slice(0, preview.rows) : full && kind !== "bash" ? lines : lines.slice(-(full ? rows.output : cap));
   const hidden = lines.length - tail.length;
+  const hiddenRow = (last: boolean) =>
+    fit(d, `${indent}${outputRail(th, last)}${th.fg("dim", preview ? `… ${hidden} more lines` : `… ${hidden} earlier lines`)}`);
   // A blank rail row separates the body from the output.
   const rest = tail.length || hidden > 0;
   const bodyRows = [...body, ...(body.length && rest ? [""] : [])].map((l, i, all) =>
@@ -138,8 +140,14 @@ export const outputBlock = (
       ? wrappedCommandHeader(ctx, rows, d, c, indent, full, tail.length > 0)
       : [callHeader(ctx, d, c, indent, !body.length)]),
     ...bodyRows,
-    ...(hidden > 0 ? [fit(d, `${indent}${outputRail(th, false)}${th.fg("dim", `… ${hidden} earlier lines`)}`)] : []),
-    ...tail.map((l, i) => fit(d, `${indent}${outputRail(th, i === tail.length - 1)}${th.fg(c.status === "fail" ? "error" : "muted", l)}`)),
+    ...(hidden > 0 && !preview ? [hiddenRow(false)] : []),
+    ...tail.map((l, i) =>
+      fit(
+        d,
+        `${indent}${outputRail(th, i === tail.length - 1 && !(preview && hidden > 0))}${th.fg(c.status === "fail" ? "error" : "muted", l)}`,
+      ),
+    ),
+    ...(hidden > 0 && preview ? [hiddenRow(true)] : []),
   ];
 };
 
