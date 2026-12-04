@@ -123,7 +123,10 @@ export const createCallRenderer = (
     if (view !== "expanded")
       return view === "highlights" ? highlightedGroup(d, done) : visible.length ? collapsedSummary(ctx, d, done) : [];
     const live = run.filter(c => isActive(c) && levelOf(c.name) !== "hidden");
-    return spaceBlocks([visible.length ? expandedGroup(d, done) : [], ...live.map(c => outputBlock(ctx, rows, d, c, "  "))]);
+    return spaceBlocks([
+      visible.length ? expandedGroup(d, done) : [],
+      ...live.map(c => outputBlock(ctx, rows, d, c, "  ", false, undefined, "expanded")),
+    ]);
   };
 
   // What one tool row draws at frame time.

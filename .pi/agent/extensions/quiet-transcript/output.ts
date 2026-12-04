@@ -94,9 +94,8 @@ export const thoughtBlock = (d: Draw, text: string, indent: string): string[] =>
 
 const hasBody = (ctx: SummaryContext, c: Call): boolean => !!ctx.toolPresentations.get(c.name)?.body;
 
-const bodyOf = (ctx: SummaryContext, rows: PreviewRows, th: Draw["th"], c: Call, view: ToolBodyView): readonly string[] => {
+const bodyOf = (ctx: SummaryContext, th: Draw["th"], c: Call, maxRows: number, view: ToolBodyView): readonly string[] => {
   try {
-    const maxRows = view === "expanded" ? Number.POSITIVE_INFINITY : rows.body;
     const call = { ...c, details: c.details };
     return ctx.toolPresentations.get(c.name)?.body?.(call, { th, maxRows, view }) ?? [];
   } catch {
@@ -115,10 +114,11 @@ export const outputBlock = (
   view: ToolBodyView = full ? "expanded" : "live",
 ): string[] => {
   const { th } = d;
-  const body = bodyOf(ctx, rows, th, c, view);
-  // A successful call with a body previews only the body in Highlights.
-  const output =
-    view === "highlights" && body.length && c.status !== "fail" ? "" : stripTerminalSequences(c.output).trimEnd().replaceAll("\t", "  ");
+  const body = bodyOf(ctx, th, c, full ? Number.POSITIVE_INFINITY : rows.body, view);
+  const hideOutput =
+    c.status !== "fail" &&
+    ((view === "highlights" && body.length > 0) || (view === "live" && ctx.toolPresentations.get(c.name)?.hideCollapsedOutput));
+  const output = hideOutput ? "" : stripTerminalSequences(c.output).trimEnd().replaceAll("\t", "  ");
   const room = Math.max(1, d.width - visibleWidth(d.pad + indent) - 2);
   const lines = output ? wrapTextWithAnsi(output, room) : [];
   const kind = kindOf(c.name);
@@ -163,5 +163,5 @@ export const standaloneBlock = (ctx: SummaryContext, rows: PreviewRows, d: Draw,
   const kind = kindOf(c.name);
   if (kind === "ask_user_question") return askBlock(ctx, d, c, expanded);
   if (kind === "edit" || kind === "write") return fileBlock(ctx, d, c, expanded);
-  return outputBlock(ctx, rows, d, c, "", expanded && !isActive(c));
+  return outputBlock(ctx, rows, d, c, "", expanded && !isActive(c), undefined, expanded ? "expanded" : "live");
 };

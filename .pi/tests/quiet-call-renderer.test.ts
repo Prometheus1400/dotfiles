@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import codemodeView from "../agent/extensions/codemode-view/index.ts";
+import { collectToolPresentations } from "../agent/extensions/quiet-transcript/api.ts";
 import { createCallRenderer } from "../agent/extensions/quiet-transcript/call-renderer.ts";
 import { createCallStore } from "../agent/extensions/quiet-transcript/call-store.ts";
 import { readConfig, toolLevel, type ToolView } from "../agent/extensions/quiet-transcript/config.ts";
+import { fakePi } from "./fake-pi.ts";
 
 const th = {
   fg: (_role: string, text: string) => text,
@@ -112,35 +115,47 @@ test("the default window keeps five eligible calls open only during the current 
   assert.match(plain(drawCall("e", layout, "expanded")), /Check the next call[\s\S]*BODY e/);
 });
 
-test("live codemode keeps the Bash-sized output tail without shortening its script preview", () => {
+test("open collapsed codemode shows the script and nested calls without ordinary result text", () => {
   const config = readConfig({ levels: { codemode: "inline-until-done", bash: "inline-until-done" } });
   const store = createCallStore(name => toolLevel(config, name));
-  const script = Array.from({ length: 10 }, (_, i) => `script-${i + 1}`);
+  const script = Array.from({ length: 10 }, (_, i) => `// script-${i + 1}`);
   const output = Array.from({ length: 14 }, (_, i) => `result-${i + 1}`);
-  const { drawCall } = createCallRenderer(
-    config,
-    store.view,
-    new Map([
-      [
-        "codemode",
-        {
-          body: (_call, { maxRows }) => script.slice(0, maxRows),
-        },
-      ],
-    ]),
-  );
+  const pi = fakePi({ settings: { codemodeView: { format: false } } });
+  codemodeView(pi);
+  const { drawCall } = createCallRenderer(config, store.view, collectToolPresentations(pi.events));
   const response = { role: "assistant", content: [tool("code", "codemode"), tool("shell", "bash")] };
   store.startRun();
   store.startMessage(response, false);
-  store.observeRender("codemode", observation("code", {}), result(output.join("\n")));
-  store.observeRender("bash", observation("shell", { command: "show results" }), result(output.join("\n")));
-  const live = plain(drawCall("code", layout, "collapsed"));
+  const call = { ...observation("code", { code: script.join("\n") }), executionStarted: true };
+  const payload = { ...result(output.join("\n")), details: { calls: [{ name: "nested_probe", status: "ok" }] } };
   const shownResults = (text: string) => text.match(/\bresult-\d+\b/g);
-  assert.deepEqual(live.match(/\bscript-\d+\b/g), script);
-  assert.deepEqual(shownResults(live), output.slice(-5));
-  assert.deepEqual(shownResults(plain(drawCall("shell", layout, "collapsed"))), output.slice(-5));
-  assert.match(live, /9 earlier lines/);
+  const assertCollapsed = () => {
+    for (const width of [layout.width, 38]) {
+      const lines = drawCall("code", { ...layout, width }, "collapsed");
+      const text = plain(lines);
+      for (const line of script) assert.ok(text.includes(line));
+      assert.match(text, /✓ nested_probe/);
+      assert.doesNotMatch(text, /result-|earlier lines/);
+      assert.ok(lines.every(row => visibleWidth(row) <= width));
+    }
+  };
+
+  store.observeRender("codemode", { ...call, isPartial: true }, payload);
+  assertCollapsed();
+  assert.deepEqual(shownResults(plain(drawCall("code", layout, "expanded"))), output.slice(-5));
+
+  store.observeRender("codemode", call, payload);
+  assertCollapsed();
   assert.deepEqual(shownResults(plain(drawCall("code", layout, "expanded"))), output);
+
+  store.observeRender("bash", observation("shell", { command: "show results" }), result(output.join("\n")));
+  assert.deepEqual(shownResults(plain(drawCall("shell", layout, "collapsed"))), output.slice(-5));
+
+  store.observeRender("codemode", { ...call, isError: true }, result("script failed"));
+  assert.match(plain(drawCall("code", layout, "collapsed")), /script failed/);
+  store.finishAssistant(response, false);
+  store.settleRun();
+  assert.match(plain(drawCall("code", layout, "highlights")), /script failed/);
 });
 
 test("persistent write previews keep their own block, line caps, and the configured key hint", () => {

@@ -92,6 +92,7 @@ export default function (pi: ExtensionAPI) {
     if (config.format) prefetch(code, config.printWidth);
   };
   publishToolPresentation(pi.events, "codemode", {
+    hideCollapsedOutput: true,
     body: (call, options) => body(config, call, options, format),
     revision: ({ code }) => (typeof code === "string" ? formatGeneration(code) : 0),
   });

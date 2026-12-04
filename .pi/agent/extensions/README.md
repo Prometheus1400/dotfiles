@@ -113,7 +113,7 @@ Related Pi settings in use: `hideThinkingBlock: true` (Pi's own thinking block i
 
 ### codemode-view
 
-`codemode-view/index.ts`. Publishes a Quiet Transcript presentation for the `codemode` tool: the script (formatted with prettier once its call is complete, syntax highlighted) and the nested tool calls under the row header. Live blocks show the last five output rows, like Bash. Highlights previews successful scripts; Expanded shows the whole script, every nested call, and the full output.
+`codemode-view/index.ts`. Publishes a Quiet Transcript presentation for the `codemode` tool: the script (formatted with prettier once its call is complete, syntax highlighted) and the nested tool calls under the row header. Open blocks in Collapsed show the script and nested calls without result text unless the call fails. Highlights can preview successful scripts; Expanded shows the whole script, every nested call, and the full output.
 
 - Setup: `npm install` in `codemode-view/` (prettier). Without it, scripts are shown unformatted.
 - Disable: delete `codemode-view/`; codemode rows revert to header plus output.
