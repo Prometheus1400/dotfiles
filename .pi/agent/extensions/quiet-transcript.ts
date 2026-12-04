@@ -25,6 +25,8 @@
 //   skillReads: label SKILL.md reads as skill calls (display only; uses the read level)
 //   skillInvocations: draw /skill:name messages as a quiet skill row (default true)
 //   redrawOnSettle: fully redraw the screen when a run settles (default false)
+// Ctrl+F (with an empty editor) holds folds: nothing already drawn changes while you read back, and releasing
+// them, or sending the next prompt, applies them with one redraw.
 //   diffLines, writeLines: preview caps for edit and write blocks
 
 import { AssistantMessageComponent, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -32,6 +34,7 @@ import { isKeyRelease, matchesKey, type TUI } from "@earendil-works/pi-tui";
 import { getComposer } from "./composer/focus.ts";
 import { withTui } from "./lib/tui.ts";
 import { collectToolPresentations, provideQuietTranscript, type ToolPresentation } from "./quiet-transcript/api.ts";
+import { foldsHeld, setFoldsHeld } from "./quiet-transcript/fold-hold.ts";
 import { loadConfig, readConfig, toolLevel, TOOL_VIEWS, type ToolView } from "./quiet-transcript/config.ts";
 import { ACP_NUDGE, renderAcpNudge } from "./quiet-transcript/acp-nudge.ts";
 import { mountSkillInvocation } from "./quiet-transcript/skill-mount.ts";
@@ -71,6 +74,8 @@ export default function (pi: ExtensionAPI) {
   let disposeSkills: (() => void) | undefined;
   let tuiHandle: TUI | undefined;
   let offToolViewInput: (() => void) | undefined;
+  let runActive = false;
+  let offFoldHoldInput: (() => void) | undefined;
 
   // Agent transcript views keep their own rows; a message's thinking folds and shows by the rows that committed it.
   const viewRows = new Set<WeakRef<typeof rows>>();
@@ -117,6 +122,27 @@ export default function (pi: ExtensionAPI) {
     }
     lastToolsExpanded = expanded;
     syncViewStatus();
+  };
+
+  const syncHoldStatus = (): void => {
+    ui?.setStatus("fold-hold", foldsHeld() && ui ? ui.theme.fg("warning", "folds held") : undefined);
+  };
+  const holdFolds = (): void => {
+    setFoldsHeld(true);
+    syncHoldStatus();
+  };
+  // Applies what the hold deferred: settled runs collapse, finished thinking folds, one full redraw.
+  const releaseFolds = (): void => {
+    if (!foldsHeld()) return;
+    setFoldsHeld(false);
+    rows.releaseHeld();
+    for (const ref of viewRows) ref.deref()?.releaseHeld();
+    thinkingUI?.refresh();
+    // Mid-run, finished thinking folds at settle like any other, and the message in flight keeps streaming.
+    if (!runActive) thinkingUI?.fold();
+    syncHoldStatus();
+    rows.requestRender();
+    tuiHandle?.requestRender(true);
   };
 
   const switchToolView = (ui: ExtensionContext["ui"], requested?: ToolView) => {
@@ -195,6 +221,9 @@ export default function (pi: ExtensionAPI) {
     disposeSkills = ctx.mode === "tui" && config.skillInvocations ? mountSkillInvocation(() => ui?.theme) : undefined;
     offToolViewInput?.();
     offToolViewInput = undefined;
+    offFoldHoldInput?.();
+    offFoldHoldInput = undefined;
+    setFoldsHeld(false);
     tuiHandle = undefined;
     if (ctx.mode === "tui" && ui) {
       withTui(ctx, "quiet-transcript-redraw", tui => {
@@ -205,9 +234,18 @@ export default function (pi: ExtensionAPI) {
         switchToolView(ctx.ui);
         return { consume: true };
       });
+      offFoldHoldInput = ui.onTerminalInput(data => {
+        if (isKeyRelease(data) || !matchesKey(data, "ctrl+f") || !tuiHandle) return;
+        // In a non-empty editor Ctrl+F stays Pi's cursor-right.
+        if (getComposer(tuiHandle)?.getText() !== "") return;
+        if (foldsHeld()) releaseFolds();
+        else holdFolds();
+        return { consume: true };
+      });
     }
     viewStatus = undefined;
     syncViewStatus();
+    syncHoldStatus();
     restoreBranch(ctx);
   });
   pi.on("session_shutdown", () => {
@@ -220,6 +258,10 @@ export default function (pi: ExtensionAPI) {
     disposeSkills = undefined;
     offToolViewInput?.();
     offToolViewInput = undefined;
+    offFoldHoldInput?.();
+    offFoldHoldInput = undefined;
+    setFoldsHeld(false);
+    syncHoldStatus();
     tuiHandle = undefined;
     ui?.setStatus("tool-view", undefined);
     viewStatus = undefined;
@@ -228,19 +270,22 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_tree", (_event, ctx) => restoreBranch(ctx));
   pi.on("session_compact", (_event, ctx) => restoreBranch(ctx));
 
+  pi.on("before_agent_start", () => releaseFolds());
   pi.on("agent_start", event => {
+    runActive = true;
     working.startRun();
     rows.observe(event);
   });
   pi.on("agent_settled", event => {
+    runActive = false;
     rows.observe(event);
-    thinkingUI?.fold();
+    if (!foldsHeld()) thinkingUI?.fold();
     working.settleRun();
     rows.requestRender();
     // The run's rows just collapsed. A differential render leaves the editor where the taller
     // transcript ended, mid-screen; a full redraw puts the transcript end, and the editor, at the bottom,
     // but rewrites the whole transcript, which is slow in long sessions.
-    if (config.redrawOnSettle) tuiHandle?.requestRender(true);
+    if (config.redrawOnSettle && !foldsHeld()) tuiHandle?.requestRender(true);
   });
 
   pi.on("message_start", event => {
@@ -261,7 +306,7 @@ export default function (pi: ExtensionAPI) {
     const { message } = event;
     if (message.role !== "assistant") return;
     rows.observe(event);
-    thinkingUI?.refresh();
+    if (!foldsHeld()) thinkingUI?.refresh();
     working.finishMessage(message);
   });
 

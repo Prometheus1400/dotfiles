@@ -143,6 +143,10 @@ export const createToolRows = (options: {
       highlights = value;
     },
     requestRender: () => requestRender(),
+    /** After held folds are released: settle a run that ended while they were held. */
+    releaseHeld() {
+      if (!running) calls.settleRun();
+    },
     restore: (messages: readonly Message[]) => calls.restoreBranch(messages.map(message => ({ type: "message", message }))),
     observe(event: { readonly type: string }) {
       if (!isTranscriptEvent(event)) return;

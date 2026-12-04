@@ -1,3 +1,4 @@
+import { foldsHeld } from "./fold-hold.ts";
 import { foldsThinkingWith, type Level, thinkingFoldTarget } from "./config.ts";
 
 export type Status = "pending" | "running" | "ok" | "fail";
@@ -202,6 +203,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     getThought: id => thoughts.get(id),
     getThoughtAfter: id => thoughtsAfter.get(id),
     isRecent(id, count) {
+      if (foldsHeld()) return true;
       let seen = 0;
       for (const items of [streaming, committed]) {
         for (let i = items.length - 1; i >= 0; i--) {
@@ -269,7 +271,8 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     },
     settleRun() {
       version++;
-      liveFrom = Number.POSITIVE_INFINITY;
+      // Held folds keep the run's segments open; releasing them settles the run again.
+      if (!foldsHeld()) liveFrom = Number.POSITIVE_INFINITY;
       for (const call of calls.values()) if (isActive(call)) call.status = "fail";
       committed = committed.filter(item => item !== LIVE_THINKING_BREAK);
       streaming = [];

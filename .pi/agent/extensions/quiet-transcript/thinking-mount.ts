@@ -2,6 +2,7 @@ import { AssistantMessageComponent, BashExecutionComponent, type Theme } from "@
 import { type Component, type Container, sliceByColumn } from "@earendil-works/pi-tui";
 import { drawInlineThinking, drawUserShell } from "./call-renderer.ts";
 import { foldsThinkingWith, type Level, thinkingFoldTarget } from "./config.ts";
+import { foldsHeld } from "./fold-hold.ts";
 
 type AssistantMessage = Parameters<AssistantMessageComponent["updateContent"]>[0];
 
@@ -93,16 +94,21 @@ export const mountInlineThinking = (
     component.setHiddenThinkingLabel(label);
   };
   const streamingMessages = new WeakSet<AssistantMessageComponent>();
+  const unsettled = new Set<AssistantMessageComponent>();
   const styled = new WeakSet<Component>();
   const update: typeof updateContent = function (this: AssistantMessageComponent, message, streaming) {
     if (streaming === true) streamingMessages.add(this);
-    if (streaming === false) streamingMessages.delete(this);
+    // Held folds keep a finished message drawn as it streamed until `fold` runs.
+    if (streaming === false) {
+      if (foldsHeld()) unsettled.add(this);
+      else streamingMessages.delete(this);
+    }
     const hasThinking = message.content.some(block => block.type === "thinking" && block.thinking.trim());
     if (hasThinking) {
       thinkingMessages.set(this, message);
       classify(this, message);
       if (streaming && (level === "inline" || level === "inline-until-done")) live.add(this);
-      if (level === "inline-until-done" && streaming === false) live.delete(this);
+      if (level === "inline-until-done" && streaming === false && !foldsHeld()) live.delete(this);
       syncVisibility(this);
     }
     updateContent.call(this, message, streaming);
@@ -145,6 +151,8 @@ export const mountInlineThinking = (
   };
   container.render = renderMerged;
   const fold = () => {
+    for (const component of unsettled) streamingMessages.delete(component);
+    unsettled.clear();
     for (const component of live) {
       live.delete(component);
       syncVisibility(component);

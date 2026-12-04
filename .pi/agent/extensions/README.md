@@ -54,6 +54,7 @@ Also renders the working row (elapsed time, tokens, call in flight), ACP nudge e
 
 - Commands: `/tool-view [collapsed|highlights|expanded]`
 - Keys: `Ctrl+O` cycles Collapsed → Highlights → Expanded (only while the composer has focus)
+- Keys: `Ctrl+F` with an empty editor holds folds: nothing already drawn changes while you read back, so Pi never clears the scrollback to rewrite it. Press it again, or send the next prompt, to apply the held folds with one redraw. Footer status `folds held` shows while it's on.
 - Setup: none. APIs for other extensions are in [COMPOSITION.md](COMPOSITION.md#quiet-transcript-publish-presentation-hints).
 
 **Views**
