@@ -6,7 +6,6 @@
   "theme": "catppuccin-mocha",
   "packages": [
     "npm:@juicesharp/rpiv-todo",
-    "npm:@narumitw/pi-plan-mode",
     "npm:pi-vim",
     "./extensions/composer/index.ts",
     "./extensions/quiet-transcript.ts",
@@ -19,7 +18,6 @@
     "npm:@narumitw/pi-usage"
   ],
   "extensionChangelogVersions": {
-    "{\"source\":\"npm:@narumitw/pi-plan-mode\",\"scope\":\"user\"}": "0.62.0",
     "{\"source\":\"npm:@aliou/pi-processes\",\"scope\":\"user\"}": "0.13.9",
     "{\"source\":\"npm:@narumitw/pi-stamp\",\"scope\":\"user\"}": "0.54.3",
     "{\"source\":\"npm:@narumitw/pi-tool\",\"scope\":\"user\"}": "0.4.4",
@@ -55,6 +53,9 @@
       "codemode": "inline-until-done"
     },
     "diffLines": 8
+  },
+  "planMode": {
+    "allowTools": ["web_search"]
   },
   "codeBlocks": {
     "style": "rail",
