@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createReviewDelivery, type DeliveryPort, type ReviewDelivery } from "./delivery.ts";
-import { diffQuote } from "./diff.ts";
+import { diffQuote } from "../lib/git-diff.ts";
 import { HttpError, readJson, sendJson } from "./http.ts";
 import type { Anchor } from "./model.ts";
 import { discover, documents, snapshot, type Snapshot, type Target, type Workspace } from "./sources.ts";

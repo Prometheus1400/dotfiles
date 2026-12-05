@@ -20,7 +20,7 @@ import { settings as startupUpdates } from "../agent/extensions/no-update-nag.ts
 import { config as planMode } from "../agent/extensions/plan-mode/policy.ts";
 import { settings as quietTranscript } from "../agent/extensions/quiet-transcript/config.ts";
 import { settings as review } from "../agent/extensions/review/config.ts";
-import { changedFilesSettings, rewindSettings } from "../agent/extensions/session-files/config.ts";
+import { changedFilesSettings } from "../agent/extensions/session-files/config.ts";
 import { sessionPrsSettings } from "../agent/extensions/session-prs/config.ts";
 import { settings as shellGuard } from "../agent/extensions/shell-guard/index.ts";
 import { settings as skillsList } from "../agent/extensions/skills-list.ts";
@@ -45,7 +45,6 @@ export const sections: readonly Section[] = [
   planMode,
   quietTranscript,
   review,
-  rewindSettings,
   sessionPrsSettings,
   shellGuard,
   skillsList,

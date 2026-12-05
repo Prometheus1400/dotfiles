@@ -1,7 +1,7 @@
-// Sidebar tree for the files a session changed. Single-child folder chains collapse into one node.
+// Sidebar tree for changed files. Single-child folder chains collapse into one node.
 import { basename } from "node:path";
 import { tildePath } from "../lib/layout.ts";
-import { describeChange, type Change } from "./changes.ts";
+import type { Change } from "./changes.ts";
 
 export type TreeNode = {
   readonly id: number;
@@ -55,7 +55,7 @@ export const treeNodes = (changes: readonly Change[], home: string): TreeNode[] 
         name: basename(file.path),
         path: file.path,
         line: file.line,
-        label: describeChange(file),
+        label: file.label,
       });
     }
   };

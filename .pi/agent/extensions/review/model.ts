@@ -1,4 +1,4 @@
-import type { Side } from "./diff.ts";
+import type { Side } from "../lib/git-diff.ts";
 
 export type CodeTarget = { mode: "code"; source: "unstaged" | "commit" | "pr"; ref: string };
 export type MarkdownTarget = { mode: "markdown"; path: string };

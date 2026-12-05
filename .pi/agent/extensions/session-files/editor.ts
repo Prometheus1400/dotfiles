@@ -1,4 +1,4 @@
-// Launch the session's changed files. n?vim gets a docked Snacks tree and a quickfix list; other editors get the paths.
+// Open unstaged files. n?vim gets a docked Snacks tree and a quickfix list; other editors get the paths.
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -49,7 +49,7 @@ local function tree()
     end,
   })
 end
-vim.api.nvim_create_user_command("PiChanged", tree, { desc = "Files changed in the pi session" })
+vim.api.nvim_create_user_command("PiChanged", tree, { desc = "Unstaged Git changes" })
 vim.keymap.set("n", ${JSON.stringify(treeKey)}, tree, { desc = "pi changed files" })
 
 vim.cmd("cfirst")

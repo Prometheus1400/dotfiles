@@ -2,7 +2,7 @@ import { codeChanges, finishCode } from "./git-source.ts";
 import { renderBlocks, readDocument, documents, imagePath, type Block, type ImageSources } from "./markdown.ts";
 import { isCodeTarget, type Target } from "./model.ts";
 import { digest, discover, type Workspace } from "./workspace.ts";
-import type { Change } from "./diff.ts";
+import type { Change } from "../lib/git-diff.ts";
 
 export { documents, imagePath, renderBlocks };
 export { discover };

@@ -1,49 +1,80 @@
-// Replay of successful edit/write calls: one entry per file still on disk, in first-touch order.
-import { existsSync, realpathSync } from "node:fs";
-import { resolve } from "node:path";
-import type { SessionEntry } from "@earendil-works/pi-coding-agent";
-import { successfulMutations } from "../lib/session.ts";
+import { readdir, realpath } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { run } from "../lib/exec.ts";
+import { parseGitDiff } from "../lib/git-diff.ts";
 
 export type Change = {
   readonly path: string;
-  /** First changed line of the most recent change; earlier changes' lines may have moved. */
   readonly line: number;
-  readonly writes: number;
-  readonly edits: number;
+  readonly label: string;
 };
 
-/** Edit diffs look like "+31 text" / "-32 text" / " 28 text". */
-export const firstChangedLine = (diff: unknown): number => {
-  if (typeof diff !== "string") return 1;
-  const match = /^[+-]\s*(\d+)/m.exec(diff);
-  return match?.[1] ? Number(match[1]) : 1;
-};
+type Checkout = { readonly name: string; readonly cwd: string };
 
-/** Resolve symlinks so one file reached through two paths gets one entry. */
-const canonical = (path: string): string => (existsSync(path) ? realpathSync(path) : path);
+const git = (cwd: string, args: readonly string[]) => run("git", ["--no-pager", ...args], { cwd, timeoutMs: 10_000 });
 
-export const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
+/** Keep local names for symlinked checkouts, and don't treat ordinary folders within a repo as separate choices. */
+export async function discoverCheckouts(cwd: string): Promise<readonly Checkout[]> {
+  const root = await realpath(cwd);
+  const entries = (await readdir(root, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
+  const children = await Promise.all(
+    entries.map(async entry => {
+      if (entry.name === ".git" || !(entry.isDirectory() || entry.isSymbolicLink())) return;
+      const dir = join(cwd, entry.name);
+      if (!existsSync(join(dir, ".git"))) return;
+      const actual = await realpath(dir).catch(() => undefined);
+      if (!actual || actual === root) return;
+      const top = await git(dir, ["rev-parse", "--show-toplevel"]).catch(() => undefined);
+      if (top?.replace(/\n$/, "") === actual) return { name: entry.name, cwd: dir };
+    }),
+  );
+  return [{ name: ".", cwd }, ...children.filter(child => child !== undefined)];
+}
 
-export const describeChange = (change: Change): string =>
-  [
-    change.writes > 0 ? (change.writes === 1 ? "write" : plural(change.writes, "write")) : "",
-    change.edits > 0 ? plural(change.edits, "edit") : "",
-  ]
-    .filter(Boolean)
-    .join(", ");
-
-/** Files the branch wrote or edited, keyed by canonical path, keeping the latest change's line. */
-export const collectChanges = (branch: readonly SessionEntry[], cwd: string): Change[] => {
-  const byPath = new Map<string, Change>();
-  for (const { tool, path: raw, result } of successfulMutations(branch)) {
-    const path = canonical(resolve(cwd, raw));
-    const prev = byPath.get(path);
-    byPath.set(path, {
-      path,
-      line: tool === "edit" ? firstChangedLine((result.details as { diff?: unknown } | undefined)?.diff) : 1,
-      writes: (prev?.writes ?? 0) + (tool === "write" ? 1 : 0),
-      edits: (prev?.edits ?? 0) + (tool === "edit" ? 1 : 0),
-    });
+/** Review the working tree against the index, relative to the selected directory. */
+export async function collectChanges(cwd: string): Promise<{ files: Change[]; deleted: string[] }> {
+  if ((await git(cwd, ["rev-parse", "--is-inside-work-tree"])).trim() !== "true") {
+    throw new Error("Not inside a Git worktree.");
   }
-  return [...byPath.values()].filter(change => existsSync(change.path));
-};
+  const [diff, untracked] = await Promise.all([
+    git(cwd, [
+      "diff",
+      "--relative",
+      "--raw",
+      "-z",
+      "--patch",
+      "--unified=0",
+      "--no-renames",
+      "--no-color",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--ignore-submodules=all",
+      "--output-indicator-new=+",
+      "--output-indicator-old=-",
+      "--output-indicator-context= ",
+      "--",
+      ".",
+    ]),
+    git(cwd, ["ls-files", "--others", "--exclude-standard", "-z", "--", "."]),
+  ]);
+  const files = new Map<string, Change>();
+  const deleted: string[] = [];
+  for (const { path, status, hunks } of parseGitDiff(diff)) {
+    if (status === "D") {
+      deleted.push(path);
+      continue;
+    }
+    const absolute = resolve(cwd, path);
+    const line = Math.max(1, Number(/ \+(\d+)/.exec(hunks[0]?.header ?? "")?.[1] ?? 1));
+    if (existsSync(absolute) && !files.has(absolute)) {
+      files.set(absolute, { path: absolute, label: status === "U" ? "unmerged" : "unstaged", line });
+    }
+  }
+  for (const path of untracked.split("\0")) {
+    if (!path || path.endsWith("/")) continue;
+    const absolute = resolve(cwd, path);
+    if (!files.has(absolute)) files.set(absolute, { path: absolute, line: 1, label: "untracked" });
+  }
+  return { files: [...files.values()], deleted };
+}

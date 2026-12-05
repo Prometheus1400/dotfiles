@@ -1,7 +1,7 @@
 import { extname } from "node:path";
 import hljs from "highlight.js/lib/common";
 import { run as runQuiet } from "../lib/exec.ts";
-import { parseGitDiff, parseHunks, type Change } from "./diff.ts";
+import { parseGitDiff, parseHunks, type Change } from "../lib/git-diff.ts";
 import { readWorkingFile } from "./files.ts";
 import type { CodeTarget } from "./model.ts";
 import type { Workspace } from "./workspace.ts";

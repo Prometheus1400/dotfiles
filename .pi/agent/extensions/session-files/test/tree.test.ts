@@ -1,38 +1,29 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Change } from "../changes.ts";
-import { describeChange, firstChangedLine, plural } from "../changes.ts";
 import { isVim, nvimScript, resolveEditor } from "../editor.ts";
 import { treeNodes } from "../tree.ts";
 
-const change = (path: string, writes = 0, edits = 1, line = 1): Change => ({ path, writes, edits, line });
-
-test("firstChangedLine reads the first added or removed hunk line", () => {
-  assert.equal(firstChangedLine(" 28 context\n-32 old\n+31 new"), 32);
-  assert.equal(firstChangedLine("no hunk"), 1);
-  assert.equal(firstChangedLine(undefined), 1);
-});
-
-test("describeChange names writes and edits", () => {
-  assert.equal(describeChange(change("/a", 1, 0)), "write");
-  assert.equal(describeChange(change("/a", 2, 1)), "2 writes, 1 edit");
-  assert.equal(plural(1, "file"), "1 file");
-});
+const change = (path: string, label = "unstaged", line = 1): Change => ({ path, label, line });
 
 test("treeNodes collapse single-child folders and sort siblings", () => {
   const home = "/home/me";
   const nodes = treeNodes(
-    [change("/home/me/proj/src/b.ts", 0, 2, 14), change("/home/me/proj/src/a.ts", 1, 0, 1), change("/opt/other/c.ts", 0, 1, 3)],
+    [
+      change("/home/me/proj/src/b.ts", "unstaged", 14),
+      change("/home/me/proj/src/a.ts", "untracked"),
+      change("/opt/other/c.ts", "unstaged", 3),
+    ],
     home,
   );
   assert.deepEqual(
     nodes.map(({ name, parent, path, line, label }) => ({ name, parent, path, line, label })),
     [
       { name: "/opt/other/", parent: undefined, path: undefined, line: undefined, label: undefined },
-      { name: "c.ts", parent: 0, path: "/opt/other/c.ts", line: 3, label: "1 edit" },
+      { name: "c.ts", parent: 0, path: "/opt/other/c.ts", line: 3, label: "unstaged" },
       { name: "~/proj/src/", parent: undefined, path: undefined, line: undefined, label: undefined },
-      { name: "a.ts", parent: 2, path: "/home/me/proj/src/a.ts", line: 1, label: "write" },
-      { name: "b.ts", parent: 2, path: "/home/me/proj/src/b.ts", line: 14, label: "2 edits" },
+      { name: "a.ts", parent: 2, path: "/home/me/proj/src/a.ts", line: 1, label: "untracked" },
+      { name: "b.ts", parent: 2, path: "/home/me/proj/src/b.ts", line: 14, label: "unstaged" },
     ],
   );
   assert.equal(nodes[0]?.last, false);

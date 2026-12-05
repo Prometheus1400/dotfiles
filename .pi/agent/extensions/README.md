@@ -29,7 +29,7 @@ Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load 
 | [subagents](#subagents)                     | Dock & subagents  | Delegate to subagents; `/subagents` browser; activity widget              |
 | [md-viewer](#md-viewer)                     | Review & files    | `/md` live Markdown widget above the composer                            |
 | [review](#review)                           | Review & files    | Local web dashboard: context usage, code and Markdown review             |
-| [session-files](#session-files)             | Review & files    | `/changed` opens session-edited files; `/rewind` restores files and chat |
+| [session-files](#session-files)             | Review & files    | `/changed` opens unstaged Git files                                     |
 | [session-prs](#session-prs)                 | Review & files    | `pr` tool, PR status widget, `/prs`                                      |
 | [plan-mode](#plan-mode)                     | Review & files    | `/plan` drafts Markdown read-only, then pins an approved revision       |
 | [environment-context](#environment-context) | Context injection | Injects the local date and timezone, and whether it runs in a Rex pane   |
@@ -483,13 +483,11 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 ### session-files
 
-`session-files/index.ts`. One extension for the files this session changed.
+`/changed` (or Ctrl+V) opens unstaged changes in your editor. When the current directory contains Git checkouts, pick `.` or a direct child checkout, including symlinked worktrees. `.` scopes the review to the current directory, even when the Git root is above it.
 
-`/changed` (`changed.ts`, `changes.ts`, `tree.ts`, `editor.ts`) opens the files this session wrote or edited (successful `edit`/`write` calls on the current branch) in an editor. With nvim, it also loads a Snacks sidebar tree (folders collapsed, per-file `n writes, n edits`) and a quickfix list titled `pi changes`, starting at the first changed line; `:PiChanged` or the configured keymap reopens the tree. Other editors get the file list as arguments. TUI only; refuses while the agent is busy. The tree needs nvim with Snacks.nvim. Opening files does not install tool overrides.
+The list includes unstaged edits and non-ignored untracked files, but not staged-only changes. Deleted files are reported without opening buffers. Neovim with Snacks.nvim shows a sidebar tree and a `pi changes` quickfix list that jumps to the first unstaged hunk in each file. Use `:PiChanged` or the configured keymap to reopen the tree. Other editors open the files directly. TUI only; the agent must be idle. Pi’s built-in clipboard shortcut is Alt+V.
 
-`/rewind` (`rewind.ts`, `recorder.ts`, `restore.ts`, `journal.ts`, `rewind-files.ts`) lists your prompts; choosing one previews the files that would be restored to their state before it, then offers **files + chat** (default), **files only**, or **chat** (when no tracked files need restoring). Refuses if a file changed since Pi wrote it. Details and limits (journal in memory, tracks only `edit`/`write`, cleared on branch switch, session change, or reload) in [session-files/README.md](session-files/README.md). Idle only. Registers overrides of the `edit` and `write` tools (`defaultActive: false`) that journal original contents.
-
-- Settings: `settings.json` → `changedFiles` and `rewind` (not set here):
+- Settings: `settings.json` → `changedFiles` (not set here):
 
 <!-- settings:changedFiles -->
 
@@ -501,21 +499,7 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 <!-- /settings -->
 
-<!-- settings:rewind -->
-
-| Key               | Default    | Set here | What it does                                                 |
-| ----------------- | ---------- | -------- | ------------------------------------------------------------ |
-| `enabled`         | `true`     | –        | Register `/rewind` and journal Pi's `edit` and `write` calls |
-| `maxPrompts`      | `50`       | –        | Prompts of rewind history kept in memory                     |
-| `maxWrites`       | `1024`     | –        | Recorded writes kept in memory                               |
-| `maxJournalBytes` | `33554432` | –        | Original file contents kept in memory, in bytes              |
-| `previewPageSize` | `6`        | –        | Files shown per page in the rewind confirmation              |
-
-<!-- /settings -->
-
-The 8 MiB per-file ceiling stays fixed. `enabled: false` skips that command (and, for rewind, its tool overrides).
-
-- Disable: delete `session-files/`.
+- Disable: set `changedFiles.enabled` to `false` or delete `session-files/`.
 
 ### plan-mode
 
