@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { AssistantMessageComponent, getMarkdownTheme, initTheme } from "@earendil-works/pi-coding-agent";
+import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import quietTranscript from "../agent/extensions/quiet-transcript.ts";
 import { publishToolPresentation, requestQuietTranscript } from "../agent/extensions/quiet-transcript/api.ts";
 
 const theme = { fg: (_role, text) => text, bold: text => text, italic: text => text };
+const keyText = () => "";
 
 let fixtureId = 0;
-function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { live = false } = {}) {
+function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { live = false, hideThinkingBlock = false } = {}) {
   const handlers = new Map();
   const listeners = new Map();
   const events = {
@@ -26,7 +29,9 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { l
   const statuses = new Map();
   const widgets = new Map();
   const inputHandlers = new Set();
+  const components = new Map();
   let workingVisible = true;
+  let hiddenThinkingLabel;
   let focused = true;
   const composer = { getText() {}, setText() {}, handleInput() {} };
   const tui = { requestRender() {}, hasOverlay: () => false, getFocusedComponent: () => (focused ? composer : null) };
@@ -46,7 +51,7 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { l
     setWorkingVisible: value => {
       workingVisible = value;
     },
-    setHiddenThinkingLabel() {},
+    setHiddenThinkingLabel(value) { hiddenThinkingLabel = value; },
     getToolsExpanded: () => toolsExpanded,
     setToolsExpanded: value => {
       toolsExpanded = value;
@@ -56,7 +61,7 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { l
   };
   quietTranscript({
     events,
-    getSettings: () => ({ quietTranscript: quietTranscriptSettings }),
+    getSettings: () => ({ quietTranscript: quietTranscriptSettings, hideThinkingBlock }),
     registerToolRenderer: resolver => {
       resolveRenderer = resolver;
     },
@@ -95,6 +100,9 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { l
     native: resolveRenderer(content[0].name, () => native) === native,
     command: (args = "") => handler(args, { hasUI: true, ui }),
     toggleExpanded: () => ui.setToolsExpanded(!toolsExpanded),
+    setThinkingHidden: value => {
+      hideThinkingBlock = value;
+    },
     startTui: () => handlers.get("session_start")({}, { mode: "tui", hasUI: true, ui, sessionManager }),
     stopTui: () => handlers.get("session_shutdown")(),
     beginLive: () => {
@@ -112,6 +120,9 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { l
     notifications,
     statuses,
     widgets,
+    get hiddenThinkingLabel() {
+      return hiddenThinkingLabel;
+    },
     get workingVisible() {
       return workingVisible;
     },
@@ -122,6 +133,7 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { l
           if (renderer === native) return [];
           const context = {
             toolCallId: id,
+            lastComponent: components.get(id),
             args,
             cwd: "/project",
             expanded,
@@ -130,10 +142,12 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { l
             isError: isError ?? (failed && i === 0),
             executionStarted: true,
             invalidate() {},
-            keyText: () => "",
+            keyText,
           };
           renderer.renderResult({ content: [{ type: "text", text: output }], details }, {}, theme, context);
-          return [renderer.renderCall(args, theme, context)];
+          const component = renderer.renderCall(args, theme, context);
+          components.set(id, component);
+          return [component];
         })
         .flatMap(row => row.render(100))
         .join("\n");
@@ -296,6 +310,78 @@ test("thinking history shows only its headline", () => {
   assert.doesNotMatch(out, /SECOND-THOUGHT-LINE/);
 });
 
+test("thinking visibility follows Pi's setting independently of tool view and cached rows", () => {
+  for (const collapsedView of ["compact", "grouped", "auto"]) {
+    for (const bash of ["minimal", "persistent"]) {
+      const h = setup(
+        { collapsedView, levels: { thinking: "minimal", bash } },
+        [fixture("bash", { command: "check-all" }, "TOOL-FAILURE", { isError: true })],
+        undefined,
+        "THOUGHT-HEADLINE. THOUGHT-DETAIL",
+      );
+      const shown = [h.render(false), h.render(true)];
+      for (const out of shown) assert.match(out, /THOUGHT-HEADLINE/);
+      h.setThinkingHidden(true);
+      for (const expanded of [false, true]) {
+        const out = h.render(expanded);
+        assert.doesNotMatch(out, /THOUGHT|thinking|󰧑/);
+        assert.match(out, /bash/);
+        assert.match(out, /failed/);
+        if (expanded || bash === "persistent") assert.match(out, /TOOL-FAILURE/);
+      }
+      h.setThinkingHidden(false);
+      assert.deepEqual([h.render(false), h.render(true)], shown);
+      assert.equal(h.notifications.length, 0);
+      assert.equal(h.statuses.size, 0);
+    }
+  }
+});
+
+test("native thinking keeps its content while hidden thinking has no placeholder", () => {
+  initTheme("dark", false);
+  const h = setup({ levels: { thinking: "native" } }, ["README.md"]);
+  h.startTui();
+  try {
+    assert.equal(h.hiddenThinkingLabel, "");
+    const message = { role: "assistant", content: [
+      { type: "thinking", thinking: "NATIVE-THOUGHT" }, { type: "text", text: "REPLY" },
+    ] };
+    const component = new AssistantMessageComponent(message, true, getMarkdownTheme(), h.hiddenThinkingLabel);
+    const hidden = component.render(80).map(stripTerminalSequences).join("\n");
+    assert.match(hidden, /REPLY/);
+    assert.doesNotMatch(hidden, /NATIVE-THOUGHT|Thinking|thinking/);
+    component.setHideThinkingBlock(false);
+    assert.match(component.render(80).map(stripTerminalSequences).join("\n"), /NATIVE-THOUGHT/);
+  } finally {
+    h.stopTui();
+  }
+});
+
+test("another transcript follows the shared thinking visibility setting", () => {
+  const h = setup({ levels: { thinking: "minimal" } }, ["README.md"]);
+  const quiet = requestQuietTranscript(h.events);
+  const args = { path: "CHILD.md" };
+  quiet.restore([{ role: "assistant", content: [
+    { type: "thinking", thinking: "CHILD-THOUGHT. Detail" },
+    { type: "toolCall", id: "child-1", name: "read", arguments: args },
+  ] }]);
+  const renderer = quiet.renderersFor("read");
+  const context = {
+    toolCallId: "child-1", args, cwd: "/project", expanded: false, outputPad: 1,
+    isPartial: false, isError: false, invalidate() {}, keyText: () => "",
+  };
+  renderer.renderResult({ content: [{ type: "text", text: "contents" }] }, {}, theme, context);
+  const row = renderer.renderCall(args, theme, context);
+  const shown = row.render(100);
+  assert.match(shown.join("\n"), /CHILD-THOUGHT/);
+  h.setThinkingHidden(true);
+  const hidden = row.render(100).join("\n");
+  assert.doesNotMatch(hidden, /CHILD-THOUGHT|thinking|󰧑/);
+  assert.match(hidden, /read/);
+  h.setThinkingHidden(false);
+  assert.deepEqual(row.render(100), shown);
+});
+
 test("thinking headlines stay compact around persistent blocks in both views", async () => {
   const thought = "Weighing the options. SECOND-THOUGHT-LINE";
   const own = setup({ levels: { bash: "persistent" } }, [fixture("bash", { command: "own-block" }, "OWN-BODY")], undefined, thought);
@@ -319,8 +405,7 @@ test("Ctrl+O toggles two states only from the composer and is removed on shutdow
   try {
     h.setFocused(false);
     assert.equal(h.sendKey(ctrlO), false);
-    assert.doesNotMatch(h.render(), /READ-BODY/);
-    assert.match(h.render(), /FAILURE-BODY/);
+    assert.doesNotMatch(h.render(), /READ-BODY|FAILURE-BODY/);
     h.setFocused(true);
     assert.equal(h.statuses.has("tool-view"), false);
     assert.equal(h.sendKey("o"), false);
@@ -329,8 +414,7 @@ test("Ctrl+O toggles two states only from the composer and is removed on shutdow
     assert.doesNotMatch(h.render(), /READ-BODY/);
     assert.equal(h.statuses.has("tool-view"), false);
     assert.equal(h.sendKey(ctrlO), true);
-    assert.doesNotMatch(h.render(), /READ-BODY/);
-    assert.match(h.render(), /FAILURE-BODY/);
+    assert.doesNotMatch(h.render(), /READ-BODY|FAILURE-BODY/);
     assert.equal(h.statuses.has("tool-view"), false);
   } finally {
     h.stopTui();

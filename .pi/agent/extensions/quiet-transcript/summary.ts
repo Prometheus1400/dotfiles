@@ -30,6 +30,7 @@ export type SummaryContext = {
   readonly transcript: CallView;
   readonly toolPresentations: ReadonlyMap<string, ToolPresentation>;
   readonly now: () => number;
+  readonly thinkingVisible: () => boolean;
   readonly diffStats: (c: Call) => { add: number; rem: number };
   /** Auto layout may grow to grouped, but never fold back at the same width. */
   readonly grouped?: Set<string>;
@@ -278,9 +279,10 @@ const segmentThought = (ctx: SummaryContext, group: readonly Call[]): string | u
 };
 
 const thoughtChip = (ctx: SummaryContext, th: Draw["th"], group: readonly Call[]): string | undefined => {
+  if (!ctx.thinkingVisible()) return undefined;
   const title = segmentThought(ctx, group);
   const count = thoughtCount(ctx.transcript, group);
-  return title ? `${th.fg("thinkingMedium", THINK_ICON)} ${th.italic(th.fg("muted", title))}` :
+  return title ? `${summaryTitle(th, THINK_ICON)} ${th.italic(th.fg("muted", title))}` :
     count ? summaryTitle(th, THINK_ICON) + summaryCount(th, count) : undefined;
 };
 
@@ -384,12 +386,7 @@ export const collapsedSummary = (ctx: SummaryContext, d: Draw, group: readonly C
   const grouped = useGroupedView(ctx.config.collapsedView, visibleWidth(d.pad + compact), d.width) ||
     (ctx.config.collapsedView === "auto" && ctx.grouped?.has(key));
   if (grouped) ctx.grouped?.add(key);
-  const rows = grouped ? groupedSummary(ctx, d, group) : [fit(d, compact)];
-  const failure = group.find(c => c.status === "fail");
-  const nestedFailure = group.flatMap(c => nestedCalls(ctx, c)).find(c => c.failed);
-  const error = failure?.output.trim().split("\n").filter(Boolean).at(-1) ?? nestedFailure?.error;
-  if (error) rows.push(fit(d, "  " + d.th.fg("borderMuted", "╰ ") + d.th.fg("error", cleanNotificationField(error))));
-  return rows;
+  return grouped ? groupedSummary(ctx, d, group) : [fit(d, compact)];
 };
 
 export const summaryOpenLine = (ctx: SummaryContext, d: Draw, group: readonly Call[]): string => fit(d, summaryLine(ctx, d, group, true));

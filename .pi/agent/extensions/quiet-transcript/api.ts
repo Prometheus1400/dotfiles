@@ -19,7 +19,7 @@ export type ToolPresentation = {
   readonly label?: string;
   readonly icon?: string;
   readonly color?: ThemeColor;
-  /** Actual nested calls, used for the collapsed tool tally and nested failure receipt. */
+  /** Actual nested calls, used for collapsed tool and failure tallies. */
   readonly nested?: (details: unknown) => readonly { readonly name: string; readonly failed: boolean; readonly error?: string }[];
   /** Lines drawn under the call's header. Styled, unclipped; respect maxRows in Expanded. */
   readonly body?: (call: ToolBodyCall, options: ToolBodyOptions) => readonly string[] | undefined;

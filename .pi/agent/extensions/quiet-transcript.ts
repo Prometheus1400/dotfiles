@@ -38,7 +38,7 @@ import { loadConfig, readConfig, toolLevel, TOOL_VIEWS, type ToolView } from "./
 import { ACP_NUDGE, renderAcpNudge } from "./quiet-transcript/acp-nudge.ts";
 import { mountSkillInvocation } from "./quiet-transcript/skill-mount.ts";
 import { mountInlineThinking, mountUserShell, type ThinkingMount } from "./quiet-transcript/thinking-mount.ts";
-import { createToolRows } from "./quiet-transcript/tool-rows.ts";
+import { createToolRows, mountTightRows } from "./quiet-transcript/tool-rows.ts";
 import { compactDelegateNotification } from "./quiet-transcript/delegate-notification.ts";
 import { createWorkingIndicator } from "./quiet-transcript/working.ts";
 
@@ -47,6 +47,7 @@ type AssistantMessage = Parameters<AssistantMessageComponent["updateContent"]>[0
 export default function (pi: ExtensionAPI) {
   let config = readConfig(undefined);
   const levelOf = (name: string) => toolLevel(config, name);
+  const thinkingVisible = () => pi.getSettings().hideThinkingBlock !== true;
   let thinkingUI: ThinkingMount | undefined;
   let presentations: ReadonlyMap<string, ToolPresentation> = new Map();
   // One set of rows for the main transcript: on /reload Pi rebuilds the chat before session_start, so rows it builds
@@ -55,6 +56,7 @@ export default function (pi: ExtensionAPI) {
     config,
     presentations,
     levelOf,
+    thinkingVisible,
     inlineThinking: () => !!thinkingUI,
     onRender: () => {
       syncToolsExpanded();
@@ -72,6 +74,7 @@ export default function (pi: ExtensionAPI) {
   let ui: ExtensionContext["ui"] | undefined;
 
   let disposeUserShell: (() => void) | undefined;
+  let disposeTightRows: (() => void) | undefined;
   let disposeSkills: (() => void) | undefined;
   let tuiHandle: TUI | undefined;
   let offToolViewInput: (() => void) | undefined;
@@ -149,7 +152,7 @@ export default function (pi: ExtensionAPI) {
   pi.registerToolRenderer((toolName, next) => rows.renderersFor(toolName) ?? next());
   // Other transcripts (an agent's, in its inspector) get their own rows with the same settings.
   provideQuietTranscript(pi.events, () => {
-    const own = createToolRows({ config, presentations, levelOf, inlineThinking: () => !!thinkingUI });
+    const own = createToolRows({ config, presentations, levelOf, thinkingVisible, inlineThinking: () => !!thinkingUI });
     viewRows.add(new WeakRef(own));
     return {
       renderersFor: own.renderersFor,
@@ -198,11 +201,13 @@ export default function (pi: ExtensionAPI) {
     const thinkingLevel = levelOf("thinking");
     thinkingUI =
       ctx.mode === "tui" && thinkingLevel !== "native"
-        ? mountInlineThinking(thinkingLevel, levelOf, () => ui?.theme, showsThinking, foldsBack, config.previewRows.thinking)
+        ? mountInlineThinking(thinkingLevel, levelOf, () => ui?.theme, showsThinking, foldsBack, config.previewRows.thinking, thinkingVisible)
         : undefined;
-    ui?.setHiddenThinkingLabel(thinkingUI ? "" : undefined);
+    ui?.setHiddenThinkingLabel("");
     disposeUserShell?.();
     disposeUserShell = ctx.mode === "tui" && levelOf("bash") !== "native" ? mountUserShell(() => ui?.theme) : undefined;
+    disposeTightRows?.();
+    disposeTightRows = ctx.mode === "tui" ? mountTightRows() : undefined;
     disposeSkills?.();
     disposeSkills = ctx.mode === "tui" && config.skillInvocations ? mountSkillInvocation(() => ui?.theme) : undefined;
     offToolViewInput?.();
@@ -238,6 +243,8 @@ export default function (pi: ExtensionAPI) {
     thinkingUI = undefined;
     disposeUserShell?.();
     disposeUserShell = undefined;
+    disposeTightRows?.();
+    disposeTightRows = undefined;
     disposeSkills?.();
     disposeSkills = undefined;
     offToolViewInput?.();

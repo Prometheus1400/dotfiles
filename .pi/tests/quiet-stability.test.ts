@@ -25,7 +25,7 @@ const setup = () => {
   return { store, renderer, draw: (id: string) => renderer.drawCall(id, d, "collapsed").map(stripTerminalSequences) };
 };
 
-test("new assistant batches and settle leave completed minimal rows unchanged", () => {
+test("new thoughts and settle leave completed minimal rows unchanged", () => {
   const { store, draw } = setup();
   store.startRun();
   const first = message(thought("**Inspecting the cache**\nPrivate detail"), tool("a"));
@@ -35,17 +35,79 @@ test("new assistant batches and settle leave completed minimal rows unchanged", 
   assert.match(before.join("\n"), /Inspecting the cache.*read/);
   assert.doesNotMatch(before.join("\n"), /Private detail/);
 
-  const next = message(tool("b"));
+  const next = message(thought("**Checking the eviction path**"), tool("b"));
   store.startMessage(next, false);
   store.finishAssistant(next, false);
   store.observeRender("read", observation("b"), result("more contents"));
-  assert.deepEqual(store.view.getSegment("a")?.ids, ["a"]);
-  assert.deepEqual(store.view.getSegment("b")?.ids, ["b"]);
+  assert.deepEqual(store.view.getSegment("a"), { ids: ["a"], live: true, tight: false });
+  assert.deepEqual(store.view.getSegment("b"), { ids: ["b"], live: true, tight: true });
   assert.deepEqual(draw("a"), before);
   const after = draw("b");
+  assert.match(after.join("\n"), /Checking the eviction path.*read/);
   store.settleRun();
   assert.deepEqual(draw("a"), before);
   assert.deepEqual(draw("b"), after);
+});
+
+test("back-to-back calls share one row across assistant messages", () => {
+  const { store, draw } = setup();
+  store.startRun();
+  for (const id of ["a", "b", "c"]) {
+    store.finishAssistant(message(tool(id, "bash")), false);
+    store.observeRender("bash", observation(id), result("ok"));
+  }
+  assert.deepEqual(store.view.getSegment("c")?.ids, ["a", "b", "c"]);
+  assert.match(draw("a").join("\n"), /bash 3/);
+  assert.deepEqual([draw("b"), draw("c")], [[], []]);
+});
+
+test("hidden thinking does not split segments, and showing it regroups them", () => {
+  let visible = false;
+  const config = readConfig({ levels: { thinking: "minimal" } });
+  const store = createCallStore(name => toolLevel(config, name), Date.now, () => visible);
+  store.restoreBranch([
+    { type: "message", message: message(thought("**First**"), tool("a")) },
+    { type: "message", message: message(thought("**Second**"), tool("b")) },
+  ]);
+  assert.deepEqual(store.view.getSegment("b"), { ids: ["a", "b"], live: false, tight: false });
+  visible = true;
+  assert.deepEqual(store.view.getSegment("b"), { ids: ["b"], live: false, tight: true });
+});
+
+test("segment rows stack only directly under another drawn segment row", () => {
+  const config = readConfig({ levels: { thinking: "minimal", audit: "persistent", quiet: "hidden" } });
+  const store = createCallStore(name => toolLevel(config, name));
+  store.restoreBranch([
+    { type: "message", message: message(thought("One"), tool("a"), { type: "text", text: "Reply" }) },
+    { type: "message", message: message(thought("Two"), tool("b"), tool("c", "audit")) },
+    { type: "message", message: message(thought("Three"), tool("d")) },
+    { type: "message", message: message(thought("Four"), tool("e", "quiet")) },
+    { type: "message", message: message(thought("Five"), tool("f")) },
+  ]);
+  assert.deepEqual(["a", "b", "d", "e", "f"].map(id => store.view.getSegment(id)?.tight), [false, false, false, true, true]);
+});
+
+test("Collapsed keeps top-level and nested failure counts without output details", () => {
+  for (const collapsedView of ["compact", "grouped", "auto"]) {
+    const config = readConfig({ collapsedView });
+    const store = createCallStore(name => toolLevel(config, name));
+    const renderer = createCallRenderer(config, store.view, new Map([
+      ["codemode", { nested: () => [{ name: "read", failed: true, error: "NESTED-FAILURE" }] }],
+    ]));
+    store.restoreBranch([{ type: "message", message: message(tool("shell", "bash"), tool("code", "codemode")) }]);
+    store.observeRender("bash", { ...observation("shell"), isError: true }, result("TOP-LEVEL-FAILURE\n}"));
+    store.observeRender("codemode", observation("code"), result("script succeeded"));
+    for (const width of [100, 38]) {
+      const rows = renderer.drawCall("shell", { ...d, width }, "collapsed");
+      const text = rows.map(stripTerminalSequences).join("\n");
+      assert.doesNotMatch(text, /TOP-LEVEL-FAILURE|NESTED-FAILURE|script succeeded|╰|}/);
+      assert.ok(rows.every(line => visibleWidth(line) <= width));
+      if (width === 100) {
+        assert.match(text, /1 failed/);
+        assert.match(text, /1 nested failed/);
+      }
+    }
+  }
 });
 
 test("out-of-order completions wait for earlier receipts, including persistent blocks", () => {

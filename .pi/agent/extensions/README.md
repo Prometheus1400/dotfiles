@@ -44,13 +44,13 @@ Two names to keep apart: `dashboard.ts` is the startup header; the `/dashboard` 
 
 ### quiet-transcript
 
-`quiet-transcript.ts` + `quiet-transcript/` (helper modules). Replaces Pi's per-call tool boxes with compact rows. With `minimal` thinking and tool levels, completed calls enter the transcript in order. Each assistant message starts a fresh segment; reply text and persistent blocks also separate segments. A segment leads with its thinking headline, when present:
+`quiet-transcript.ts` + `quiet-transcript/` (helper modules). Replaces Pi's per-call tool boxes with compact rows. With `minimal` thinking and tool levels, completed calls enter the transcript in order. Consecutive calls share one segment row. Reply text and persistent blocks separate segments; while thinking is visible, each thought also starts a segment, led by its headline, and these rows stack without a blank row between them:
 
 ```
 ▸ 󰧑 Checking the eviction path · 󰈙 read 2 · 󰌞 codemode → bash, read 2
 ```
 
-Minimal calls and thinking stream in a transient pane above the composer: elapsed time, tokens, the call in flight, and up to four detail rows. The pane disappears at settle without forcing a scrollback redraw. Completed segment rows stay put as the next segment starts. Failures keep one error line beneath the summary. To use this layout, set `levels.thinking` and the desired tools to `minimal`, and leave `redrawOnSettle` off. `inline` and `inline-until-done` still fold their open blocks.
+Minimal calls and thinking stream in a transient pane above the composer: elapsed time, tokens, the call in flight, and up to four detail rows. The pane disappears at settle without forcing a scrollback redraw. Completed segment rows stay put as the next segment starts. Collapsed summaries retain failure counts, not output details. To use this layout, set `levels.thinking` and the desired tools to `minimal`, and leave `redrawOnSettle` off. `inline` and `inline-until-done` still fold their open blocks.
 
 Also renders ACP nudge entries as `▸ acp · nudge · 35% of input budget · T1` notices, and compacts delegate notifications in user messages. The nudge measures against ACP's budget after output headroom; the footer measures against the full model window.
 
@@ -111,11 +111,11 @@ Set here: `edit`, `write`, and `ask_user_question` `persistent`; `todo` `hidden`
 
 Inline bash blocks wrap the command under their header: up to `previewRows.command` rows and the last `previewRows.short` output rows.
 
-Related Pi settings in use: `hideThinkingBlock: true` (Pi's own thinking block is hidden; `levels.thinking` controls where it appears).
+Thinking visibility is independent of Collapsed/Expanded. Pi’s thinking-visibility toggle (`app.thinking.toggle`) and `hideThinkingBlock` setting also control the quiet display: hidden means no live thought, historical headline, thinking icon/count, or folded label. Showing thinking restores its configured `levels.thinking` presentation without opening folded blocks. The toggle changes display only, not reasoning effort or stored content, and uses Pi’s switching toast rather than a footer indicator.
 
 ### codemode-view
 
-`codemode-view/index.ts`. Publishes a Quiet Transcript presentation for `codemode`. Collapsed summaries name the nested tools actually called, with counts for repeats and at most three kinds before `+N`. A failed nested call gets a receipt even when the script succeeds. Expanded shows a syntax-highlighted script capped at `expandedScriptRows` (four by default), every nested call with its arguments and status, and a short error tail when the script fails. Complete scripts are formatted with prettier.
+`codemode-view/index.ts`. Publishes a Quiet Transcript presentation for `codemode`. Collapsed summaries name the nested tools actually called, with counts for repeats and at most three kinds before `+N`. Nested failures contribute a failure count even when the script succeeds. Expanded shows a syntax-highlighted script capped at `expandedScriptRows` (four by default), every nested call with its arguments and status, and a short error tail when the script fails. Complete scripts are formatted with prettier.
 
 With an inline level, open Collapsed blocks show the script and nested calls. Successful result text stays hidden unless it leads with an error, such as a caught `TypeError`; that shows its first line and a count of the rest.
 

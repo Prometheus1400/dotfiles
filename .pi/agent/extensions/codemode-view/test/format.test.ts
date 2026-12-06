@@ -19,7 +19,7 @@ const setup = () => {
     presentations.set(name, presentation),
   );
   const config = readConfig({});
-  const rows = createToolRows({ config, presentations, levelOf: name => toolLevel(config, name), inlineThinking: () => false });
+  const rows = createToolRows({ config, presentations, levelOf: name => toolLevel(config, name), thinkingVisible: () => true, inlineThinking: () => false });
   const renderers = rows.renderersFor("codemode");
   assert.ok(renderers);
   const context = {

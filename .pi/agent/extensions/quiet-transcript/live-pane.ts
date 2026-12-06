@@ -10,9 +10,10 @@ export const livePaneRows = (
   ctx: SummaryContext,
   th: Theme,
   active: readonly Call[],
-  thinking: string,
+  thought: string,
   width: number,
 ): string[] => {
+  const thinking = ctx.thinkingVisible() ? thought : "";
   const room = Math.max(1, width - 2);
   const call = active[0];
   let lines: string[] = [];

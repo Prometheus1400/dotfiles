@@ -48,7 +48,11 @@ export type ThinkingMount = {
 };
 
 // Minimal thinking never puts streaming text into the history or opens it on expansion.
-const mountMinimalThinking = (levelOf: (name: string) => Level, getTheme: () => Theme | undefined): ThinkingMount => {
+const mountMinimalThinking = (
+  levelOf: (name: string) => Level,
+  getTheme: () => Theme | undefined,
+  thinkingVisible: () => boolean,
+): ThinkingMount => {
   const proto = AssistantMessageComponent.prototype;
   const updateContent = proto.updateContent;
   const render = proto.render;
@@ -69,7 +73,7 @@ const mountMinimalThinking = (levelOf: (name: string) => Level, getTheme: () => 
     const lines = render.call(this, width);
     const state = states.get(this);
     const th = getTheme();
-    if (!state?.label || !th) return lines;
+    if (!thinkingVisible() || !state?.label || !th) return lines;
     const label = th.fg("thinkingMedium", THINK_ICON) + " " + th.italic(th.fg("muted", state.label));
     return ["", " ".repeat(state.pad) + truncateToWidth(label, Math.max(1, width - 2 * state.pad), "…"), ...lines];
   };
@@ -93,11 +97,13 @@ export const mountInlineThinking = (
   showsThinking: (message: AssistantMessage, expanded: boolean) => boolean,
   foldsBack: (message: AssistantMessage) => boolean,
   thinkingRows: number,
+  thinkingVisible = () => true,
 ): ThinkingMount => {
-  if (level === "minimal") return mountMinimalThinking(levelOf, getTheme);
+  if (level === "minimal") return mountMinimalThinking(levelOf, getTheme, thinkingVisible);
   const proto: AssistantMessageComponent & { setExpanded?: (expanded: boolean) => void } = AssistantMessageComponent.prototype;
   const updateContent = proto.updateContent;
   const setExpanded = proto.setExpanded;
+  const setHideThinkingBlock = proto.setHideThinkingBlock;
   const live = new Set<AssistantMessageComponent>();
   const standalone = new WeakSet<AssistantMessageComponent>();
   const visibility = new WeakMap<AssistantMessageComponent, boolean>();
@@ -105,11 +111,11 @@ export const mountInlineThinking = (
   const syncVisibility = (component: AssistantMessageComponent) => {
     const message = thinkingMessages.get(component);
     const shown = standalone.has(component) && !!message && showsThinking(message, expandedOf.get(component) ?? false);
-    const hide = level !== "persistent" && !live.has(component) && !shown;
+    const hide = !thinkingVisible() || (level !== "persistent" && !live.has(component) && !shown);
     if (visibility.get(component) === hide) return;
     // Pi rebuilds the message in the setter, so record visibility first.
     visibility.set(component, hide);
-    component.setHideThinkingBlock(hide);
+    setHideThinkingBlock.call(component, hide);
   };
   const expand = function (this: AssistantMessageComponent, expanded: boolean) {
     expandedOf.set(this, expanded);
@@ -126,8 +132,7 @@ export const mountInlineThinking = (
     else standalone.delete(component);
   };
   const syncLabel = (component: AssistantMessageComponent) => {
-    if (level === "hidden" || level === "persistent") return;
-    const label = standalone.has(component) ? "▸ thinking" : "";
+    const label = thinkingVisible() && standalone.has(component) ? "▸ thinking" : "";
     // Components built outside Pi's transcript (the subagents view) start with Pi's default "Thinking..." label.
     if (labels.get(component) === label) return;
     // The setter re-renders the message, so record the label before calling it.
@@ -174,8 +179,15 @@ export const mountInlineThinking = (
     }
     syncLabel(this);
   };
+  // Pi's visibility toggle updates each message through this setter. Apply its setting without changing the
+  // configured fold policy, so enabling thinking does not open every folded block.
+  const setVisibility: typeof setHideThinkingBlock = function (this: AssistantMessageComponent, _hide) {
+    syncVisibility(this);
+    syncLabel(this);
+  };
   proto.updateContent = update;
   proto.setExpanded = expand;
+  proto.setHideThinkingBlock = setVisibility;
   // Consecutive thinking-only messages sit side by side in Pi's chat container; merge their labels there.
   const container = Object.getPrototypeOf(proto) as Container;
   const renderContainer = container.render;
@@ -212,6 +224,7 @@ export const mountInlineThinking = (
       fold();
       thinkingMessages.clear();
       if (proto.updateContent === update) proto.updateContent = updateContent;
+      if (proto.setHideThinkingBlock === setVisibility) proto.setHideThinkingBlock = setHideThinkingBlock;
       if (container.render === renderMerged) container.render = renderContainer;
       if (proto.setExpanded === expand) {
         if (setExpanded) proto.setExpanded = setExpanded;

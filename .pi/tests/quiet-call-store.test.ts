@@ -72,9 +72,9 @@ test("branch hydration respects visible breaks, native rows, and standalone pers
     { type: "compaction" },
     message(assistant(tool("h"))),
   ]);
-  assert.deepEqual(view.getSegment("a"), { ids: ["a", "b"], live: false });
-  assert.deepEqual(view.getSegment("d"), { ids: ["c", "d"], live: false });
-  for (const id of ["e", "f", "g", "h"]) assert.deepEqual(view.getSegment(id), { ids: [id], live: false });
+  assert.deepEqual(view.getSegment("a"), { ids: ["a", "b"], live: false, tight: false });
+  assert.deepEqual(view.getSegment("d"), { ids: ["c", "d"], live: false, tight: false });
+  for (const id of ["e", "f", "g", "h"]) assert.deepEqual(view.getSegment(id), { ids: [id], live: false, tight: false });
   assert.equal(view.getSegment("native"), undefined);
   assert.equal(view.getSegment("audit"), undefined);
   assert.equal(view.getThought("a"), "Plan");
@@ -131,16 +131,16 @@ test("stream snapshots replace draft order, and settlement folds live thinking b
   store.observeRender("read", observation("finished"), { content: [text("done")], details: undefined });
   store.observeRender("read", { ...observation("cancelled"), executionStarted: true });
   assert.equal(view.getSegment("draft"), undefined);
-  assert.deepEqual(view.getSegment("history"), { ids: ["history"], live: false });
-  assert.deepEqual(view.getSegment("cancelled"), { ids: ["cancelled"], live: true });
+  assert.deepEqual(view.getSegment("history"), { ids: ["history"], live: false, tight: false });
+  assert.deepEqual(view.getSegment("cancelled"), { ids: ["cancelled"], live: true, tight: false });
   assert.deepEqual(
     store.activeMinimalCalls().map(({ id }) => id),
     ["cancelled"],
   );
   store.finishAssistant(final, true);
-  assert.deepEqual(view.getSegment("finished"), { ids: ["finished"], live: true });
+  assert.deepEqual(view.getSegment("finished"), { ids: ["finished"], live: true, tight: false });
   store.settleRun();
-  assert.deepEqual(view.getSegment("finished"), { ids: ["finished", "cancelled"], live: false });
+  assert.deepEqual(view.getSegment("finished"), { ids: ["finished", "cancelled"], live: false, tight: false });
   assert.equal(view.getCall("cancelled")?.status, "fail");
   assert.equal(view.getThought("finished"), "Next checks");
 });

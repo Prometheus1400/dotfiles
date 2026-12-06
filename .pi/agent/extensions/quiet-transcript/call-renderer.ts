@@ -41,16 +41,17 @@ export const createCallRenderer = (
   transcript: CallView,
   toolPresentations: ReadonlyMap<string, ToolPresentation>,
   now = Date.now,
+  thinkingVisible = () => true,
 ) => {
   const rows = config.previewRows;
-  const ctx: SummaryContext = { config, transcript, toolPresentations, now, diffStats, grouped: new Set() };
+  const ctx: SummaryContext = { config, transcript, toolPresentations, now, thinkingVisible, diffStats, grouped: new Set() };
   const levelOf = (name: string) => toolLevel(config, name);
   const liveBlock = (c: Call): boolean => showsLiveBlock(config, transcript, c);
 
   const expandedGroup = (d: Draw, group: readonly Call[]): string[] => spaceBlocks(group.flatMap(c => {
     if (levelOf(c.name) === "hidden" || levelOf(c.name) === "native") return [];
-    const before = transcript.getThought(c.id);
-    const after = transcript.getThoughtAfter(c.id);
+    const before = thinkingVisible() ? transcript.getThought(c.id) : undefined;
+    const after = thinkingVisible() ? transcript.getThoughtAfter(c.id) : undefined;
     return [
       before ? [thoughtRow(ctx, d, before, "")] : [],
       standaloneBlock(ctx, rows, d, c, true),
@@ -76,7 +77,7 @@ export const createCallRenderer = (
     if (stable && transcript.canPublish?.(id) === false) return [];
     const standalone = () => standaloneBlock(ctx, rows, d, self, expanded);
     if (level === "persistent") {
-      const thought = (text: string | undefined): string[] => text ? [thoughtRow(ctx, d, text, "")] : [];
+      const thought = (text: string | undefined): string[] => thinkingVisible() && text ? [thoughtRow(ctx, d, text, "")] : [];
       return spaceBlocks([thought(transcript.getThought(id)), standalone(), thought(transcript.getThoughtAfter(id))]);
     }
     const seg = transcript.getSegment(id);
