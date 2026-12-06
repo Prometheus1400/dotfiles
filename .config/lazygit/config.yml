@@ -1,19 +1,34 @@
 git:
-  diffRenderers:
+  pagers:
     - colorArg: always
-      command: delta --features=catppuccin-mocha --paging=never
+      pager: >-
+        delta --config "$HOME/.config/delta/catppuccin.gitconfig"
+        --features=catppuccin-mocha --paging=never --line-numbers
+        --keep-plus-minus-markers --hunk-header-style=line-number
+        --hunk-header-decoration-style=none
+  autoRefresh: true
+  autoFetch: false
+  diffContextSize: 3
 gui:
+  screenMode: normal
+  portraitMode: never
+  mainPanelSplitMode: vertical
+  scrollHeight: 10
+  mouseEvents: false
   showFileTree: true
   showNumstatInFilesView: true
   nerdFontsVersion: "2"
   showDivergenceFromBaseBranch: arrowAndNumber
   showIcons: true
   border: "rounded"
-  sidePanelWidth: 0.25 # Reduces sidebar width to 20% of the screen
+  sidePanelWidth: 0.25
   expandFocusedSidePanel: true # Dynamically expands the active panel while shrinking others
   expandedSidePanelWeight: 8
   showCommandLog: false
+  showBottomLine: false
+  showRandomTip: false
   showListFooter: false
+  showPanelJumps: false
   theme:
     activeBorderColor:
       - "#89b4fa"
@@ -42,3 +57,11 @@ gui:
       - "#cdd6f4"
     authorColors:
       "*": "#b4befe"
+refresher:
+  refreshInterval: 2
+disableStartupPopups: true
+keybinding:
+  universal:
+    # Enter focuses the diff; i stages individual changes or toggles directories.
+    focusMainView: <enter>
+    goInto: i
