@@ -66,7 +66,8 @@ export default function (pi: ExtensionAPI) {
   const working = createWorkingIndicator({
     drawWorkingRow: (theme, stats, active, width) => rows.renderer.drawWorkingRow(theme, stats, active, width),
     activeCalls: () => rows.calls.activeMinimalCalls(),
-    drawLiveRows: (theme, active, thinking, width) => rows.renderer.drawLiveRows(theme, active, thinking, width),
+    completedPreview: () => rows.calls.completedPreview(),
+    drawLiveRows: (theme, calls, thinking, width) => rows.renderer.drawLiveRows(theme, calls, thinking, width),
     showsThinking: () => levelOf("thinking") === "minimal",
     hasActiveCalls: () => rows.calls.hasActiveCalls(),
     requestRender: () => rows.requestRender(),

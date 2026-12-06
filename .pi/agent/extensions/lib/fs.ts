@@ -20,6 +20,3 @@ export function atomicWrite(
     rmSync(temp, { force: true });
   }
 }
-
-/** Whether `error` is Node's "no such file or directory". */
-export const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";

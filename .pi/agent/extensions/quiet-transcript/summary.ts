@@ -286,7 +286,7 @@ const thoughtChip = (ctx: SummaryContext, th: Draw["th"], group: readonly Call[]
     count ? summaryTitle(th, THINK_ICON) + summaryCount(th, count) : undefined;
 };
 
-const summaryLine = (ctx: SummaryContext, d: Draw, entries: readonly Call[], open: boolean): string => {
+const summaryLine = (ctx: SummaryContext, d: Draw, entries: readonly Call[]): string => {
   const { th } = d;
   const group = entries.filter(c => levelOf(ctx.config, c.name) !== "hidden");
   const fails = group.filter(c => c.status === "fail").length;
@@ -305,8 +305,7 @@ const summaryLine = (ctx: SummaryContext, d: Draw, entries: readonly Call[], ope
     ...(nestedFails ? [th.fg("error", `${FAIL_ICON} ${nestedFails} nested failed`)] : []),
     ...(ms ? [th.fg("dim", duration(ms))] : []),
   ];
-  const lead = th.fg("accent", open ? "▾ " : "▸ ");
-  return lead + parts.join(sep(th));
+  return th.fg("accent", "▸ ") + parts.join(sep(th));
 };
 
 const groupedDetails = (ctx: SummaryContext, th: Draw["th"], kind: string, calls: readonly Call[]): string[] => {
@@ -327,11 +326,6 @@ const groupedDetails = (ctx: SummaryContext, th: Draw["th"], kind: string, calls
     return [...uniqueSuffixes(paths).values()].map(label => th.fg("toolOutput", label || "/"));
   }
   return [...new Set(calls.map(c => labelOf(summarize(ctx, c))).filter(Boolean))].map(label => th.fg("toolOutput", label));
-};
-
-export const foldedThinkingRow = (d: Draw, count: number): string => {
-  const { th } = d;
-  return fit(d, th.fg("accent", "▸ ") + summaryTitle(th, THINK_ICON, "thinking") + summaryCount(th, count));
 };
 
 const groupedSummary = (ctx: SummaryContext, d: Draw, group: readonly Call[]): string[] => {
@@ -381,7 +375,7 @@ const groupedSummary = (ctx: SummaryContext, d: Draw, group: readonly Call[]): s
 };
 
 export const collapsedSummary = (ctx: SummaryContext, d: Draw, group: readonly Call[]): string[] => {
-  const compact = summaryLine(ctx, d, group, false);
+  const compact = summaryLine(ctx, d, group);
   const key = `${group[0]?.id}:${d.width}`;
   const grouped = useGroupedView(ctx.config.collapsedView, visibleWidth(d.pad + compact), d.width) ||
     (ctx.config.collapsedView === "auto" && ctx.grouped?.has(key));
@@ -389,12 +383,10 @@ export const collapsedSummary = (ctx: SummaryContext, d: Draw, group: readonly C
   return grouped ? groupedSummary(ctx, d, group) : [fit(d, compact)];
 };
 
-export const summaryOpenLine = (ctx: SummaryContext, d: Draw, group: readonly Call[]): string => fit(d, summaryLine(ctx, d, group, true));
-
-// The call in flight: a summary that gives way when the row is full, so its own time always shows.
+// The preview's tool summary gives way when the row is full, so its own time always shows.
 const workingLine = (ctx: SummaryContext, th: Draw["th"], active: readonly Call[], room: number): string => {
   const c = active[0]!;
-  const time = elapsed(ctx, c);
+  const time = isActive(c) || c.durationMs !== undefined ? elapsed(ctx, c) : undefined;
   const tail = time ? `${sep(th)}${th.fg("dim", time)}` : "";
   const [icon, color] = callStyle(ctx, c);
   const prefix = displayKind(ctx, c) === "skill" ? th.fg(color, "skill: ") : "";

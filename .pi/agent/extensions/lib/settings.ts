@@ -132,6 +132,3 @@ export const settingsLeaves = ({ key, schema }: Section): Leaf[] => {
   walk(schema, key);
   return out;
 };
-
-export const settingsRows = (section: Section): string[] =>
-  settingsLeaves(section).map(({ path, value, description }) => `| \`${path}\` | \`${JSON.stringify(value)}\` | ${description} |`);

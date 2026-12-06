@@ -37,7 +37,7 @@ export async function snapshot(
     mode: "markdown",
     path: target.path,
     source: document.source,
-    blocks: renderBlocks(document.source, document.images),
+    blocks: renderBlocks(document.source, document.images, document.tokens),
     title: "Review rendered Markdown",
     description: "Select a passage or comment on a whole block.",
     revision: "working tree",

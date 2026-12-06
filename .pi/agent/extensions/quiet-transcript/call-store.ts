@@ -82,6 +82,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
   let builtVisible: boolean | undefined;
   // Segments at or after this index belong to the run in progress and are not folded yet.
   let liveFrom = Number.POSITIVE_INFINITY;
+  let lastCompletedMinimalCall: Call | undefined;
   // Bumped whenever anything a row draws from may have changed, so rows can reuse their last frame.
   let version = 0;
 
@@ -109,6 +110,15 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     }
     const after = [call.name, call.args, call.output, call.details, call.status, call.durationMs, call.startedAt];
     if (after.some((v, i) => v !== before[i])) version++;
+  };
+
+  const clearPreviewOnAssistantOutput = (message: MessageLike): void => {
+    if (!lastCompletedMinimalCall || !Array.isArray(message.content)) return;
+    const showThinking = levelOf("thinking") !== "hidden" && thinkingVisible();
+    if ((message.content as Block[]).some(b =>
+      b.type === "text" && b.text?.trim() || showThinking && b.type === "thinking" && b.thinking?.trim())) {
+      lastCompletedMinimalCall = undefined;
+    }
   };
 
   const thinkingText = (blocks: readonly Block[]): string =>
@@ -284,7 +294,10 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     hasActiveCalls: () => [...calls.values()].some(isActive),
     activeMinimalCalls: (): readonly Call[] =>
       [...calls.values()].filter(c => isActive(c) && levelOf(c.name) === "minimal" && inLiveSegment(c.id)),
+    // The dock keeps the last result through the gap before the next output.
+    completedPreview: (): Call | undefined => lastCompletedMinimalCall,
     startExecution(id: string) {
+      lastCompletedMinimalCall = undefined;
       const call = calls.get(id);
       if (call) call.startedAt ??= now();
       version++;
@@ -295,9 +308,11 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
       version++;
       call.status = isError ? "fail" : "ok";
       if (durationMs !== undefined) call.durationMs = durationMs;
+      if (levelOf(call.name) === "minimal") lastCompletedMinimalCall = call;
       return true;
     },
     restoreBranch(entries: readonly BranchEntry[]) {
+      lastCompletedMinimalCall = undefined;
       version++;
       thoughts.clear();
       thoughtsAfter.clear();
@@ -315,11 +330,13 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
       rebuild();
     },
     startRun() {
+      lastCompletedMinimalCall = undefined;
       version++;
       rebuild();
       liveFrom = segmentCount;
     },
     settleRun() {
+      lastCompletedMinimalCall = undefined;
       version++;
       // Held folds keep the run's segments open; releasing them settles the run again.
       if (!foldsHeld()) liveFrom = Number.POSITIVE_INFINITY;
@@ -329,16 +346,30 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
       rebuild();
     },
     startMessage(message: MessageLike, liveThinking: boolean) {
-      if (message.role === "assistant") streaming = itemsOfMessage(message, liveThinking);
-      else committed.push(...itemsOfMessage(message));
+      if (message.role === "assistant") {
+        clearPreviewOnAssistantOutput(message);
+        streaming = itemsOfMessage(message, liveThinking);
+      } else committed.push(...itemsOfMessage(message));
       version++;
       rebuild();
     },
     updateAssistant(message: MessageLike, liveThinking: boolean) {
+      clearPreviewOnAssistantOutput(message);
+      const previous = streaming;
       streaming = itemsOfMessage(message, liveThinking);
+      // Text growth within a block does not change segment boundaries.
+      if (
+        builtVisible === thinkingVisible() &&
+        previous.length === streaming.length &&
+        streaming.every((item, i) => {
+          const before = previous[i];
+          return item === before || (item.t === "call" && before?.t === "call" && item.id === before.id && item.name === before.name);
+        })
+      ) return;
       if (rebuild()) version++;
     },
     finishAssistant(message: MessageLike, liveThinking: boolean) {
+      clearPreviewOnAssistantOutput(message);
       commitMessage(message, itemsOfMessage(message, liveThinking && levelOf("thinking") === "inline"));
       streaming = [];
       version++;

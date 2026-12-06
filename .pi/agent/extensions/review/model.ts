@@ -10,4 +10,3 @@ export type MarkdownAnchor = { kind: "markdown"; path: string; start: number; en
 export type Anchor = FileAnchor | DiffAnchor | MarkdownAnchor;
 
 export const isCodeTarget = (target: Target): target is CodeTarget => target.mode === "code";
-export const isMarkdownTarget = (target: Target): target is MarkdownTarget => target.mode === "markdown";

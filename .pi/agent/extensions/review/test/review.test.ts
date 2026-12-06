@@ -7,6 +7,7 @@ import { basename, join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import { getOsc8LinkAtColumn, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { marked } from "marked";
 import review from "../index.ts";
 import { startReviewServer } from "../server.ts";
 import { discover, documents, renderBlocks, snapshot } from "../sources.ts";
@@ -231,6 +232,30 @@ test("highlights known fenced languages while preserving Markdown anchors and es
   assert.match(blocks[3]!.html, /<code class="language-mystery">&lt;img/);
   assert.doesNotMatch(blocks[3]!.html, /<img|hljs-/);
   assert.doesNotMatch(renderBlocks(`\`\`\`js\nconst big = '${"x".repeat(34 * 1024)}';\n\`\`\`\n`)[0]!.html, /hljs-/);
+});
+
+test("lexes Markdown once per snapshot and skips rendering on reuse", async t => {
+  const { root } = await fixture(t);
+  const quote = "> Build overview\n> ![Flow][chart]";
+  await writeFile(join(root, "README.md"), `# Header\n\n${quote}\n\n[chart]: flow.png\n`);
+  await writeFile(join(root, "flow.png"), Buffer.from([0, 1, 2]));
+  const [workspace] = await discover(root, signal);
+  const target = { mode: "markdown", path: "README.md" } as const;
+  const lexer = t.mock.method(marked, "lexer");
+  const parser = t.mock.method(marked, "parser");
+
+  const built = await snapshot(workspace!, target, signal);
+  assert.equal(lexer.mock.callCount(), 1);
+  if (built.mode !== "markdown") assert.fail();
+  const [, block] = built.blocks;
+  assert.ok(block);
+  assert.deepEqual([block.start, block.end, block.source], [3, 4, quote]);
+  assert.match(block.html, /<img src="data:image\/png;base64,AAEC" alt="Flow"/);
+
+  const parseCount = parser.mock.callCount();
+  const reused = await snapshot(workspace!, target, signal, id => (id === built.id ? built : undefined));
+  assert.equal(reused, built);
+  assert.equal(parser.mock.callCount(), parseCount);
 });
 
 test("loads a paginated PR snapshot through gh and rejects a moving head", async t => {

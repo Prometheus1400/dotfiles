@@ -11,6 +11,7 @@ type RunStats = { readonly elapsedMs: number; readonly tokens: number; readonly 
 type WorkingSource = {
   readonly drawWorkingRow: (theme: Theme, stats: RunStats, active: readonly Call[], width: number) => string;
   readonly activeCalls: () => readonly Call[];
+  readonly completedPreview: () => Call | undefined;
   readonly drawLiveRows: (theme: Theme, active: readonly Call[], thinking: string, width: number) => readonly string[];
   readonly showsThinking: () => boolean;
   readonly hasActiveCalls: () => boolean;
@@ -52,15 +53,18 @@ export const createWorkingIndicator = (source: WorkingSource) => {
   const sync = (): void => {
     if (!ui) return;
     const active = source.activeCalls();
+    const completed = active.length ? undefined : source.completedPreview();
+    const preview = completed ? [completed] : active;
     const stats = {
       elapsedMs: Date.now() - runStartedAt,
       tokens: completedOutput + liveOutput,
       estimated: completedOutputEstimated || liveOutputEstimated,
     };
-    const render = (theme: Theme, width: number): string[] => [
-      source.drawWorkingRow(theme, stats, active, width),
-      ...source.drawLiveRows(theme, active, source.showsThinking() ? thinking : "", width),
-    ].map(line => truncateToWidth(line, width, "…"));
+    const render = (theme: Theme, width: number): string[] => {
+      const detail = source.drawLiveRows(theme, preview, source.showsThinking() ? thinking : "", width);
+      return [source.drawWorkingRow(theme, stats, detail.length ? preview : active, width), ...detail]
+        .map(line => truncateToWidth(line, width, "…"));
+    };
     const next = agentRunning ? render(ui.theme, process.stdout.columns || 80).join("\n") : undefined;
     if (next === workingText) return;
     workingText = next;

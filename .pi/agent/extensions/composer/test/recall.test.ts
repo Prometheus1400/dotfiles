@@ -3,8 +3,26 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fakeCtx } from "../../../../tests/fake-pi.ts";
-import { readPrompts } from "../recall-history.ts";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { fakeCtx, fakePi } from "../../../../tests/fake-pi.ts";
+import { createHistory, readPrompts } from "../recall-history.ts";
+
+test("wider prompt recall loads session metadata on demand and shares it between scopes", async t => {
+  const list = t.mock.method(SessionManager, "listAll", async () => []);
+  const pi = fakePi();
+  const exec = t.mock.method(pi, "exec");
+  const cwd = tmpdir();
+  const ctx = fakeCtx({ cwd, sessionManager: { getSessionDir: () => undefined, getSessionFile: () => undefined } });
+  const prompts = [{ text: "current prompt", cwd, time: 1 }];
+  const history = createHistory(pi, ctx, prompts, 4, new AbortController().signal);
+  assert.equal(list.mock.callCount(), 0);
+  assert.equal(exec.mock.callCount(), 0);
+
+  const result = { prompts, inRepo: false };
+  assert.deepEqual(await Promise.all([history.load("repo"), history.load("all")]), [result, result]);
+  assert.equal(list.mock.callCount(), 1);
+  assert.equal(exec.mock.callCount(), 1);
+});
 
 test("missing prompt history is empty without a warning", async () => {
   const dir = await mkdtemp(join(tmpdir(), "prompt-recall-"));

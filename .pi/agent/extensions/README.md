@@ -29,7 +29,7 @@ Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load 
 | [subagents](#subagents)                     | Dock & subagents  | Delegate to subagents; `/subagents` browser; activity widget              |
 | [md-viewer](#md-viewer)                     | Review & files    | `/md` live Markdown widget above the composer                            |
 | [review](#review)                           | Review & files    | Local web dashboard: context usage, code and Markdown review             |
-| [session-files](#session-files)             | Review & files    | `/changed` opens unstaged Git files                                     |
+| [session-files](#session-files)             | Review & files    | `/changed` opens the current worktree in LazyGit                        |
 | [session-prs](#session-prs)                 | Review & files    | `pr` tool, PR status widget, `/prs`                                      |
 | [environment-context](#environment-context) | Context injection | Injects the local date and timezone, and whether it runs in a Rex pane   |
 | [skills-list](#skills-list)                 | Misc              | `/skills` browser                                                        |
@@ -66,7 +66,7 @@ Also renders ACP nudge entries as `▸ acp · nudge · 35% of input budget · T1
 | Collapsed | Headline-led compact or grouped summaries, persistent blocks, and a live pane for minimal calls |
 | Expanded | A header per call, thinking headlines, bounded scripts and diffs, question receipts, and short failure tails; hidden and native levels still apply |
 
-Expanded bash shows up to `previewRows.command` command rows and the last output line (three on failure). Reads, searches, and generic tools show headers only unless they fail. Presentation bodies use `previewRows.body`; codemode lists every nested call beneath its bounded script.
+In minimal mode, Bash and `web_search` show the command or query above up to four output rows. Both stay in the live pane until the next tool, visible thinking, reply, or end of the run. Expanded shows Bash’s last output row and up to `previewRows.command` command rows. Web search shows the first three result rows. Failures show the last three output rows. Reads and generic tools show headers only on success. Presentation bodies use `previewRows.body`; codemode lists every nested call beneath its bounded script.
 
 Leaving Expanded through Pi's own toggle lands on Collapsed.
 
@@ -486,19 +486,15 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 ### session-files
 
-`/changed` (or Ctrl+V) opens unstaged changes in your editor. When the current directory contains Git checkouts, pick `.` or a direct child checkout, including symlinked worktrees. `.` scopes the review to the current directory, even when the Git root is above it.
-
-The list includes unstaged edits and non-ignored untracked files, but not staged-only changes. Deleted files are reported without opening buffers. Neovim with Snacks.nvim shows a sidebar tree and a `pi changes` quickfix list that jumps to the first unstaged hunk in each file. Use `:PiChanged` or the configured keymap to reopen the tree. Other editors open the files directly. TUI only; the agent must be idle. Pi’s built-in clipboard shortcut is Alt+V.
+`/changed` (or Ctrl+V) opens the current Git worktree in LazyGit’s alternate screen using your usual LazyGit configuration. Press `q` to return to Pi. Requires `lazygit` on your PATH and an idle Pi TUI. Pi’s built-in clipboard shortcut is Alt+V.
 
 - Settings: `settings.json` → `changedFiles` (not set here):
 
 <!-- settings:changedFiles -->
 
-| Key           | Default        | Set here | What it does                                             |
-| ------------- | -------------- | -------- | -------------------------------------------------------- |
-| `enabled`     | `true`         | –        | Register `/changed`                                      |
-| `editor`      | `"nvim"`       | –        | Editor when `$PI_CHANGED_EDITOR` and `$EDITOR` are unset |
-| `nvimTreeKey` | `"<leader>tc"` | –        | nvim keymap that reopens the changed-files tree          |
+| Key       | Default | Set here | What it does        |
+| --------- | ------- | -------- | ------------------- |
+| `enabled` | `true`  | –        | Register `/changed` |
 
 <!-- /settings -->
 

@@ -45,7 +45,7 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { l
       if (content === undefined) {
         widgets.get(key)?.dispose?.();
         widgets.delete(key);
-      } else if (typeof content === "function") widgets.set(key, content(tui));
+      } else if (typeof content === "function") widgets.set(key, content(tui, theme));
       else widgets.set(key, { content, options });
     },
     setWorkingVisible: value => {
@@ -95,6 +95,7 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { l
   };
   handlers.get("session_start")({}, { mode: "rpc", hasUI: false, sessionManager });
   const native = {};
+  const assistantMessage = { role: "assistant", content, usage: { output: 0, totalTokens: 0 } };
   return {
     events,
     native: resolveRenderer(content[0].name, () => native) === native,
@@ -107,12 +108,14 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { l
     stopTui: () => handlers.get("session_shutdown")(),
     beginLive: () => {
       handlers.get("agent_start")({ type: "agent_start" });
-      handlers.get("message_start")({
-        type: "message_start",
-        message: { role: "assistant", content, usage: { output: 0, totalTokens: 0 } },
-      });
+      handlers.get("message_start")({ type: "message_start", message: assistantMessage });
     },
+    finishLiveMessage: () => handlers.get("message_end")({ type: "message_end", message: assistantMessage }),
     finishRun: () => handlers.get("agent_settled")({ type: "agent_settled" }),
+    toolEvent: (type, toolCallId = content[0].id) => handlers.get(type)({ type, toolCallId, isError: false }),
+    messageEvent: (type, role, content) => handlers.get(type)({
+      type, message: { role, content, usage: { output: 0, totalTokens: 0 } },
+    }),
     setFocused: value => {
       focused = value;
     },
@@ -154,6 +157,71 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { l
     },
   };
 }
+
+for (const nextOutput of ["tool", "thinking", "reply", "settle"]) {
+  test(`minimal bash command and output stay in the dock until ${nextOutput}`, t => {
+    const h = setup({ levels: { thinking: "minimal", bash: "minimal" } }, [
+      { name: "bash", arguments: { command: "make check" }, output: "checks passed" },
+    ], undefined, undefined, { live: true });
+    h.startTui();
+    t.after(h.stopTui);
+    const dock = () => h.widgets.get("quiet-transcript-live")?.render(80).join("\n") ?? "";
+    h.beginLive();
+    h.toolEvent("tool_execution_start");
+    h.render();
+    h.toolEvent("tool_execution_end");
+    h.messageEvent("message_start", "toolResult", []);
+    h.messageEvent("message_start", "assistant", []);
+    h.messageEvent("message_update", "assistant", [{ type: "thinking", thinking: " " }]);
+    assert.match(dock(), /make check[\s\S]*checks passed/);
+    h.setThinkingHidden(true);
+    h.messageEvent("message_update", "assistant", [{ type: "thinking", thinking: "Hidden thought" }]);
+    assert.match(dock(), /checks passed/);
+    h.setThinkingHidden(false);
+    const history = h.render();
+    assert.match(history, /bash/);
+    assert.doesNotMatch(history, /checks passed/);
+
+    if (nextOutput === "tool") h.toolEvent("tool_execution_start", "next-tool");
+    else if (nextOutput === "settle") h.finishRun();
+    else h.messageEvent("message_update", "assistant", nextOutput === "thinking"
+      ? [{ type: "thinking", thinking: "**Reviewing results**" }]
+      : [{ type: "text", text: "Done" }]);
+    assert.doesNotMatch(dock(), /make check|checks passed/);
+    if (nextOutput === "thinking") assert.match(dock(), /Reviewing results/);
+  });
+}
+
+test("minimal web search holds a bounded live preview and shows a result excerpt in Expanded", t => {
+  const h = setup({ levels: { thinking: "minimal", web_search: "minimal" } }, [{
+    name: "web_search",
+    arguments: { query: "release notes" },
+    output: "Answer starts here\nSecond result row\nThird result row\nFourth result row\n## Sources\nSource link",
+    isPartial: true,
+  }], undefined, undefined, { live: true });
+  h.startTui();
+  t.after(h.stopTui);
+  const dock = () => h.widgets.get("quiet-transcript-live")?.render(80).join("\n") ?? "";
+  h.beginLive();
+  h.finishLiveMessage();
+  h.toolEvent("tool_execution_start");
+  h.render();
+  const live = dock();
+  assert.match(live, /Third result row[\s\S]*Fourth result row[\s\S]*## Sources[\s\S]*Source link/);
+  assert.doesNotMatch(live, /Answer starts here|Second result row/);
+
+  h.toolEvent("tool_execution_end");
+  h.messageEvent("message_start", "assistant", []);
+  assert.match(dock(), /release notes[\s\S]*Source link/);
+  const collapsed = h.render(false);
+  assert.match(collapsed, /web_search/);
+  assert.doesNotMatch(collapsed, /result row|Source link/);
+  const expanded = h.render(true);
+  assert.match(expanded, /release notes[\s\S]*Answer starts here[\s\S]*Second result row[\s\S]*Third result row/);
+  assert.doesNotMatch(expanded, /Fourth result row|Sources|Source link/);
+  h.messageEvent("message_update", "assistant", [{ type: "text", text: "Here are the results." }]);
+  assert.doesNotMatch(dock(), /release notes|Source link/);
+});
 
 test("another transcript gets its own quiet rows and uses the two views", () => {
   const h = setup({}, ["README.md"]);

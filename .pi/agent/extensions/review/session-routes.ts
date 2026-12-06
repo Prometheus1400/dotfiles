@@ -1,10 +1,11 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createReviewDelivery, type DeliveryPort, type ReviewDelivery } from "./delivery.ts";
 import { diffQuote } from "../lib/git-diff.ts";
 import { HttpError, readJson, sendJson } from "./http.ts";
 import type { Anchor } from "./model.ts";
 import { discover, documents, snapshot, type Snapshot, type Target, type Workspace } from "./sources.ts";
+import { digest } from "./workspace.ts";
 
 type Draft = { id: string; anchor: Anchor; quote: string; body: string; snapshot: string };
 export type SessionBinding = [cwd: string, delivery: DeliveryPort, defaults?: AppearanceDefaults, context?: ContextRoutes];
@@ -30,7 +31,6 @@ const refLimit = 180;
 const noteLimit = 4000;
 const quoteLimit = 4000;
 const draftLimit = 30;
-const draftVersion = (list: Draft[]) => createHash("sha256").update(JSON.stringify(list)).digest("hex").slice(0, 24);
 const record = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new HttpError(400, "Expected an object.");
   return value as Record<string, unknown>;
@@ -206,15 +206,12 @@ export function createReviewSession(...[cwd, port, defaults, context]: SessionBi
     if (req.url === "/api/snapshot") {
       const workspace = await getWorkspace(body.workspace),
         target = parseTarget(body.target);
-      const key = createHash("sha256")
-        .update(JSON.stringify([workspace.id, target]))
-        .digest("hex")
-        .slice(0, 24);
+      const key = digest([workspace.id, target]);
       // Opening a page may show the last snapshot of this target at once; the page then syncs in the background.
       const recent = body.cached === true ? snapshots.get(latest.get(key) ?? "") : undefined;
       if (recent) {
         const list = drafts.get(key) ?? [];
-        return reply(res, 200, { key, data: recent.data, drafts: list, version: draftVersion(list), cached: true });
+        return reply(res, 200, { key, data: recent.data, drafts: list, version: digest(list), cached: true });
       }
       const cancelled = new AbortController();
       res.once("close", () => cancelled.abort());
@@ -228,14 +225,14 @@ export function createReviewSession(...[cwd, port, defaults, context]: SessionBi
       latest.set(key, data.id);
       const list = drafts.get(key) ?? [];
       // A caller that already has this snapshot only needs to know it is current.
-      if (body.known === data.id) return reply(res, 200, { key, unchanged: true, drafts: list, version: draftVersion(list) });
-      return reply(res, 200, { key, data, drafts: list, version: draftVersion(list) });
+      if (body.known === data.id) return reply(res, 200, { key, unchanged: true, drafts: list, version: digest(list) });
+      return reply(res, 200, { key, data, drafts: list, version: digest(list) });
     }
     if (req.url !== "/api/drafts" && req.url !== "/api/send") throw new HttpError(404, "Not found.");
     const cached = snapshots.get(id(body.snapshot));
     if (!cached) throw new HttpError(409, "This snapshot expired. Refresh the review and retry.");
     const current = drafts.get(cached.key) ?? [];
-    if ((req.url === "/api/drafts" || body.kind === "review") && body.version !== draftVersion(current))
+    if ((req.url === "/api/drafts" || body.kind === "review") && body.version !== digest(current))
       throw new HttpError(409, "Drafts changed in another tab. Refresh this review.");
     if (req.url === "/api/drafts") {
       if (submittedTarget === cached.key)
@@ -249,7 +246,7 @@ export function createReviewSession(...[cwd, port, defaults, context]: SessionBi
           throw new HttpError(409, "Too many reviews with drafts. Send or remove an existing draft first.");
         drafts.set(cached.key, list);
       }
-      return reply(res, 200, { version: draftVersion(list) });
+      return reply(res, 200, { version: digest(list) });
     }
     if (req.url === "/api/send") {
       const kind = body.kind;
@@ -285,7 +282,7 @@ export function createReviewSession(...[cwd, port, defaults, context]: SessionBi
         drafts.delete(cached.key);
         if (saved.length) submittedTarget = cached.key;
       }
-      return reply(res, 202, { message, version: draftVersion(kind === "review" ? [] : current) });
+      return reply(res, 202, { message, version: digest(kind === "review" ? [] : current) });
     }
     throw new HttpError(404, "Not found.");
   }
