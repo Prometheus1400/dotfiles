@@ -1,4 +1,6 @@
 import { estimateTokens, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth } from "@earendil-works/pi-tui";
+import { dockWorking } from "../composer-layout/roles.ts";
 import { startTicker } from "../lib/tui.ts";
 import type { Call } from "./call-store.ts";
 
@@ -49,22 +51,24 @@ export const createWorkingIndicator = (source: WorkingSource) => {
 
   const sync = (): void => {
     if (!ui) return;
-    const width = Math.max(10, (process.stdout.columns || 80) - 2);
     const active = source.activeCalls();
-    const rows = agentRunning ? [" " + source.drawWorkingRow(
-          ui.theme,
-          {
-            elapsedMs: Date.now() - runStartedAt,
-            tokens: completedOutput + liveOutput,
-            estimated: completedOutputEstimated || liveOutputEstimated,
-          },
-          active,
-          width - 1,
-        ), ...source.drawLiveRows(ui.theme, active, source.showsThinking() ? thinking : "", width)] : undefined;
-    const next = rows?.join("\n");
+    const stats = {
+      elapsedMs: Date.now() - runStartedAt,
+      tokens: completedOutput + liveOutput,
+      estimated: completedOutputEstimated || liveOutputEstimated,
+    };
+    const render = (theme: Theme, width: number): string[] => [
+      source.drawWorkingRow(theme, stats, active, width),
+      ...source.drawLiveRows(theme, active, source.showsThinking() ? thinking : "", width),
+    ].map(line => truncateToWidth(line, width, "…"));
+    const next = agentRunning ? render(ui.theme, process.stdout.columns || 80).join("\n") : undefined;
     if (next === workingText) return;
     workingText = next;
-    ui.setWidget(WIDGET, rows, { placement: "aboveEditor" });
+    ui.setWidget(WIDGET, agentRunning ? (_tui, theme) => ({
+      [dockWorking]: true as const,
+      render: width => render(theme, width),
+      invalidate() {},
+    }) : undefined, { placement: "aboveEditor" });
   };
 
   const stopTimer = (): void => {

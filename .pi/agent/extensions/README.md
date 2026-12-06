@@ -31,7 +31,6 @@ Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load 
 | [review](#review)                           | Review & files    | Local web dashboard: context usage, code and Markdown review             |
 | [session-files](#session-files)             | Review & files    | `/changed` opens unstaged Git files                                     |
 | [session-prs](#session-prs)                 | Review & files    | `pr` tool, PR status widget, `/prs`                                      |
-| [plan-mode](#plan-mode)                     | Review & files    | `/plan` drafts Markdown read-only, then pins an approved revision       |
 | [environment-context](#environment-context) | Context injection | Injects the local date and timezone, and whether it runs in a Rex pane   |
 | [skills-list](#skills-list)                 | Misc              | `/skills` browser                                                        |
 | [shell-guard](#shell-guard)                 | Misc              | Approval prompt for destructive shell commands                           |
@@ -112,7 +111,7 @@ Set here: `edit`, `write`, and `ask_user_question` `persistent`; `todo` `hidden`
 
 Inline bash blocks wrap the command under their header: up to `previewRows.command` rows and the last `previewRows.short` output rows.
 
-Related Pi settings in use: `hideThinkingBlock: true` (Pi's own thinking block is hidden; `levels.thinking` draws thinking inline instead).
+Related Pi settings in use: `hideThinkingBlock: true` (Pi's own thinking block is hidden; `levels.thinking` controls where it appears).
 
 ### codemode-view
 
@@ -504,33 +503,6 @@ The list includes unstaged edits and non-ignored untracked files, but not staged
 <!-- /settings -->
 
 - Disable: set `changedFiles.enabled` to `false` or delete `session-files/`.
-
-### plan-mode
-
-Start with `/plan` or `/plan <what to plan>`. Pi can inspect the repo and ask questions, but it can't edit the project in this mode. It saves drafts under `~/.pi/agent/plans/` and shows submitted revisions in the transcript. Reply normally to ask a question or request changes. Questions leave the revision ready to approve; changes come back as a new revision. With quiet-transcript, plan calls fold into the usual tool summary. Approval starts implementation and pins the exact revision above the editor.
-
-| Command | What it does |
-| ------- | ------------ |
-| `/plan` | Start planning, or open the action menu when planning or a revision is pinned. |
-| `/plan show` | Print the current draft or revision in the transcript. |
-| `/plan approve` | Approve the submitted revision and start implementation. |
-| `/plan <prompt>` | Start planning with a prompt, or send feedback while planning. |
-| `/plan edit` | Open the editor for a submitted draft and return to planning when saved. |
-| `/plan check` | Ask Pi to check the work against the approved revision. |
-| `/plan revise [feedback]` | Keep the approved revision pinned while drafting the next one. Optionally send feedback in the same command. |
-| `/plan open` | Reopen a saved draft without approving it. |
-| `/plan stop` | Exit read-only mode. Keep any approved revision pinned. |
-| `/plan clear` | Unpin the approved revision without exiting an active planning mode. The Markdown files stay on disk. |
-
-From the dotfiles checkout, run `npm ci --omit=dev --prefix .pi` to install the shell parser. The runtime checks built-in read tools and a narrow shell allowlist; it also checks each nested codemode call. This is a guard against unintended edits, not a sandbox. Tests, builds, subprocess tools, and subagents wait until approval. Only list additional tools you trust to be read-only. Machine-specific names, such as MCP tools, belong in `~/.pi/agent/plan-mode.local.json` as `{"allowTools":["exact_tool_name"]}`.
-
-<!-- settings:planMode -->
-
-| Key          | Default | Set here         | What it does                                                          |
-| ------------ | ------- | ---------------- | --------------------------------------------------------------------- |
-| `allowTools` | `[]`    | `["web_search"]` | Exact names of additional tools trusted to be read-only in Plan mode. |
-
-<!-- /settings -->
 
 ### session-prs
 

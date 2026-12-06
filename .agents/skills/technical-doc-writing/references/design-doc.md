@@ -46,9 +46,8 @@ them; on a large one, don't.
 The real options you weighed and why you rejected each — honest tradeoffs, not
 strawmen. Put them in a comparison table (option × criterion), then one sentence
 on why you picked the winner. Sequential essays of "Option A is… Option B is…"
-make the reader reconstruct the tradeoff. Include the null option: what happens
-if we do nothing, or do something smaller? "Do nothing" is always on the table,
-and a proposal that can't beat it isn't ready.
+make the reader reconstruct the tradeoff. Include the null, smaller, or
+incremental option when it is a live contender.
 
 ## Drawbacks / risks / failure modes
 Answer the blunt question the strongest RFC processes require as its own section

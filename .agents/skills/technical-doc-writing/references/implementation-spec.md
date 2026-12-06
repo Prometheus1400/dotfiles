@@ -4,7 +4,7 @@
 
 An implementation spec tells someone exactly how to build an approach that's already been agreed — because the design doc is approved, or the approach is obvious enough to skip one. Use it when a different person will implement than designed it, when the work spans multiple people or PRs and needs sequencing, or when the interfaces are intricate enough that getting them wrong is expensive.
 
-**Not** the right format when the approach itself is still in question — that's a design doc. A spec assumes the "what" and "why" are settled and focuses on the "how."
+**Not** the right format when the approach itself is still in question — that's a design doc. A spec assumes the "what" and "why" are settled and focuses on the "how." Local implementation choices can still be open: use a compact options → decision block for each live choice, or link to where it was decided.
 
 ## Skeleton
 

@@ -1,4 +1,4 @@
-import { dockActivity, dockFill, dockQueue, dockTurnSummary, type DockWidget } from "./roles.ts";
+import { dockActivity, dockFill, dockQueue, dockTurnSummary, dockWorking, type DockWidget } from "./roles.ts";
 
 export const isDockBlank = (line: string | undefined) => line !== undefined && line.replace(/\x1b\[[0-9;:]*m/g, "").trim() === "";
 
@@ -16,13 +16,15 @@ const rankOf = (child: DockWidget, rows: readonly string[]): Rank =>
   // Blank-only widgets deliberately hold the composer in place, so they keep their rows and position like fill.
   child[dockFill] || (rows.length > 0 && rows.every(isDockBlank))
     ? "fill"
-    : child[dockTurnSummary]
-      ? "summary"
-      : child[dockQueue]
-        ? "queue"
-        : child[dockActivity]
-          ? "activity"
-          : "reference";
+    : child[dockWorking]
+      ? "working"
+      : child[dockTurnSummary]
+        ? "summary"
+        : child[dockQueue]
+          ? "queue"
+          : child[dockActivity]
+            ? "activity"
+            : "reference";
 
 const trimBlank = (rows: readonly string[]): readonly string[] => {
   const first = rows.findIndex(line => !isDockBlank(line));

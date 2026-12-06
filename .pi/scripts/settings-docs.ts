@@ -17,7 +17,6 @@ import { settingsLeaves, type Section } from "../agent/extensions/lib/settings.t
 import { linksSettings } from "../agent/extensions/links/config.ts";
 import { settings as mdViewer } from "../agent/extensions/md-viewer/settings.ts";
 import { settings as startupUpdates } from "../agent/extensions/no-update-nag.ts";
-import { config as planMode } from "../agent/extensions/plan-mode/policy.ts";
 import { settings as quietTranscript } from "../agent/extensions/quiet-transcript/config.ts";
 import { settings as review } from "../agent/extensions/review/config.ts";
 import { changedFilesSettings } from "../agent/extensions/session-files/config.ts";
@@ -42,7 +41,6 @@ export const sections: readonly Section[] = [
   imageChips,
   linksSettings,
   mdViewer,
-  planMode,
   quietTranscript,
   review,
   sessionPrsSettings,

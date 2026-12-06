@@ -101,7 +101,8 @@ by the widget factory:
 
 - `dockFill`: an expanding panel, such as the Markdown viewer.
 - `dockActivity`: a small live activity group, such as running subagents.
-- `dockTurnSummary`: the final summary immediately above the editor.
+- `dockTurnSummary`: the final summary above the editor.
+- `dockWorking`: the live working pane below other widgets, followed only by queued input.
 
 For example, `{ [dockActivity]: true, render, invalidate }` opts a component
 into the activity slot. These are singleton roles, not a provider registry;

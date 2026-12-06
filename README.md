@@ -9,6 +9,7 @@ Reserve the `todo` tool for complex tasks where tracking dependencies or progres
 Press **Ctrl+O** (or run `/tool-view`) to toggle tool output between Collapsed
 and Expanded. Use `subagent` to delegate and `/subagents` to browse runs.
 With an empty composer, **↓** or **←** opens the shared subagent and process dock.
+Invoke `/skill:review` when you want a scope-only review; it never runs automatically.
 Use `/toast [message]` to preview a transient notification; toasts never enter
 the transcript, so use normal notifications for anything that needs action.
 

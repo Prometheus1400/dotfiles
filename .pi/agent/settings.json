@@ -53,9 +53,6 @@
     },
     "diffLines": 8
   },
-  "planMode": {
-    "allowTools": ["web_search"]
-  },
   "codeBlocks": {
     "style": "rail",
     "wrap": "truncate"

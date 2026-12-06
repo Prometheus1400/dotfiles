@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { stripTerminalSequences, TuiMainScreen, visibleWidth, type Terminal } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, TuiMainScreen, visibleWidth, type Component, type Terminal, type TUI } from "@earendil-works/pi-tui";
+import { dockWorking } from "../agent/extensions/composer-layout/roles.ts";
 import { createCallRenderer } from "../agent/extensions/quiet-transcript/call-renderer.ts";
 import { createCallStore } from "../agent/extensions/quiet-transcript/call-store.ts";
 import { readConfig, toolLevel } from "../agent/extensions/quiet-transcript/config.ts";
@@ -75,6 +76,7 @@ test("minimal partial output stays in the bounded live pane and never enters his
   assert.equal(live.length, 4);
   assert.match(live.join("\n"), /live-4[\s\S]*live-7/);
   assert.ok(live.every(line => visibleWidth(line) <= 30));
+  assert.ok(live.every(line => /^[│╰]/.test(stripTerminalSequences(line))));
   store.observeRender("bash", observation("shell"), result("all passed"));
   assert.match(draw("shell").join("\n"), /bash/);
   assert.doesNotMatch(draw("shell").join("\n"), /live-|all passed/);
@@ -145,23 +147,38 @@ test("Expanded bounds bash output and generic presentation bodies", () => {
 });
 
 test("the working widget owns transient rows and clears without requesting a full redraw", () => {
-  const widgets = new Map<string, readonly string[]>();
+  const widgets = new Map<string, Component>();
   const visibility: boolean[] = [];
+  const widths: number[] = [];
+  let detail: string[] = [];
   const working = createWorkingIndicator({
-    drawWorkingRow: () => "working", activeCalls: () => [], drawLiveRows: () => ["detail"],
+    drawWorkingRow: (_theme, _stats, _active, width) => { widths.push(width); return "working"; },
+    activeCalls: () => [], drawLiveRows: () => detail,
     showsThinking: () => true, hasActiveCalls: () => false, requestRender: () => assert.fail("no active call"),
   });
   working.bind({
     theme: th, setWorkingVisible: visible => { visibility.push(visible); },
     setWidget: (key, content) => {
-      assert.ok(content === undefined || Array.isArray(content));
       if (content === undefined) widgets.delete(key);
-      else widgets.set(key, content as readonly string[]);
+      else {
+        assert.equal(typeof content, "function");
+        if (typeof content !== "function") return;
+        const component = content({} as TUI, th);
+        assert.equal((component as unknown as Record<symbol, unknown>)[dockWorking], true);
+        widgets.set(key, component);
+      }
     },
   });
   try {
     working.startRun();
-    assert.deepEqual([...widgets.values()], [[" working", "detail"]]);
+    assert.deepEqual([...widgets.values()].flatMap(component => component.render(100)), ["working"]);
+    detail = ["╰ detail"];
+    working.tick();
+    for (const width of [14, 100]) {
+      assert.deepEqual([...widgets.values()].flatMap(component => component.render(width)), ["working", "╰ detail"]);
+      assert.equal(widths.at(-1), width);
+    }
+    assert.ok([...widgets.values()].flatMap(component => component.render(3)).every(line => visibleWidth(line) <= 3));
     working.settleRun();
     assert.equal(widgets.size, 0);
   } finally {

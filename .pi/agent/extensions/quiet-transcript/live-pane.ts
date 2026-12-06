@@ -13,7 +13,7 @@ export const livePaneRows = (
   thinking: string,
   width: number,
 ): string[] => {
-  const room = Math.max(1, width - 4);
+  const room = Math.max(1, width - 2);
   const call = active[0];
   let lines: string[] = [];
   if (call) {
@@ -29,5 +29,5 @@ export const livePaneRows = (
   }
   const cap = thinking && !call ? Math.min(4, ctx.config.previewRows.thinking) : 4;
   return (cap > 0 ? lines.slice(-cap) : []).map((line, i, all) =>
-    " " + outputRail(th, i === all.length - 1) + truncateToWidth(line, room, "…"));
+    outputRail(th, i === all.length - 1) + truncateToWidth(line, room, "…"));
 };

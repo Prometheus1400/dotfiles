@@ -1,6 +1,7 @@
 export const dockFill = Symbol.for("kaleb.pi.dock-fill");
 export const dockActivity = Symbol.for("kaleb.pi.dock-activity");
 export const dockTurnSummary = Symbol.for("kaleb.pi.dock-turn-summary");
+export const dockWorking = Symbol.for("kaleb.pi.dock-working");
 export const dockQueue = Symbol.for("kaleb.pi.dock-queue");
 
 type Role<K extends symbol> = { readonly [P in K]: true };
@@ -10,11 +11,13 @@ export type DockWidget = { readonly [role: symbol]: unknown } & (
   | Role<typeof dockFill>
   | Role<typeof dockActivity>
   | Role<typeof dockTurnSummary>
+  | Role<typeof dockWorking>
   | Role<typeof dockQueue>
   | {
       readonly [dockFill]?: never;
       readonly [dockActivity]?: never;
       readonly [dockTurnSummary]?: never;
+      readonly [dockWorking]?: never;
       readonly [dockQueue]?: never;
     }
 );

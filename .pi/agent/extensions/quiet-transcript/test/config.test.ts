@@ -60,6 +60,7 @@ test("arrays, fractions, and inherited tool names fall back instead of being rea
   assert.equal(toolLevel(value, "edit"), "persistent");
   assert.equal(toolLevel(value, "write"), "inline");
   assert.equal(toolLevel(value, "todo"), "minimal");
+  assert.equal(toolLevel(value, "thinking"), "inline-until-done");
   assert.equal(toolLevel(value, "toString"), "minimal");
   assert.equal(toolLevel(value, "constructor"), "minimal");
   assert.ok(problems.some(problem => problem.startsWith("quietTranscript.previewRows")));

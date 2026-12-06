@@ -1,6 +1,6 @@
-# ADR and postmortem
+# ADR, decision log, and postmortem
 
-Two "record" formats: one captures a decision, the other captures an incident. Both are about durable memory — writing down what would otherwise be lost or relitigated.
+An ADR captures one durable decision, a decision log captures related choices from discussion or review, and a postmortem captures an incident. Each preserves what would otherwise be lost or relitigated.
 
 ---
 
@@ -34,7 +34,7 @@ recorded.
 
 ### Notes and failure modes
 
-- **One decision per ADR.** If you're recording three decisions, write three.
+- **One decision per repository ADR.** Use separate ADRs for independently significant decisions; use a decision log for related choices from a discussion or review.
 - **Immutable — supersede, don't edit.** When a decision changes, write a new ADR and mark the old one `Superseded by ADR-XXXX`. The record of what you used to think is the point.
 - **Keep it short.** An ADR is a page, not a design doc. If it's growing a rollout plan and alternatives analysis, it wanted to be a design doc.
 - **Options as essays.** If you reach for MADR because the contenders matter, table them (option × driver). Don't write three paragraphs the reader has to align by hand.
@@ -52,6 +52,30 @@ show what else was on the table. MADR stays plain Markdown on purpose, so
 decisions are easy to write and easy to diff in version control. Use Nygard for
 the lightest possible record; reach for MADR when the alternatives are the part
 worth remembering.
+
+---
+
+## Decision log
+
+Use this when a review or discussion produces several related decisions, including choices still pending. Link the proposal or design rather than repeating its background.
+
+### Skeleton
+
+```
+# <Topic> — decision log
+Purpose and scope · Status · Date · Participants / approvers
+
+## Outcome index
+Group outcomes as decided / not doing / pending. Link to stable decision IDs;
+add priority where it affects follow-up.
+
+## Decision <ID>: <question or topic>
+Status · Decision date and approvers, if settled
+Options and material discussion → decision and rationale → actions
+For pending choices: recommendation, if any, and what would settle the question.
+```
+
+Keep IDs stable so summaries and follow-up work can cite a decision. Record material dissent and its attribution when relevant. Give actions owners and tracking links where available; do not present a recommendation as approval. When a decision changes, mark the old entry superseded and link the replacement.
 
 ---
 

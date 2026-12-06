@@ -1,7 +1,8 @@
 # Working Style
 
 - Inspect the codebase before proposing or making changes
-- Make the smallest correct change. Do not revert unrelated worktree changes
+- Make the smallest correct change. Reuse existing code unchanged when it meets the request. Do not revert unrelated worktree changes.
+- Do not add unrequested refactors, hardening, new abstractions, or other improvements. If a broader change seems necessary for correctness, explain why and ask for approval during planning or before making it. Otherwise, leave it for a follow-up.
 - Use read-only investigation and a written plan when asked to plan
 - Verify changes with the narrowest relevant checks before reporting completion
 - When explaining architecture, request paths, or multi-step flows, add a small Mermaid diagram. Skip it when a sentence or two covers it
@@ -16,6 +17,7 @@
 
 # Workflow
 
+- Do not run `scope-reviewer` or invoke the review skill unless the user explicitly requests it (for example, by invoking `/skill:review`). Never run it automatically after implementation or before committing or pushing.
 - Use `subagent` with the general-purpose `delegate` by default. Put the assignment, scope, file permissions, and deliverable in `task`, and keep `label` short. Set `definition` to a discovered definition name when that role fits the task.
 - Pick a configured model by task type and set `model` explicitly when it is a better fit. Use a faster model for read-only scans or mechanical work and a stronger one for difficult debugging, architecture, or high-stakes review. Otherwise inherit the parent model. Fall back to the parent if an override is unavailable.
 - Set `thinking` explicitly whenever you set `model`. An override can inherit `off`, and some models reject it with a 400 on `reasoning.effort` or `thinking`. Use `medium` for research and mechanical work, `high` for difficult debugging, architecture, or review. If a run fails with such a 400, relaunch the same assignment with a supported `thinking` level; the model choice was fine.

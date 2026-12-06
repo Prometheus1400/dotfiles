@@ -2,18 +2,19 @@
 name: technical-doc-writing
 description: >
   Write and review structured engineering documents: design docs, RFCs,
-  one-pagers, technical specs, architecture decision records (ADRs), and
-  postmortems. Covers choosing the format, structuring the argument so a
-  reader can decide or act, and reviewing a draft (yours or someone else's)
-  for gaps that get docs sent back. Use whenever the user is drafting,
+  one-pagers, technical specs, architecture decision records (ADRs), decision
+  logs, analyses, roadmaps, and postmortems. Covers choosing the format,
+  structuring the argument so a reader can decide or act, and reviewing a
+  draft for gaps that get docs sent back. Use whenever the user is drafting,
   outlining, structuring, tightening, or reviewing an internal engineering
   decision or design document, including phrasings like "write a design doc",
   "draft an RFC", "turn this into a one-pager", "spec out the implementation",
-  "write an ADR", "write up the postmortem", "review my design doc", or "does
-  this doc make sense", even when they don't name the format. Prefers tables,
-  diagrams, code blocks, and worked examples over prose walls. Don't table
-  leftover sentences. Not for API reference, READMEs, tutorials, end-user
-  docs, or general prose humanizing (use natural-writing).
+  "write a decision log", "write up an analysis", "draft a roadmap", "write an
+  ADR", "write up the postmortem", "review my design doc", or "does this doc
+  make sense", even when they don't name the format. Prefers tables, diagrams,
+  code blocks, and worked examples over prose walls. Don't table leftover
+  sentences. Not for API reference, READMEs, tutorials, end-user docs, or
+  general prose humanizing (use natural-writing).
 user_invocable: true
 arguments:
   - name: target
@@ -49,25 +50,36 @@ Before drafting, pin down three things. They change the shape of everything afte
 | **Design doc / RFC** | Propose a non-trivial technical approach and invite review | `references/design-doc.md` |
 | **Implementation / tech spec** | Tell someone exactly how to build an already-agreed approach | `references/implementation-spec.md` |
 | **ADR** | Record one decision and its rationale, durably | `references/adr-postmortem.md` |
+| **Decision log** | Capture related decisions, rationale, and pending items from a discussion or review | `references/adr-postmortem.md` |
+| **Analysis / investigation** | Answer a question from evidence, including benchmarks and gap analyses | `references/analysis-and-plans.md` |
+| **Roadmap / plan** | Sequence and track delivery toward a goal | `references/analysis-and-plans.md` |
 | **Postmortem** | Explain an incident: what happened, why, what changes | `references/adr-postmortem.md` |
 
 Read the matching reference file for the skeleton and section-by-section guidance. If two formats seem to fit, you usually want the lighter one first — a one-pager to align, then a design doc once the direction holds.
 
+For mixed docs, pick the dominant reader task; other jobs become sections or linked docs. Proposed versus decided is status, not a separate format.
+
 If the reader or the decision is genuinely unclear and would change how you write, ask the user one specific question instead of guessing and falling back on generic doc-voice.
+
+## Orientation and status
+
+- **State purpose and scope near the title.** One line on what this doc is for and what it does not cover.
+- **Lead with the answer, if there is one.** Give the problem and recommendation or conclusion in a short opening summary. Otherwise lead with the question and what will settle it. A decision log needs an outcome index, not a second introduction.
+- **Keep status true and visible.** Use the actual state, such as Draft, In review, Decided, Superseded, or Stalled. Record who agreed and when for settled decisions. Mark a superseded or stalled section both there and at the top of the doc; link its replacement if one exists. Move retained dead branches to a labeled appendix. Do not silently turn a recommendation into an approved decision.
 
 ## The spine most of these share
 
 The formats differ, but the load-bearing structure underneath most of them is the same, and each part earns its place:
 
-1. **Problem / context first.** State the problem before any solution. A reader who doesn't understand the problem can't evaluate the answer — they'll just pattern-match on whether it looks familiar.
+1. **Problem / context first.** Establish the problem before the detailed solution; the opening summary can pair the problem with the answer. A reader who doesn't understand the problem can't evaluate the answer — they'll just pattern-match on whether it looks familiar.
 2. **Goals and non-goals.** Non-goals do the most work per line in the whole doc: they stop reviewers from dragging in scope you deliberately cut, and they tell the implementer where to stop.
 3. **The proposal.** The actual answer, concrete enough to act on. Show it — diagram, table, code — where a paragraph would only describe it.
-4. **Alternatives considered.** This is what separates a design doc from a sales pitch. Showing the options you rejected, and why, proves you did the work and preempts the reviewer's first question: "why not X?" Include the null option — what happens if we do nothing, or do something smaller — because "do nothing" is always a real alternative, and a proposal that can't beat it isn't ready. Strawmen fool no one; use real alternatives with real tradeoffs.
+4. **Alternatives considered.** This is what separates a design doc from a sales pitch. Showing the options you rejected, and why, proves you did the work and preempts the reviewer's first question: "why not X?" Include the null, smaller, or incremental option when it is a live contender. Strawmen fool no one; use real alternatives with real tradeoffs.
 5. **Drawbacks, risks, and tradeoffs.** Answer the blunt question the strongest RFC processes bake in as a required section — "why should we *not* do this?" — then cover what could go wrong and what you're giving up. Naming a weakness yourself buys more trust than hiding it costs you.
 6. **Rollout / sequencing** (for anything that ships): how it lands safely, in what order, behind what flag, with what backout.
-7. **Open questions.** Surface what you haven't resolved. Hiding an open question doesn't close it; it just relocates it to a review comment, where it's more expensive.
+7. **Open questions.** Surface what you haven't resolved, what evidence or next step would resolve each question, and an owner if there is one. Hiding an open question doesn't close it; it just relocates it to a review comment, where it's more expensive.
 
-A one-pager compresses several of these to a line each; an implementation spec expands 3 and 6 and mostly skips 4. The reference files say which parts matter for each.
+A one-pager compresses several of these to a line each; an implementation spec expands 3 and 6 and compares only live local choices, linking to settled decisions. Analyses and plans have different skeletons; do not force them into the proposal spine. The reference files say which parts matter for each.
 
 ## Writing it well
 
@@ -115,7 +127,6 @@ A one-pager still follows this, at smaller scale: a three-row alternatives table
 
 ### Sentence-level habits
 
-- **Lead with the answer.** Put the conclusion in the first paragraph, then support it. This is the opposite of a mystery novel. Busy readers should get the decision before the reasoning; skimmers should get it at all.
 - **Cut throat-clearing and hedging.** Delete the "In today's landscape…" windup and the "it could perhaps be argued that this may…" qualifiers. Commit to the claim or drop it. Confidence isn't a tell; it's the absence of waffling.
 - **Break the symmetry.** The tidy intro → three balanced bullets → recap-that-restates-the-intro shape is a machine default. Let sections run to unequal lengths. End on your last real point, not a summary of points the reader just read.
 - **Drop inflated vocabulary.** delve, leverage (as a verb), robust, seamless, crucial, pivotal, myriad, underscore, foster, showcase. When a plainer word exists, use it — "use" over "leverage," "important" over "crucial."
@@ -128,7 +139,7 @@ For a deeper pass on prose that still reads like a model wrote it, the **natural
 
 ## Reviewing a doc
 
-Whether you're reviewing your own draft before sharing it or someone else's for feedback, read it three times as three different people:
+Whether you're reviewing your own draft before sharing it or someone else's for feedback, read it three times as three different people, skipping lenses that don't apply. An investigation need not be implementation-ready; a roadmap need not re-argue the design.
 
 - **The approver.** Can they reach a yes or no from this, and say why? If the doc doesn't surface a clear decision and the information needed to make it, it isn't ready.
 - **The implementer.** Could they build this without a follow-up meeting? Where would they get stuck or have to guess — including reconstructing a flow or an interface from prose?
@@ -136,10 +147,10 @@ Whether you're reviewing your own draft before sharing it or someone else's for 
 
 Then run the checklist:
 
-- Does the problem come before the solution?
+- Does the opening establish the problem and state the answer, or the question and what will settle it?
 - Is the motivation convincing to someone who didn't already want this?
 - Are non-goals stated explicitly?
-- Are the alternatives real, with honest reasons for rejection — or strawmen? Is "do nothing" addressed?
+- For a live choice, are the alternatives real, with honest reasons for rejection — or strawmen? Is a null, smaller, or incremental option addressed when it is a contender?
 - Does the doc own its drawbacks, or read as one-sided advocacy?
 - Is every claim falsifiable? "This will scale" is not; "handles 10k rps at p99 < 100ms on one node" is.
 - Are open questions surfaced, or conspicuously absent?
