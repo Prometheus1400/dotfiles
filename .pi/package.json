@@ -2,6 +2,7 @@
   "name": "pi-config",
   "private": true,
   "type": "module",
+  "workspaces": ["agent/extensions/*"],
   "scripts": {
     "setup": "npm install && node scripts/link-pi.mjs",
     "test": "node --test \"tests/**/*.test.{ts,mjs}\" \"agent/extensions/*/test/*.test.{ts,js}\"",

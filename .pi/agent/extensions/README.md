@@ -2,6 +2,7 @@
 
 Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load from `~/.pi/agent/extensions`. Pi auto-discovers every `name.ts` and every `name/index.ts` in this directory.
 
+- **Install dependencies** for all extensions with `npm run setup` in `~/dotfiles/.pi`. Extension packages are npm workspaces with a shared `.pi/package-lock.json`.
 - **Reload** with `/reload` after editing, installing dependencies, or changing settings.
 - **Disable** an extension by deleting (or moving out) its file or directory. Entries in `settings.json` named below can switch some features off without deleting anything. `settings.json` `packages` also lists `composer/index.ts` and `quiet-transcript.ts` by path; Pi loads each path once. Remove those entries too if you delete the files.
 - Cross-extension APIs (Work Dock providers, Quiet Transcript hints, Composer decorators, layout roles, native transcript decorations): [COMPOSITION.md](COMPOSITION.md).
@@ -119,7 +120,7 @@ Thinking visibility is independent of Collapsed/Expanded. Pi’s thinking-visibi
 
 With an inline level, open Collapsed blocks show the script and nested calls. Successful result text stays hidden unless it leads with an error, such as a caught `TypeError`; that shows its first line and a count of the rest.
 
-- Setup: `npm install` in `codemode-view/` (prettier). Without it, scripts are shown unformatted.
+- Setup: `npm run setup` in `.pi` (prettier). Without it, scripts are shown unformatted.
 - Disable: delete `codemode-view/`; codemode rows revert to header plus output.
 - Uses the `levels.codemode` setting from quiet-transcript (set here: `minimal`).
 - Settings: `settings.json` → `codemodeView`:
@@ -456,7 +457,7 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 <!-- /settings -->
 
-- Setup: `npm ci` in `md-viewer/` (`highlight.js`, `marked`, `puppeteer-core`; no `node_modules` is installed here at the moment). Env `PI_MD_CHROME` points to a Chromium binary if auto-detection fails.
+- Setup: `npm run setup` in `.pi` (`highlight.js`, `marked`, `puppeteer-core`). Env `PI_MD_CHROME` points to a Chromium binary if auto-detection fails.
 - Disable: delete `md-viewer/`.
 
 ### review
@@ -481,7 +482,7 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 <!-- /settings -->
 
-- Setup: Pi 1.6.1+, Node 22.19+, Git; `npm ci --omit=dev --prefix ~/.pi/agent/extensions/review`; `gh` authenticated for PR review.
+- Setup: Pi 1.6.1+, Node 22.19+, Git; `npm run setup` in `.pi`; `gh` authenticated for PR review.
 - Disable: delete `review/`. The `pi-dashboard` footer status goes with it.
 
 ### session-files
@@ -564,7 +565,7 @@ Both add a `<environment_context>` custom message before an agent run (and after
 
 `shell-guard/index.ts` + `policy.ts`. Parses `bash` tool calls, `process` start calls, and user `!`/`!!` shell commands, and asks `Cancel` / `Run once` before: recursive `rm` of broad or sensitive targets (the cwd or an ancestor, `$HOME`, top-level directories, `.git`, `~/Desktop`, `Documents`, `Downloads`, `Library`, `.ssh`, `.pi`, `.config`, and similar, or unresolved variables), `diskutil` erase/partition, `mkfs` or `dd of=` to a disk device, and destructive syntax it can't parse. Looks inside `sudo`/`env`/`command` and `sh -c` strings. With no UI it blocks and says approval is required.
 
-- Setup: `npm install` in `shell-guard/` (`sh-syntax`). Delete `shell-guard/` to disable.
+- Setup: `npm run setup` in `.pi` (`sh-syntax`). Delete `shell-guard/` to disable.
 - Settings: `settings.json` → `shellGuard`:
 
 <!-- settings:shellGuard -->
