@@ -4,6 +4,14 @@
     "mermaid": "streaming"
   },
   "theme": "catppuccin-mocha",
+  "contextTimeline": {
+    "weighting": "messages"
+  },
+  "footer": {
+    "contextPercent": {
+      "enabled": false
+    }
+  },
   "packages": [
     "npm:@juicesharp/rpiv-todo",
     "npm:pi-vim",

@@ -15,6 +15,7 @@ export const settings = section(
   "footer",
   group({
     contextPercent: group({
+      enabled: flag(true, "Show context usage as a percentage in the footer"),
       warning: int(70, "Context use at which the percentage turns to the warning color", { min: 0, max: 100 }),
       error: int(90, "Context use at which the percentage turns to the error color", { min: 0, max: 100 }),
     }),
@@ -149,7 +150,7 @@ export default function (pi: ExtensionAPI) {
           const usage = contextUsage();
           const level = pi.getThinkingLevel();
           const win = usage?.contextWindow ?? ctx.model?.contextWindow;
-          const pct = usage?.percent == null ? undefined : `${usage.percent.toFixed(1)}%`;
+          const pct = config.contextPercent.enabled && usage?.percent != null ? `${usage.percent.toFixed(1)}%` : undefined;
 
           const head = [modelLabel(), win ? window$(win) : "", level === "off" ? "" : cap(level)].filter(Boolean).join(" ");
           const mode = readVimMode();
