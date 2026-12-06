@@ -71,7 +71,9 @@ test("a one-call window folds the previous preview when a newer eligible call ap
   store.settleRun();
   assert.match(draw("before"), /read 2.*example 2/);
   assert.equal(draw("next"), "");
-  assert.match(draw("before", "expanded"), /FIRST BODY[\s\S]*FINAL BODY[\s\S]*LAST BODY[\s\S]*NEW BODY/);
+  const expanded = ["before", "example", "after", "next"].map(id => draw(id, "expanded")).join("\n");
+  assert.match(expanded, /read +a\.txt[\s\S]*example[\s\S]*read +b\.txt[\s\S]*example/);
+  assert.doesNotMatch(expanded, /FIRST BODY|FINAL BODY|LAST BODY|NEW BODY/);
 });
 
 test("the default window keeps five eligible calls open only during the current turn", () => {
@@ -112,7 +114,8 @@ test("the default window keeps five eligible calls open only during the current 
   store.restoreBranch([response, user, followup].map(message => ({ type: "message", message })));
   assert.deepEqual(visible(), []);
   assert.equal(hasOutput("e"), false);
-  assert.match(plain(drawCall("e", layout, "expanded")), /Check the next call[\s\S]*BODY e/);
+  assert.match(plain(drawCall("e", layout, "expanded")), /Check the next call[\s\S]*example/);
+  assert.doesNotMatch(plain(drawCall("e", layout, "expanded")), /BODY e/);
 });
 
 test("open collapsed codemode shows the script and nested calls, and result text only for errors", () => {
@@ -142,14 +145,17 @@ test("open collapsed codemode shows the script and nested calls, and result text
 
   store.observeRender("codemode", { ...call, isPartial: true }, payload);
   assertCollapsed();
-  assert.deepEqual(shownResults(plain(drawCall("code", layout, "expanded"))), output.slice(-5));
+  assert.equal(shownResults(plain(drawCall("code", layout, "expanded"))), null);
 
   store.observeRender("codemode", call, {
     ...payload,
     content: [{ type: "text", text: "Script completed\nWall time 0.1 seconds\nOutput:\n" }, ...payload.content],
   });
   assertCollapsed();
-  assert.deepEqual(shownResults(plain(drawCall("code", layout, "expanded"))), output);
+  const expanded = plain(drawCall("code", layout, "expanded"));
+  assert.equal(shownResults(expanded), null);
+  assert.match(expanded, /script-3[\s\S]*\+7 more lines[\s\S]*nested_probe/);
+  assert.doesNotMatch(expanded, /script-4/);
 
   const caught = "Script completed\nWall time 0.1 seconds\nOutput:\n\nTypeError: tools.missing does not exist.\nat line 2";
   store.observeRender("codemode", call, { ...payload, content: [{ type: "text", text: caught }] });
@@ -164,19 +170,20 @@ test("open collapsed codemode shows the script and nested calls, and result text
   assert.match(plain(drawCall("code", layout, "collapsed")), /script failed/);
   store.finishAssistant(response, false);
   store.settleRun();
-  assert.match(plain(drawCall("code", layout, "highlights")), /script failed/);
+  assert.match(plain(drawCall("code", layout, "expanded")), /script failed/);
 });
 
-test("persistent write previews keep their own block, line caps, and the configured key hint", () => {
+test("persistent write previews keep their own bounded block in both views", () => {
   const config = readConfig({ writeLines: 1, levels: { write: "persistent" } });
   const store = createCallStore(name => toolLevel(config, name));
   const { drawCall } = createCallRenderer(config, store.view, new Map());
   store.restoreBranch([{ type: "message", message: { role: "assistant", content: [tool("pin", "write")] } }]);
   store.observeRender("write", observation("pin", { path: "story.txt", content: "first\nsecond\nthird" }), result("Success"));
   const collapsed = drawCall("pin", layout, "collapsed");
-  assert.match(plain(collapsed), /story\.txt +\+3[\s\S]*1 \+ first[\s\S]*\+2 more lines +Ctrl\+O/);
+  assert.match(plain(collapsed), /story\.txt +\+3[\s\S]*1 \+ first[\s\S]*\+2 more lines/);
   assert.doesNotMatch(plain(collapsed), /second|third/);
   const expanded = drawCall("pin", { ...layout, width: 45 }, "expanded");
-  assert.match(plain(expanded), /first[\s\S]*second[\s\S]*third/);
+  assert.match(plain(expanded), /first[\s\S]*\+2 more lines/);
+  assert.doesNotMatch(plain(expanded), /second|third|Ctrl\+O/);
   assert.ok(expanded.every(row => visibleWidth(row) <= 45));
 });

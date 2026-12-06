@@ -5,8 +5,8 @@
 // Once the agent settles, foldable segments become compact or grouped summaries. Persistent calls
 // keep their own blocks and separate the summaries on either side:
 //   ▸ 󰏫 src/config.ts +2 -1 · 󰈙 2 󰍉  3 · 󰅖 1 failed · 14.2s
-// Ctrl+O cycles through Collapsed, Highlights, and Expanded. Highlights opens short
-// previews for failures and selected successful calls without unfolding their neighbors.
+// Ctrl+O toggles Collapsed and Expanded. Expanded shows a header per call and bounded previews.
+// Minimal thinking stays in the live pane and leaves only a headline in history.
 //
 // Rows are drawn at frame time from a store fed by the tool rows' own render calls (status, args,
 // results) and by message events (transcript order and the text between calls). Rows that another row
@@ -14,7 +14,6 @@
 //
 // Settings (`quietTranscript` in settings.json, all optional):
 //   collapsedView: "compact" | "grouped" | "auto" (group when the compact summary would be clipped)
-//   highlights: { [toolName]: boolean } (override success previews in Highlights)
 //   lead: "icon" | "dot" | "icon+dot" | "bar"
 //   levels: { [toolName]: "persistent" | "inline" | "inline-until-done" | "minimal" | "hidden" | "native" }
 //   inline stays open until the run settles. inline-until-done keeps running calls and the latest inlineKeep calls
@@ -65,6 +64,8 @@ export default function (pi: ExtensionAPI) {
   const working = createWorkingIndicator({
     drawWorkingRow: (theme, stats, active, width) => rows.renderer.drawWorkingRow(theme, stats, active, width),
     activeCalls: () => rows.calls.activeMinimalCalls(),
+    drawLiveRows: (theme, active, thinking, width) => rows.renderer.drawLiveRows(theme, active, thinking, width),
+    showsThinking: () => levelOf("thinking") === "minimal",
     hasActiveCalls: () => rows.calls.hasActiveCalls(),
     requestRender: () => rows.requestRender(),
   });
@@ -91,7 +92,7 @@ export default function (pi: ExtensionAPI) {
   // An agent view expands its messages itself; the main transcript follows Pi's tools-expanded state.
   const showsThinking = (message: AssistantMessage, expanded: boolean): boolean => {
     const own = ownerOf(message);
-    if (own) return expanded || own.toolView(false) === "highlights";
+    if (own) return expanded;
     return ui ? rows.toolView(ui.getToolsExpanded()) !== "collapsed" : false;
   };
 
@@ -117,7 +118,6 @@ export default function (pi: ExtensionAPI) {
   const syncToolsExpanded = (): void => {
     const expanded = expansionUi?.getToolsExpanded() ?? false;
     if (lastToolsExpanded && !expanded) {
-      rows.setHighlights(false);
       thinkingUI?.refresh();
     }
     lastToolsExpanded = expanded;
@@ -151,7 +151,6 @@ export default function (pi: ExtensionAPI) {
     const current = rows.toolView(expanded);
     const next = requested ?? rows.nextView(current);
     if (next === current) return;
-    if (next !== "expanded") rows.setHighlights(next === "highlights");
     if ((next === "expanded") !== expanded) ui.setToolsExpanded(next === "expanded");
     lastToolsExpanded = next === "expanded";
     thinkingUI?.refresh();
@@ -177,20 +176,19 @@ export default function (pi: ExtensionAPI) {
       nextViewLabel: expanded => own.nextView(own.toolView(expanded)),
       cycleView(expanded) {
         const next = own.nextView(own.toolView(expanded));
-        if (next !== "expanded") own.setHighlights(next === "highlights");
         return { expanded: next === "expanded", label: next };
       },
     };
   });
   pi.registerCommand("tool-view", {
-    description: "Switch tool output: collapsed, highlights, expanded",
+    description: "Switch tool output: collapsed, expanded",
     getArgumentCompletions: prefix => TOOL_VIEWS.filter(view => view.startsWith(prefix)).map(view => ({ value: view, label: view })),
     handler: async (args, ctx) => {
       if (!ctx.hasUI) return;
       const name = args.trim();
       const requested = TOOL_VIEWS.find(view => view === name);
       if (name && !requested) {
-        ctx.ui.notify("Usage: /tool-view [collapsed|highlights|expanded]", "warning");
+        ctx.ui.notify("Usage: /tool-view [collapsed|expanded]", "warning");
         return;
       }
       switchToolView(ctx.ui, requested);

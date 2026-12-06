@@ -72,7 +72,7 @@ test("a submitted plan shows the full Markdown in both transcript views", () => 
   assert.doesNotMatch(warning, /\/plan approve/);
 });
 
-test("settled plan calls fold in the configured transcript and can still be expanded", () => {
+test("settled plan calls fold in Collapsed and get a per-call header in Expanded", () => {
   const pi = fakePi();
   registerPlanMode(pi, "/agent");
   const settings = JSON.parse(readFileSync(new URL("../../../settings.json", import.meta.url), "utf8"));
@@ -103,7 +103,9 @@ test("settled plan calls fold in the configured transcript and can still be expa
   assert.equal(collapsed.length, 1);
   assert.match(collapsed[0] ?? "", /▸.*plan/);
   assert.doesNotMatch(collapsed.join("\n"), /Submitted revision r1/);
-  assert.match(rows.renderer.drawCall(id, draw, "expanded").join("\n"), /Submitted revision r1/);
+  const expanded = rows.renderer.drawCall(id, draw, "expanded").join("\n");
+  assert.match(expanded, /plan +submit/);
+  assert.doesNotMatch(expanded, /Submitted revision r1/);
 });
 
 test("a plan receipt uses the quiet notice in both transcript views", () => {

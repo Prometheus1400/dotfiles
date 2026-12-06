@@ -92,7 +92,7 @@ const emphasis = (lines: readonly DiffLine[]): Map<number, [number, number]> => 
 };
 
 // Edit and write: header, then a delta-style unified diff with a gutter line down the whole block.
-export const fileBlock = (ctx: SummaryContext, d: Draw, c: Call, expanded: boolean, indent = ""): string[] => {
+export const fileBlock = (ctx: SummaryContext, d: Draw, c: Call, indent = ""): string[] => {
   const { th } = d;
   const p = paletteFor(th);
   const kind = kindOf(c.name);
@@ -119,7 +119,7 @@ export const fileBlock = (ctx: SummaryContext, d: Draw, c: Call, expanded: boole
   if (!lines.length || (kind === "write" && !str(c.args.content))) return [header];
 
   const cap = kind === "write" ? ctx.config.writeLines : ctx.config.diffLines;
-  const shown = expanded ? lines : lines.slice(0, cap);
+  const shown = lines.slice(0, cap);
   const more = lines.length - shown.length;
   const numWidth = Math.max(...shown.map(l => (l.kind === "gap" ? 1 : String(l.n).length)));
   const lang = getLanguageFromPath(path);
@@ -150,8 +150,7 @@ export const fileBlock = (ctx: SummaryContext, d: Draw, c: Call, expanded: boole
     return `${d.pad}${gutter}${underBackground(padEnd(clipped, room), bg)}${RESET}`;
   });
   if (more > 0) {
-    const hint = d.keyText("app.tools.expand");
-    body.push(fit(d, `${indent}${th.fg("borderMuted", "╰ ")}${th.fg("dim", `… +${more} more lines${hint ? `  ${hint}` : ""}`)}`));
+    body.push(fit(d, `${indent}${th.fg("borderMuted", "╰ ")}${th.fg("dim", `… +${more} more lines`)}`));
   }
   return [header, ...body];
 };

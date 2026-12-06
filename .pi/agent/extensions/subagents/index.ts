@@ -42,13 +42,11 @@ export default function subagents(pi: ExtensionAPI) {
   publishToolPresentation(pi.events, "subagent", {
     icon: "\u{f06a9}",
     color: "toolTitle",
-    highlight: true,
     summarize: ({ definition, label }) =>
       `${typeof definition === "string" ? definition : "delegate"} · ${typeof label === "string" ? label : ""}`,
   });
   publishToolPresentation(pi.events, "contact_supervisor", {
     label: "contact supervisor",
-    highlight: true,
     summarize: ({ question }) => (typeof question === "string" ? question : ""),
   });
   publishToolPresentation(pi.events, "subagent_reply", { label: "subagent reply", summarize: () => "" });

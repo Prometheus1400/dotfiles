@@ -20,6 +20,8 @@ export const isActive = (call: Call): boolean => call.status === "running" || ca
 
 export type CallView = {
   readonly getCall: (id: string) => Call | undefined;
+  /** Whether this call and all calls before it have finished, so history can append in order. */
+  readonly canPublish?: (id: string) => boolean;
   readonly getThought: (id: string) => string | undefined;
   // Thinking from a later message that folds back into this call because no reply text came between them.
   readonly getThoughtAfter: (id: string) => string | undefined;
@@ -60,6 +62,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
   const calls = new Map<string, CallRecord>();
   const thoughts = new Map<string, string>();
   const thoughtsAfter = new Map<string, string>();
+  const published = new Set<string>();
   // Messages are matched by timestamp because branch entries and transcript components hold different copies.
   const committedMessages = new Set<number>();
   const foldedBack = new Set<number>();
@@ -127,6 +130,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     if (!thinkingText(blocks)) return undefined;
     const first = thinkingFoldTarget(blocks);
     if (first) return first.id && foldsThinkingWith(levelOf, first.name) ? { id: first.id, after: false } : undefined;
+    if (levelOf("thinking") === "minimal") return undefined;
     const previous = trailingCall();
     return previous ? { id: previous, after: true } : undefined;
   };
@@ -157,12 +161,12 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     if (!Array.isArray(message.content)) return [];
     const level = levelOf("thinking");
     const thoughtBoundary =
-      level === "persistent"
+      level === "persistent" || level === "minimal"
         ? BREAK
         : liveThinking && (level === "inline" || level === "inline-until-done")
           ? LIVE_THINKING_BREAK
           : undefined;
-    const out: Item[] = [];
+    const out: Item[] = level === "minimal" ? [BREAK] : [];
     for (const b of message.content as Block[]) {
       if (b.type === "text" && b.text?.trim()) out.push(BREAK);
       else if (thoughtBoundary && b.type === "thinking" && b.thinking?.trim()) out.push(thoughtBoundary);
@@ -200,6 +204,27 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
 
   const view: CallView = {
     getCall: id => calls.get(id),
+    canPublish(id) {
+      if (published.has(id)) return true;
+      const items = [...committed, ...streaming];
+      let found = false;
+      for (let i = items.length - 1; i >= 0; i--) {
+        const item = items[i]!;
+        if (item.t === "break") {
+          if (found) {
+            published.add(id);
+            return true;
+          }
+          continue;
+        }
+        found ||= item.id === id;
+        if (!found || levelOf(item.name) === "hidden" || levelOf(item.name) === "native") continue;
+        const call = calls.get(item.id);
+        if (!call || isActive(call)) return false;
+      }
+      if (found) published.add(id);
+      return found;
+    },
     getThought: id => thoughts.get(id),
     getThoughtAfter: id => thoughtsAfter.get(id),
     isRecent(id, count) {
@@ -252,6 +277,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
       version++;
       thoughts.clear();
       thoughtsAfter.clear();
+      published.clear();
       committedMessages.clear();
       foldedBack.clear();
       committed = [];

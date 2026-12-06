@@ -1,6 +1,5 @@
 // Codemode script view for quiet-transcript. Draws the script (formatted with prettier once its call is complete,
-// syntax highlighted) and the nested tool calls under the codemode row's header. Highlights previews successful
-// scripts on their own; Expanded shows the whole script, every nested call, and the full output.
+// syntax highlighted) and the nested tool calls under the codemode row's header.
 // Standalone: delete this directory (or its entry in settings) and codemode rows go back to header plus output.
 import { highlightCode, type ExtensionAPI, type Theme } from "@earendil-works/pi-coding-agent";
 import { publishToolPresentation, type ToolBodyCall, type ToolBodyOptions } from "../quiet-transcript/api.ts";
@@ -13,7 +12,8 @@ export const codemodeSettings = section(
   group({
     format: flag(true, "Format complete scripts with prettier"),
     printWidth: int(100, "Line width prettier formats scripts to", { min: 40 }),
-    nestedCalls: int(8, "Nested tool calls listed under a collapsed script; Expanded lists all", { min: 0 }),
+    nestedCalls: int(8, "Nested tool calls listed under a live script; Expanded lists all", { min: 0 }),
+    expandedScriptRows: int(4, "Script rows shown in Expanded, including the omission row", { min: 1 }),
   }),
 );
 type CodemodeConfig = Config<typeof codemodeSettings>;
@@ -36,7 +36,16 @@ const scriptLines = (code: string): string[] => {
   }
 };
 
-type Nested = { name?: string; args?: string; status?: string; durationMs?: number; error?: string };
+type Nested = { name: string; args?: string; status?: string; durationMs?: number; error?: string };
+type NestedMetadata = { readonly name: string; readonly failed: boolean; readonly error?: string };
+
+const nestedCalls = (details: unknown): Nested[] => (details as { calls?: Nested[] } | undefined)?.calls ?? [];
+const nestedMetadata = (details: unknown): readonly NestedMetadata[] =>
+  nestedCalls(details).map(({ name, status, error }) => ({
+    name,
+    failed: status === "error",
+    ...(error === undefined ? {} : { error }),
+  }));
 
 // Nested args arrive as JSON: show a lone field's value, several as key=value.
 const argsText = (raw: string): string => {
@@ -79,16 +88,20 @@ const body = (
     // Half-written scripts do not parse, so formatting waits for the complete call.
     if (call.status !== "pending") format(code);
     const lines = scriptLines(formattedScript(code) ?? code);
-    const streaming = call.status === "pending";
-    const cap = Math.max(1, maxRows - 1);
-    if (lines.length <= maxRows) rows.push(...lines);
-    else if (streaming) rows.push(th.fg("dim", `… ${lines.length - cap} earlier lines`), ...lines.slice(-cap));
-    else rows.push(...lines.slice(0, cap), th.fg("dim", `… +${lines.length - cap} more lines`));
+    if (view === "expanded") {
+      const scriptRows = Math.max(1, Math.min(config.expandedScriptRows, maxRows));
+      if (lines.length <= scriptRows) rows.push(...lines);
+      else rows.push(...lines.slice(0, scriptRows - 1), th.fg("dim", `… +${lines.length - scriptRows + 1} more lines`));
+    } else {
+      const streaming = call.status === "pending";
+      const cap = Math.max(1, maxRows - 1);
+      if (lines.length <= maxRows) rows.push(...lines);
+      else if (streaming) rows.push(th.fg("dim", `… ${lines.length - cap} earlier lines`), ...lines.slice(-cap));
+      else rows.push(...lines.slice(0, cap), th.fg("dim", `… +${lines.length - cap} more lines`));
+    }
   }
-  // Highlights previews only the script.
-  if (view === "highlights") return rows;
-  const nested = (call.details as { calls?: Nested[] } | undefined)?.calls ?? [];
-  const shown = Number.isFinite(maxRows) ? nested.slice(nested.length - config.nestedCalls) : nested;
+  const nested = nestedCalls(call.details);
+  const shown = view === "expanded" ? nested : Number.isFinite(maxRows) ? nested.slice(nested.length - config.nestedCalls) : nested;
   if (rows.length && shown.length) rows.push("");
   if (shown.length < nested.length) rows.push(th.fg("dim", `… ${nested.length - shown.length} earlier calls`));
   rows.push(...shown.map(c => nestedRow(th, c)));
@@ -103,6 +116,7 @@ export default function (pi: ExtensionAPI) {
   publishToolPresentation(pi.events, "codemode", {
     collapsedOutput: { rows: 1, text: scriptError },
     body: (call, options) => body(config, call, options, format),
+    nested: nestedMetadata,
     revision: ({ code }) => (typeof code === "string" ? formatGeneration(code) : 0),
   });
 

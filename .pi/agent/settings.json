@@ -41,16 +41,15 @@
   "quietTranscript": {
     "collapsedView": "auto",
     "skillReads": true,
-    "redrawOnSettle": true,
     "levels": {
       "edit": "persistent",
       "write": "persistent",
       "todo": "hidden",
-      "thinking": "inline-until-done",
+      "thinking": "minimal",
       "ask_user_question": "persistent",
-      "web_search": "inline-until-done",
-      "bash": "inline-until-done",
-      "codemode": "inline-until-done"
+      "web_search": "minimal",
+      "bash": "minimal",
+      "codemode": "minimal"
     },
     "diffLines": 8
   },

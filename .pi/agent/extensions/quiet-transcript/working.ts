@@ -9,16 +9,20 @@ type RunStats = { readonly elapsedMs: number; readonly tokens: number; readonly 
 type WorkingSource = {
   readonly drawWorkingRow: (theme: Theme, stats: RunStats, active: readonly Call[], width: number) => string;
   readonly activeCalls: () => readonly Call[];
+  readonly drawLiveRows: (theme: Theme, active: readonly Call[], thinking: string, width: number) => readonly string[];
+  readonly showsThinking: () => boolean;
   readonly hasActiveCalls: () => boolean;
   readonly requestRender: () => void;
 };
 
-type WorkingUi = Pick<ExtensionContext["ui"], "theme" | "setWorkingMessage">;
+type WorkingUi = Pick<ExtensionContext["ui"], "theme" | "setWidget" | "setWorkingVisible">;
+const WIDGET = "quiet-transcript-live";
 
-// Elapsed time, output tokens, and the call in flight, written into Pi's working message in place.
+// Elapsed time, output tokens, and transient detail in a widget above the composer.
 export const createWorkingIndicator = (source: WorkingSource) => {
   let ui: WorkingUi | undefined;
   let workingText: string | undefined;
+  let thinking = "";
   let stopTicker: (() => void) | undefined;
   let agentRunning = false;
   let runStartedAt = 0;
@@ -43,24 +47,24 @@ export const createWorkingIndicator = (source: WorkingSource) => {
     liveOutputEstimated = liveOutput > 0;
   };
 
-  // Change Pi's working text in place so nothing shifts while the tool is running.
   const sync = (): void => {
     if (!ui) return;
-    const next = agentRunning
-      ? source.drawWorkingRow(
+    const width = Math.max(10, (process.stdout.columns || 80) - 2);
+    const active = source.activeCalls();
+    const rows = agentRunning ? [" " + source.drawWorkingRow(
           ui.theme,
           {
             elapsedMs: Date.now() - runStartedAt,
             tokens: completedOutput + liveOutput,
             estimated: completedOutputEstimated || liveOutputEstimated,
           },
-          source.activeCalls(),
-          Math.max(10, (process.stdout.columns || 80) - 6),
-        )
-      : undefined;
+          active,
+          width - 1,
+        ), ...source.drawLiveRows(ui.theme, active, source.showsThinking() ? thinking : "", width)] : undefined;
+    const next = rows?.join("\n");
     if (next === workingText) return;
     workingText = next;
-    ui.setWorkingMessage(next);
+    ui.setWidget(WIDGET, rows, { placement: "aboveEditor" });
   };
 
   const stopTimer = (): void => {
@@ -79,6 +83,7 @@ export const createWorkingIndicator = (source: WorkingSource) => {
     bind(next: WorkingUi | undefined) {
       ui = next;
       workingText = undefined;
+      ui?.setWorkingVisible(false);
     },
     /** A frame rendered while a run is active; starts the elapsed-time tick. */
     tick() {
@@ -88,6 +93,7 @@ export const createWorkingIndicator = (source: WorkingSource) => {
     startRun() {
       if (!agentRunning) {
         runStartedAt = Date.now();
+        thinking = "";
         completedOutput = 0;
         completedOutputEstimated = false;
         liveOutput = 0;
@@ -105,12 +111,17 @@ export const createWorkingIndicator = (source: WorkingSource) => {
     /** Stop the tick without touching the working message, as when a session starts over. */
     halt() {
       agentRunning = false;
+      thinking = "";
       stopTimer();
+      sync();
     },
     beginMessage() {
+      thinking = "";
       estimatedAt = Number.NEGATIVE_INFINITY;
     },
     noteMessage(message: UsageMessage) {
+      thinking = message.content.some(b => b.type === "text" && b.text.trim() || b.type === "toolCall") ? "" :
+        message.content.filter(b => b.type === "thinking").map(b => b.thinking).join("\n\n");
       setLiveOutput(message);
       sync();
     },
@@ -123,12 +134,15 @@ export const createWorkingIndicator = (source: WorkingSource) => {
       }
       liveOutput = 0;
       liveOutputEstimated = false;
+      thinking = "";
       sync();
     },
     stop() {
       agentRunning = false;
       stopTimer();
       workingText = undefined;
+      ui?.setWidget(WIDGET, undefined);
+      ui?.setWorkingVisible(true);
       ui = undefined;
     },
   };

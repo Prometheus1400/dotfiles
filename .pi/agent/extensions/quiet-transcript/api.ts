@@ -11,17 +11,17 @@ export type ToolBodyCall = {
   readonly status: "pending" | "running" | "ok" | "fail";
   readonly output: string;
 };
-/** live: a regular open row in a non-expanded view; highlights: a Highlights preview; expanded: the Expanded view. */
-export type ToolBodyView = "live" | "highlights" | "expanded";
+/** live: an inline block; expanded: the bounded per-call history view. */
+export type ToolBodyView = "live" | "expanded";
 export type ToolBodyOptions = { readonly th: Theme; readonly maxRows: number; readonly view: ToolBodyView };
 
 export type ToolPresentation = {
   readonly label?: string;
   readonly icon?: string;
   readonly color?: ThemeColor;
-  /** Suggest showing short previews of successful calls in Highlights. */
-  readonly highlight?: boolean;
-  /** Lines drawn under the call's header in its opened block (live, Expanded, failed in Highlights). Styled, unclipped. */
+  /** Actual nested calls, used for the collapsed tool tally and nested failure receipt. */
+  readonly nested?: (details: unknown) => readonly { readonly name: string; readonly failed: boolean; readonly error?: string }[];
+  /** Lines drawn under the call's header. Styled, unclipped; respect maxRows in Expanded. */
   readonly body?: (call: ToolBodyCall, options: ToolBodyOptions) => readonly string[] | undefined;
   /**
    * Open Collapsed rows show only the first `rows` lines of a successful result, then a count of the rest; `text`
@@ -56,7 +56,7 @@ export type QuietTranscript = {
   restore(messages: readonly { role?: string; content?: unknown }[]): void;
   /** Feed the transcript's session events; ones that do not shape tool rows are ignored. */
   observe(event: AgentSessionEvent): void;
-  /** Ctrl+O's next view: it sets Highlights itself and returns whether tool rows should expand. */
+  /** Ctrl+O's next view and its tools-expanded state. */
   cycleView(expanded: boolean): { expanded: boolean; label: string };
   /** The view Ctrl+O would switch to. */
   nextViewLabel(expanded: boolean): string;

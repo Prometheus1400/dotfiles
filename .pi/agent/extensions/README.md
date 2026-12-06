@@ -12,7 +12,7 @@ Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load 
 
 | Extension                                   | Area              | What it does                                                             |
 | ------------------------------------------- | ----------------- | ------------------------------------------------------------------------ |
-| [quiet-transcript](#quiet-transcript)       | Transcript        | Folds tool calls into compact rows; `Ctrl+O` / `/tool-view` cycle views  |
+| [quiet-transcript](#quiet-transcript)       | Transcript        | Folds tool calls into compact rows; `Ctrl+O` / `/tool-view` toggle views  |
 | [codemode-view](#codemode-view)             | Transcript        | Formatted, highlighted codemode scripts under quiet-transcript rows      |
 | [code-blocks](#code-blocks)                 | Transcript        | Fenced code block style and table header color                           |
 | [image-chips](#image-chips)                 | Transcript        | Pasted image paths become `[Image N]` chips and attachments              |
@@ -45,26 +45,29 @@ Two names to keep apart: `dashboard.ts` is the startup header; the `/dashboard` 
 
 ### quiet-transcript
 
-`quiet-transcript.ts` + `quiet-transcript/` (helper modules). Replaces Pi's per-call tool boxes with compact rows. A _segment_ is the run of tool calls between two pieces of visible content. While the agent runs, consecutive `minimal` calls share a running summary. After it settles, foldable segments become a compact or grouped summary, for example:
+`quiet-transcript.ts` + `quiet-transcript/` (helper modules). Replaces Pi's per-call tool boxes with compact rows. With `minimal` thinking and tool levels, completed calls enter the transcript in order. Each assistant message starts a fresh segment; reply text and persistent blocks also separate segments. A segment leads with its thinking headline, when present:
 
 ```
-▸ 󰏫 src/config.ts +2 -1 · 󰈙 2 󰍉  3 · 󰅖 1 failed · 14.2s
+▸ 󰧑 Checking the eviction path · 󰈙 read 2 · 󰌞 codemode → bash, read 2
 ```
 
-Also renders the working row (elapsed time, tokens, call in flight), ACP nudge entries as `▸ acp · nudge · 35% of input budget · T1` notices, and compacts delegate notifications in user messages. The nudge measures against ACP's budget after output headroom; the footer measures against the full model window. Footer status `tools <view>` shows the current view.
+Minimal calls and thinking stream in a transient pane above the composer: elapsed time, tokens, the call in flight, and up to four detail rows. The pane disappears at settle without forcing a scrollback redraw. Completed segment rows stay put as the next segment starts. Failures keep one error line beneath the summary. To use this layout, set `levels.thinking` and the desired tools to `minimal`, and leave `redrawOnSettle` off. `inline` and `inline-until-done` still fold their open blocks.
 
-- Commands: `/tool-view [collapsed|highlights|expanded]`
-- Keys: `Ctrl+O` cycles Collapsed → Highlights → Expanded (only while the composer has focus)
+Also renders ACP nudge entries as `▸ acp · nudge · 35% of input budget · T1` notices, and compacts delegate notifications in user messages. The nudge measures against ACP's budget after output headroom; the footer measures against the full model window. Footer status `tools <view>` shows the current view.
+
+- Commands: `/tool-view [collapsed|expanded]`
+- Keys: `Ctrl+O` toggles Collapsed ↔ Expanded (only while the composer has focus)
 - Keys: `Ctrl+F` with an empty editor holds folds: nothing already drawn changes while you read back, so Pi never clears the scrollback to rewrite it. Press it again, or send the next prompt, to apply the held folds with one redraw. Footer status `folds held` shows while it's on.
 - Setup: none. APIs for other extensions are in [COMPOSITION.md](COMPOSITION.md#quiet-transcript-publish-presentation-hints).
 
 **Views**
 
-| View       | Shows                                                                                                                                                                                        |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Collapsed  | Compact or grouped summaries; live and persistent blocks still show                                                                                                                          |
-| Highlights | Collapsed, plus thinking and short previews of failed calls and selected successful calls (file changes, user-question answers, subagent calls); successful bash and codemode calls stay folded |
-| Expanded   | Every call open, with each thought in full (Pi's tools-expanded state)                                                                                                                       |
+| View | Shows |
+| --- | --- |
+| Collapsed | Headline-led compact or grouped summaries, persistent blocks, and a live pane for minimal calls |
+| Expanded | A header per call, thinking headlines, bounded scripts and diffs, question receipts, and short failure tails; hidden and native levels still apply |
+
+Expanded bash shows up to `previewRows.command` command rows and the last output line (three on failure). Reads, searches, and generic tools show headers only unless they fail. Presentation bodies use `previewRows.body`; codemode lists every nested call beneath its bounded script.
 
 Leaving Expanded through Pi's own toggle lands on Collapsed.
 
@@ -73,22 +76,20 @@ Leaving Expanded through Pi's own toggle lands on Collapsed.
 | Key                      | Values                                                                                                                                     | Default   | Set here  |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ | --------- | --------- |
 | `collapsedView`          | `compact`, `grouped`, `auto` (group when the compact summary would be clipped)                                                             | `compact` | `auto`    |
-| `highlights`             | `{ [tool]: boolean }`: override whether successful calls of that tool preview in Highlights, e.g. `{ "subagent": false, "web_search": true }` | none      | –         |
 | `lead`                   | `icon`, `dot`, `icon+dot`, `bar`                                                                                                           | `icon`    | –         |
 | `levels`                 | `{ [tool]: level }`, see below                                                                                                             | see below | see below |
 | `skillReads`             | `true` labels `SKILL.md` reads as `skill` (display only; uses the `read` level)                                                            | `false`   | `true`    |
 | `skillInvocations`       | `true` draws `/skill:name` messages as a `▸ skill: name` row; Ctrl+O or a click opens the skill body on the output rail                    | `true`    | –         |
-| `redrawOnSettle`         | `true` fully redraws the screen when a run settles, so the editor lands at the bottom after the run's rows fold; slow in long sessions     | `false`   | `true`    |
+| `redrawOnSettle`         | `true` fully redraws the screen when a run settles, so the editor lands at the bottom after the run's rows fold; slow in long sessions     | `false`   | –         |
 | `inlineKeep`             | number of recent `inline-until-done` tool calls to keep open during a run (at least 1)                                                     | `5`       | –         |
 | `diffLines`              | preview cap for edit blocks                                                                                                                | `20`      | `8`       |
 | `writeLines`             | preview cap for write blocks                                                                                                               | `8`       | –         |
 | `previewRows.output`     | output rows for a generic call                                                                                                             | `12`      | –         |
 | `previewRows.read`       | output rows for a read                                                                                                                     | `3`       | –         |
-| `previewRows.highlights` | output rows in a Highlights preview                                                                                                        | `6`       | –         |
 | `previewRows.short`      | output rows for bash and codemode                                                                                                          | `5`       | –         |
 | `previewRows.thinking`   | thinking rows while a message is still streaming                                                                                           | `4`       | –         |
-| `previewRows.command`    | command rows under a bash header outside Expanded                                                                                          | `2`       | –         |
-| `previewRows.body`       | rows a tool presentation may draw under its header outside Expanded                                                                        | `12`      | –         |
+| `previewRows.command`    | command rows under a bash header                                                                                          | `2`       | –         |
+| `previewRows.body`       | rows a tool presentation may draw under its header                                                                        | `12`      | –         |
 
 Invalid values fall back to the default.
 
@@ -99,36 +100,39 @@ Invalid values fall back to the default.
 | `persistent`        | The call keeps its own block after the run and separates the summaries on either side                                                                                                                |
 | `inline`            | Block stays open until the run settles, then folds into the summary                                                                                                                                  |
 | `inline-until-done` | Running calls and the `inlineKeep` most recent calls at this level stay open during the run. New calls at this level fold older finished calls into the summary. All calls fold when the run settles |
-| `minimal`           | Folded into the shared summary                                                                                                                                                                       |
+| `minimal`           | Live detail in the composer pane; completed calls join the shared summary                                                                                                                                                                       |
 | `hidden`            | Not shown                                                                                                                                                                                            |
 | `native`            | Pi's own renderer for that tool                                                                                                                                                                      |
 
-`levels.thinking` takes the same modes. `inline-until-done` folds thinking when the assistant message finishes; `native` keeps Pi's thinking rendering. Folded thinking that does not fold into a tool row shows as `▸ thinking`, and back-to-back labels share one row. `levels.bash: "native"` also keeps Pi's frame for user shell commands (`!` and `!!`); otherwise those are drawn as quiet rows.
+`levels.thinking` takes the same modes. `minimal` streams in the pane and keeps only a headline in history: the first bold line, or the first sentence. A thought followed by reply text keeps its own headline above the reply. `inline-until-done` folds thinking when the assistant message finishes; `native` keeps Pi's thinking rendering. Other folded thinking that does not fold into a tool row shows as `▸ thinking`, and back-to-back labels share one row. `levels.bash: "native"` also keeps Pi's frame for user shell commands (`!` and `!!`); otherwise those are drawn as quiet rows.
 
 Default levels: `edit`, `write`, `ask_user_question` → `inline`; `thinking` → `inline-until-done`.
 
-Set here: `edit`, `write`, and `ask_user_question` `persistent`; `todo` `hidden`; `thinking`, `web_search`, `bash`, and `codemode` `inline-until-done`.
+Set here: `edit`, `write`, and `ask_user_question` `persistent`; `todo` `hidden`; `thinking`, `web_search`, `bash`, and `codemode` `minimal`.
 
-Bash blocks wrap the command under their header: up to `previewRows.command` rows and the last `previewRows.short` output rows, or in Expanded the whole command and the last `previewRows.output` output rows.
+Inline bash blocks wrap the command under their header: up to `previewRows.command` rows and the last `previewRows.short` output rows.
 
 Related Pi settings in use: `hideThinkingBlock: true` (Pi's own thinking block is hidden; `levels.thinking` draws thinking inline instead).
 
 ### codemode-view
 
-`codemode-view/index.ts`. Publishes a Quiet Transcript presentation for the `codemode` tool: the script (formatted with prettier once its call is complete, syntax highlighted) and the nested tool calls under the row header. Open blocks in Collapsed show the script and nested calls without result text, except an error: a failed call shows its whole result, and a result that leads with an error (such as a caught `TypeError` returned as text) shows its first line and a count of the rest. Highlights can preview successful scripts; Expanded shows the whole script, every nested call, and the full output.
+`codemode-view/index.ts`. Publishes a Quiet Transcript presentation for `codemode`. Collapsed summaries name the nested tools actually called, with counts for repeats and at most three kinds before `+N`. A failed nested call gets a receipt even when the script succeeds. Expanded shows a syntax-highlighted script capped at `expandedScriptRows` (four by default), every nested call with its arguments and status, and a short error tail when the script fails. Complete scripts are formatted with prettier.
+
+With an inline level, open Collapsed blocks show the script and nested calls. Successful result text stays hidden unless it leads with an error, such as a caught `TypeError`; that shows its first line and a count of the rest.
 
 - Setup: `npm install` in `codemode-view/` (prettier). Without it, scripts are shown unformatted.
 - Disable: delete `codemode-view/`; codemode rows revert to header plus output.
-- Uses the `levels.codemode` setting from quiet-transcript (set here: `inline-until-done`).
+- Uses the `levels.codemode` setting from quiet-transcript (set here: `minimal`).
 - Settings: `settings.json` → `codemodeView`:
 
 <!-- settings:codemodeView -->
 
-| Key           | Default | Set here | What it does                                                          |
-| ------------- | ------- | -------- | --------------------------------------------------------------------- |
-| `format`      | `true`  | –        | Format complete scripts with prettier                                 |
-| `printWidth`  | `100`   | –        | Line width prettier formats scripts to                                |
-| `nestedCalls` | `8`     | –        | Nested tool calls listed under a collapsed script; Expanded lists all |
+| Key                  | Default | Set here | What it does                                                     |
+| -------------------- | ------- | -------- | ---------------------------------------------------------------- |
+| `format`             | `true`  | –        | Format complete scripts with prettier                            |
+| `printWidth`         | `100`   | –        | Line width prettier formats scripts to                           |
+| `nestedCalls`        | `8`     | –        | Nested tool calls listed under a live script; Expanded lists all |
+| `expandedScriptRows` | `4`     | –        | Script rows shown in Expanded, including the omission row        |
 
 <!-- /settings -->
 

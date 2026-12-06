@@ -7,6 +7,7 @@ import { type Call, type CallView, isActive } from "./call-store.ts";
 import { fitSummaryDetails, useGroupedView } from "./collapsed-view.ts";
 import { type Config, toolLevel } from "./config.ts";
 import { cleanNotificationField } from "./notification-heading.ts";
+import { headline } from "./headline.ts";
 import {
   type Draw,
   FAIL_ICON,
@@ -30,6 +31,8 @@ export type SummaryContext = {
   readonly toolPresentations: ReadonlyMap<string, ToolPresentation>;
   readonly now: () => number;
   readonly diffStats: (c: Call) => { add: number; rem: number };
+  /** Auto layout may grow to grouped, but never fold back at the same width. */
+  readonly grouped?: Set<string>;
 };
 
 const levelOf = (config: Config, name: string) => toolLevel(config, name);
@@ -170,7 +173,7 @@ export const toolTitle = (ctx: SummaryContext, th: Draw["th"], c: Call, label = 
 export const elapsed = (ctx: SummaryContext, c: Call): string | undefined =>
   c.durationMs !== undefined ? duration(c.durationMs) : c.startedAt !== undefined ? duration(ctx.now() - c.startedAt) : undefined;
 
-export const metaOf = (c: Call): string | undefined => exitNote(c);
+export const metaOf = (c: Call): string | undefined => exitNote(c) ?? (c.status === "fail" ? "failed" : undefined);
 
 const LINE_COUNTED = new Set(["bash", "read", "grep", "find", "ls", "codemode", "mcp", "process", "subagent"]);
 
@@ -188,6 +191,27 @@ const summaryTitle = (th: Draw["th"], icon: string, label?: string): string => t
 
 const summaryCount = (th: Draw["th"], count: number): string => th.fg("dim", ` ${count}`);
 
+export const nestedCalls = (ctx: SummaryContext, c: Call) => {
+  try {
+    return ctx.toolPresentations.get(c.name)?.nested?.(c.details) ?? [];
+  } catch {
+    return [];
+  }
+};
+
+const nestedLabel = (ctx: SummaryContext, calls: readonly Call[]): string => {
+  const counts = new Map<string, number>();
+  for (const c of calls) for (const nested of nestedCalls(ctx, c)) {
+    const name = cleanNotificationField(nested.name);
+    if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  const kinds = [...counts];
+  return kinds.length ? " → " + [
+    ...kinds.slice(0, 3).map(([name, count]) => name + (count > 1 ? ` ${count}` : "")),
+    ...(kinds.length > 3 ? [`+${kinds.length - 3}`] : []),
+  ].join(", ") : "";
+};
+
 const toolChips = (ctx: SummaryContext, th: Draw["th"], group: readonly Call[]): string[] => {
   const counts = new Map<string, { call: Call; count: number }>();
   for (const c of group) {
@@ -203,7 +227,8 @@ const toolChips = (ctx: SummaryContext, th: Draw["th"], group: readonly Call[]):
     const [icon] = callStyle(ctx, call);
     const skill = k === "skill" && n === 1 ? skillName(ctx, call) : undefined;
     const label = toolLabel(ctx, call, skill ? `skill: ${skill}` : k === "ask_user_question" ? "ask" : k);
-    return summaryTitle(th, icon, label) + (n > 1 ? summaryCount(th, n) : "");
+    return summaryTitle(th, icon, label) + (n > 1 ? summaryCount(th, n) : "") +
+      th.fg("dim", nestedLabel(ctx, group.filter(c => groupKey(ctx, c) === groupKey(ctx, call))));
   });
 };
 
@@ -244,14 +269,30 @@ const fileChips = (ctx: SummaryContext, th: Draw["th"], group: readonly Call[], 
 const thoughtCount = (transcript: CallView, group: readonly Call[]): number =>
   group.reduce((n, c) => n + (transcript.getThought(c.id) ? 1 : 0) + (transcript.getThoughtAfter(c.id) ? 1 : 0), 0);
 
+const segmentThought = (ctx: SummaryContext, group: readonly Call[]): string | undefined => {
+  for (const c of group) {
+    const text = ctx.transcript.getThought(c.id) ?? ctx.transcript.getThoughtAfter(c.id);
+    if (text) return headline(text);
+  }
+  return undefined;
+};
+
+const thoughtChip = (ctx: SummaryContext, th: Draw["th"], group: readonly Call[]): string | undefined => {
+  const title = segmentThought(ctx, group);
+  const count = thoughtCount(ctx.transcript, group);
+  return title ? `${th.fg("thinkingMedium", THINK_ICON)} ${th.italic(th.fg("muted", title))}` :
+    count ? summaryTitle(th, THINK_ICON) + summaryCount(th, count) : undefined;
+};
+
 const summaryLine = (ctx: SummaryContext, d: Draw, entries: readonly Call[], open: boolean): string => {
   const { th } = d;
   const group = entries.filter(c => levelOf(ctx.config, c.name) !== "hidden");
   const fails = group.filter(c => c.status === "fail").length;
   const ms = group.reduce((t, c) => t + (c.durationMs ?? 0), 0);
-  const thinks = thoughtCount(ctx.transcript, group);
+  const thought = thoughtChip(ctx, th, group);
+  const nestedFails = group.flatMap(c => nestedCalls(ctx, c)).filter(c => c.failed).length;
   const parts = [
-    ...(thinks ? [summaryTitle(th, THINK_ICON) + summaryCount(th, thinks)] : []),
+    ...(thought ? [thought] : []),
     ...fileChips(
       ctx,
       th,
@@ -259,6 +300,7 @@ const summaryLine = (ctx: SummaryContext, d: Draw, entries: readonly Call[], ope
     ),
     ...toolChips(ctx, th, group),
     ...(fails ? [th.fg("error", `${FAIL_ICON} ${fails} failed`)] : []),
+    ...(nestedFails ? [th.fg("error", `${FAIL_ICON} ${nestedFails} nested failed`)] : []),
     ...(ms ? [th.fg("dim", duration(ms))] : []),
   ];
   const lead = th.fg("accent", open ? "▾ " : "▸ ");
@@ -300,19 +342,21 @@ const groupedSummary = (ctx: SummaryContext, d: Draw, group: readonly Call[]): s
     if (row) row.push(c);
     else byKind.set(key, [c]);
   }
-  const thinks = thoughtCount(ctx.transcript, group);
-  const thinking = thinks ? [foldedThinkingRow(d, thinks)] : [];
+  const thought = thoughtChip(ctx, th, group);
+  const thinking = thought ? [fit(d, th.fg("accent", "▸ ") + thought)] : [];
   const rows = [...byKind.values()].map((calls, index) => {
     const first = calls[0]!;
     const kind = displayKind(ctx, first);
     const [icon] = callStyle(ctx, first);
     const singleSkill = kind === "skill" && calls.length === 1 ? skillName(ctx, first) : undefined;
     const label = toolLabel(ctx, first, singleSkill ? `skill: ${singleSkill}` : kind === "ask_user_question" ? "ask" : kind);
-    const title = summaryTitle(th, icon, label);
+    const title = summaryTitle(th, icon, label) + th.fg("dim", nestedLabel(ctx, calls));
     const failures = calls.filter(c => c.status === "fail").length;
+    const nestedFails = calls.flatMap(c => nestedCalls(ctx, c)).filter(c => c.failed).length;
     const tally = singleSkill ? "" : summaryCount(th, calls.length);
-    const failure = failures ? sep(th) + th.fg("error", `${failures} failed`) : "";
-    const lead = index === 0 && !thinks ? th.fg("accent", "▸ ") : "  ";
+    const failure = [failures ? `${failures} failed` : "", nestedFails ? `${nestedFails} nested failed` : ""].filter(Boolean)
+      .map(label => sep(th) + th.fg("error", label)).join("");
+    const lead = index === 0 && !thought ? th.fg("accent", "▸ ") : "  ";
     const fixedWidth = visibleWidth(d.pad + lead + tally + failure);
     const titleWidth = visibleWidth(title);
     const ms = calls.reduce((total, c) => total + (c.durationMs ?? 0), 0);
@@ -336,9 +380,16 @@ const groupedSummary = (ctx: SummaryContext, d: Draw, group: readonly Call[]): s
 
 export const collapsedSummary = (ctx: SummaryContext, d: Draw, group: readonly Call[]): string[] => {
   const compact = summaryLine(ctx, d, group, false);
-  return useGroupedView(ctx.config.collapsedView, visibleWidth(d.pad + compact), d.width)
-    ? groupedSummary(ctx, d, group)
-    : [fit(d, compact)];
+  const key = `${group[0]?.id}:${d.width}`;
+  const grouped = useGroupedView(ctx.config.collapsedView, visibleWidth(d.pad + compact), d.width) ||
+    (ctx.config.collapsedView === "auto" && ctx.grouped?.has(key));
+  if (grouped) ctx.grouped?.add(key);
+  const rows = grouped ? groupedSummary(ctx, d, group) : [fit(d, compact)];
+  const failure = group.find(c => c.status === "fail");
+  const nestedFailure = group.flatMap(c => nestedCalls(ctx, c)).find(c => c.failed);
+  const error = failure?.output.trim().split("\n").filter(Boolean).at(-1) ?? nestedFailure?.error;
+  if (error) rows.push(fit(d, "  " + d.th.fg("borderMuted", "╰ ") + d.th.fg("error", cleanNotificationField(error))));
+  return rows;
 };
 
 export const summaryOpenLine = (ctx: SummaryContext, d: Draw, group: readonly Call[]): string => fit(d, summaryLine(ctx, d, group, true));

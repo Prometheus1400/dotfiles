@@ -45,7 +45,7 @@ export const sessionSource = (session: AgentSession): TranscriptSource => ({
   },
 });
 
-const VIEW_ACTIONS: Readonly<Record<string, string>> = { collapsed: "collapse", highlights: "highlights", expanded: "expand" };
+const VIEW_ACTIONS: Readonly<Record<string, string>> = { collapsed: "collapse", expanded: "expand" };
 
 const failure = (message: AssistantMessage) =>
   message.stopReason === "aborted"
@@ -182,7 +182,6 @@ export const createTranscriptView = (source: TranscriptSource, tui: TUI, options
       expanded = quiet ? quiet.cycleView(expanded).expanded : !expanded;
       for (const component of tools.values()) component.setExpanded(expanded);
       for (const component of replies) (component as { setExpanded?(value: boolean): void }).setExpanded?.(expanded);
-      // Collapsed and Highlights share an expansion state, so quiet rows need a fresh render either way.
       root.invalidate();
     },
     dispose: unsubscribe,

@@ -1,5 +1,7 @@
 import { AssistantMessageComponent, BashExecutionComponent, type Theme } from "@earendil-works/pi-coding-agent";
-import { type Component, type Container, sliceByColumn } from "@earendil-works/pi-tui";
+import { type Component, type Container, sliceByColumn, truncateToWidth } from "@earendil-works/pi-tui";
+import { headline } from "./headline.ts";
+import { THINK_ICON } from "./draw.ts";
 import { drawInlineThinking, drawUserShell } from "./call-renderer.ts";
 import { foldsThinkingWith, type Level, thinkingFoldTarget } from "./config.ts";
 import { foldsHeld } from "./fold-hold.ts";
@@ -45,6 +47,44 @@ export type ThinkingMount = {
   readonly dispose: () => void;
 };
 
+// Minimal thinking never puts streaming text into the history or opens it on expansion.
+const mountMinimalThinking = (levelOf: (name: string) => Level, getTheme: () => Theme | undefined): ThinkingMount => {
+  const proto = AssistantMessageComponent.prototype;
+  const updateContent = proto.updateContent;
+  const render = proto.render;
+  const states = new WeakMap<AssistantMessageComponent, { label: string; pad: number }>();
+  const update: typeof updateContent = function (this: AssistantMessageComponent, message, streaming) {
+    const thought = message.content.filter(b => b.type === "thinking").map(b => b.thinking).join("\n\n");
+    const first = thinkingFoldTarget(message.content);
+    const folded = foldsThinkingWith(levelOf, first?.name);
+    const previous = states.get(this);
+    states.set(this, {
+      label: folded || (streaming === true && !message.content.some(b => b.type === "text" && b.text.trim()))
+        ? "" : headline(thought) || previous?.label || "",
+      pad: (this as unknown as { outputPad?: number }).outputPad ?? 1,
+    });
+    updateContent.call(this, { ...message, content: message.content.filter(b => b.type !== "thinking") }, streaming);
+  };
+  const draw: typeof render = function (this: AssistantMessageComponent, width) {
+    const lines = render.call(this, width);
+    const state = states.get(this);
+    const th = getTheme();
+    if (!state?.label || !th) return lines;
+    const label = th.fg("thinkingMedium", THINK_ICON) + " " + th.italic(th.fg("muted", state.label));
+    return ["", " ".repeat(state.pad) + truncateToWidth(label, Math.max(1, width - 2 * state.pad), "…"), ...lines];
+  };
+  proto.updateContent = update;
+  proto.render = draw;
+  return {
+    fold() {},
+    refresh() {},
+    dispose() {
+      if (proto.updateContent === update) proto.updateContent = updateContent;
+      if (proto.render === draw) proto.render = render;
+    },
+  };
+};
+
 // Render thinking at its transcript position and fold at the configured boundary.
 export const mountInlineThinking = (
   level: Exclude<Level, "native">,
@@ -54,6 +94,7 @@ export const mountInlineThinking = (
   foldsBack: (message: AssistantMessage) => boolean,
   thinkingRows: number,
 ): ThinkingMount => {
+  if (level === "minimal") return mountMinimalThinking(levelOf, getTheme);
   const proto: AssistantMessageComponent & { setExpanded?: (expanded: boolean) => void } = AssistantMessageComponent.prototype;
   const updateContent = proto.updateContent;
   const setExpanded = proto.setExpanded;

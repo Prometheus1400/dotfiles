@@ -42,11 +42,10 @@ export const createToolRows = (options: {
   const calls = createCallStore(levelOf);
   let presentations = options.presentations;
   let renderer = createCallRenderer(options.config, calls.view, presentations);
-  let highlights = false;
   let running = false;
   let requestRender: () => void = () => {};
   let keyText: KeybindingHints["keyText"] = () => "";
-  const toolView = (expanded: boolean): ToolView => (expanded ? "expanded" : highlights ? "highlights" : "collapsed");
+  const toolView = (expanded: boolean): ToolView => expanded ? "expanded" : "collapsed";
   const liveThinking = () => options.inlineThinking() && running;
 
   // A row draws the same lines until the store changes, unless a call it shows is still running (its time ticks).
@@ -131,17 +130,12 @@ export const createToolRows = (options: {
     configure(config: Config, next: ReadonlyMap<string, ToolPresentation>) {
       presentations = next;
       renderer = createCallRenderer(config, calls.view, presentations);
-      highlights = false;
     },
     /** Quiet renderers for a tool, or undefined when the tool keeps its own renderer. */
     renderersFor: (name: string): ToolRenderers | undefined => (levelOf(name) === "native" ? undefined : quiet(name)),
     toolView,
     /** The view after `current` in the Ctrl+O cycle. */
     nextView: (current: ToolView): ToolView => TOOL_VIEWS[(TOOL_VIEWS.indexOf(current) + 1) % TOOL_VIEWS.length]!,
-    /** Collapsed and Highlights share Pi's collapsed tool state; this picks between them. */
-    setHighlights(value: boolean) {
-      highlights = value;
-    },
     requestRender: () => requestRender(),
     /** After held folds are released: settle a run that ended while they were held. */
     releaseHeld() {
