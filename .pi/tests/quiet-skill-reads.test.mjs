@@ -322,17 +322,16 @@ test("Ctrl+O toggles two states only from the composer and is removed on shutdow
     assert.doesNotMatch(h.render(), /READ-BODY/);
     assert.match(h.render(), /FAILURE-BODY/);
     h.setFocused(true);
-    const status = () => h.statuses.get("tool-view")?.replace(/\x1b\[[0-9;]*m/g, "");
-    assert.equal(status(), "tools collapsed");
+    assert.equal(h.statuses.has("tool-view"), false);
     assert.equal(h.sendKey("o"), false);
     assert.equal(h.sendKey(ctrlO), true);
     assert.match(h.render(), /FAILURE-BODY/);
     assert.doesNotMatch(h.render(), /READ-BODY/);
-    assert.equal(status(), "tools expanded");
+    assert.equal(h.statuses.has("tool-view"), false);
     assert.equal(h.sendKey(ctrlO), true);
     assert.doesNotMatch(h.render(), /READ-BODY/);
     assert.match(h.render(), /FAILURE-BODY/);
-    assert.equal(status(), "tools collapsed");
+    assert.equal(h.statuses.has("tool-view"), false);
   } finally {
     h.stopTui();
   }

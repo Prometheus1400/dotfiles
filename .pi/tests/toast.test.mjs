@@ -73,16 +73,41 @@ test("caps the stack by dropping the oldest toast", () => {
   shutdown();
 });
 
-test("reload status becomes a toast, tool output status is dropped, other status stays native", () => {
+test("reload and tool output statuses become toasts, other status stays native", () => {
   const { open, shutdown } = setup();
   const chat = Object.create(InteractiveMode.prototype);
   chat.showStatus("Tool output: expanded");
-  assert.equal(open().length, 0);
+  assert.equal(open().length, 1);
+  assert.match(open()[0].component.render(40).join("\n"), /Tool output: expanded/u);
   chat.showStatus("Reloaded keybindings, extensions");
   assert.equal(open().length, 1);
   assert.match(open()[0].component.render(40).join("\n"), /Reloaded keybindings/u);
   assert.throws(() => chat.showStatus("Thinking level: high"), TypeError);
   assert.equal(open().length, 1);
+  shutdown();
+});
+
+test("tool view changes toast once per switch, without notices on startup or same-state requests", () => {
+  const { overlays, open, shutdown } = setup();
+  const chat = Object.assign(Object.create(InteractiveMode.prototype), {
+    toolOutputExpanded: false,
+    builtInHeader: {},
+    loadedResourcesContainer: { children: [] },
+    chatContainer: { children: [] },
+    pendingMessagesContainer: { children: [] },
+  });
+  assert.equal(open().length, 0);
+  chat.setToolsExpanded(false);
+  assert.equal(open().length, 0);
+  chat.toggleToolOutputExpansion();
+  assert.equal(overlays.length, 1);
+  assert.match(open()[0].component.render(40).join("\n"), /Tool output: expanded/u);
+  chat.setToolsExpanded(true);
+  assert.equal(overlays.length, 1);
+  chat.toggleToolOutputExpansion();
+  assert.equal(overlays.length, 2);
+  assert.equal(open().length, 1);
+  assert.match(open()[0].component.render(40).join("\n"), /Tool output: collapsed/u);
   shutdown();
 });
 

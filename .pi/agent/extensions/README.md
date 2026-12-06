@@ -52,9 +52,9 @@ Two names to keep apart: `dashboard.ts` is the startup header; the `/dashboard` 
 
 Minimal calls and thinking stream in a transient pane above the composer: elapsed time, tokens, the call in flight, and up to four detail rows. The pane disappears at settle without forcing a scrollback redraw. Completed segment rows stay put as the next segment starts. Failures keep one error line beneath the summary. To use this layout, set `levels.thinking` and the desired tools to `minimal`, and leave `redrawOnSettle` off. `inline` and `inline-until-done` still fold their open blocks.
 
-Also renders ACP nudge entries as `▸ acp · nudge · 35% of input budget · T1` notices, and compacts delegate notifications in user messages. The nudge measures against ACP's budget after output headroom; the footer measures against the full model window. Footer status `tools <view>` shows the current view.
+Also renders ACP nudge entries as `▸ acp · nudge · 35% of input budget · T1` notices, and compacts delegate notifications in user messages. The nudge measures against ACP's budget after output headroom; the footer measures against the full model window.
 
-- Commands: `/tool-view [collapsed|expanded]`
+- Commands: `/tool-view [collapsed|expanded]`. View changes show a toast.
 - Keys: `Ctrl+O` toggles Collapsed ↔ Expanded (only while the composer has focus)
 - Keys: `Ctrl+F` with an empty editor holds folds: nothing already drawn changes while you read back, so Pi never clears the scrollback to rewrite it. Press it again, or send the next prompt, to apply the held folds with one redraw. Footer status `folds held` shows while it's on.
 - Setup: none. APIs for other extensions are in [COMPOSITION.md](COMPOSITION.md#quiet-transcript-publish-presentation-hints).
@@ -188,7 +188,7 @@ With an inline level, open Collapsed blocks show the script and nested calls. Su
 
 ### toast
 
-`toast.ts` + `toast/api.ts` (helper: `toastChannel`, `showToast`). Bottom-right bordered overlay notices that fade after `holdMs`, up to `maxVisible` stacked, never entering the transcript. Also redirects Pi's `Reloaded …` status to a toast and drops `Tool output: …` status lines.
+`toast.ts` + `toast/api.ts` (helper: `toastChannel`, `showToast`). Bottom-right bordered overlay notices that fade after `holdMs`, up to `maxVisible` stacked, never entering the transcript. Also redirects Pi's `Reloaded …` and `Tool output: …` status notices to toasts.
 
 - Commands: `/toast [message]` previews one.
 - API: `pi.events.emit("toast:show", "text")` or `showToast(pi.events, { message, title?, key?, tone?, durationMs? })`. `tone` is `info`, `success`, `warning`, or `error`; a toast with the same `key` replaces the one on screen. Use real notifications for errors and anything needing action.
@@ -197,15 +197,15 @@ With an inline level, open Collapsed blocks show the script and nested calls. Su
 
 <!-- settings:toast -->
 
-| Key                  | Default | Set here | What it does                                                                 |
-| -------------------- | ------- | -------- | ---------------------------------------------------------------------------- |
-| `holdMs`             | `4500`  | –        | How long a toast stays before it fades, unless the request sets `durationMs` |
-| `fadeMs`             | `500`   | –        | How long a toast takes to fade out                                           |
-| `maxVisible`         | `4`     | –        | Most toasts stacked at once; the oldest closes first                         |
-| `maxWidth`           | `44`    | –        | Widest toast, in terminal cells                                              |
-| `bottomMargin`       | `6`     | –        | Rows between the bottom of the screen and the newest toast                   |
-| `reloadStatus`       | `true`  | –        | Show Pi's `Reloaded …` status notices as toasts instead of transcript lines  |
-| `hideToolViewStatus` | `true`  | –        | Drop Pi's `Tool output: …` status notices; the footer shows the tool view    |
+| Key                  | Default | Set here | What it does                                                                    |
+| -------------------- | ------- | -------- | ------------------------------------------------------------------------------- |
+| `holdMs`             | `4500`  | –        | How long a toast stays before it fades, unless the request sets `durationMs`    |
+| `fadeMs`             | `500`   | –        | How long a toast takes to fade out                                              |
+| `maxVisible`         | `4`     | –        | Most toasts stacked at once; the oldest closes first                            |
+| `maxWidth`           | `44`    | –        | Widest toast, in terminal cells                                                 |
+| `bottomMargin`       | `6`     | –        | Rows between the bottom of the screen and the newest toast                      |
+| `reloadStatus`       | `true`  | –        | Show Pi's `Reloaded …` status notices as toasts instead of transcript lines     |
+| `hideToolViewStatus` | `true`  | –        | Show Pi's `Tool output: …` status notices as toasts instead of transcript lines |
 
 <!-- /settings -->
 

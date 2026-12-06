@@ -105,23 +105,12 @@ export default function (pi: ExtensionAPI) {
   // Collapsed, matching Pi's own collapsed state.
   let expansionUi: ExtensionContext["ui"] | undefined;
   let lastToolsExpanded = false;
-  // The footer shows the current view, so it stays visible between toggles.
-  let viewStatus: string | undefined;
-  const syncViewStatus = (): void => {
-    if (!ui) return;
-    const view = rows.toolView(ui.getToolsExpanded());
-    const next = ui.theme.fg(view === "collapsed" ? "dim" : "accent", `tools ${view}`);
-    if (next === viewStatus) return;
-    viewStatus = next;
-    ui.setStatus("tool-view", next);
-  };
   const syncToolsExpanded = (): void => {
     const expanded = expansionUi?.getToolsExpanded() ?? false;
     if (lastToolsExpanded && !expanded) {
       thinkingUI?.refresh();
     }
     lastToolsExpanded = expanded;
-    syncViewStatus();
   };
 
   const syncHoldStatus = (): void => {
@@ -154,7 +143,6 @@ export default function (pi: ExtensionAPI) {
     if ((next === "expanded") !== expanded) ui.setToolsExpanded(next === "expanded");
     lastToolsExpanded = next === "expanded";
     thinkingUI?.refresh();
-    syncViewStatus();
     tuiHandle?.requestRender(true);
   };
 
@@ -241,8 +229,6 @@ export default function (pi: ExtensionAPI) {
         return { consume: true };
       });
     }
-    viewStatus = undefined;
-    syncViewStatus();
     syncHoldStatus();
     restoreBranch(ctx);
   });
@@ -261,8 +247,6 @@ export default function (pi: ExtensionAPI) {
     setFoldsHeld(false);
     syncHoldStatus();
     tuiHandle = undefined;
-    ui?.setStatus("tool-view", undefined);
-    viewStatus = undefined;
     ui = undefined;
   });
   pi.on("session_tree", (_event, ctx) => restoreBranch(ctx));
