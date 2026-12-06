@@ -79,7 +79,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
   let segmentOf = new Map<string, Segment>();
   let segmentCount = 0;
   let signature: string | undefined;
-  let builtVisible = thinkingVisible();
+  let builtVisible: boolean | undefined;
   // Segments at or after this index belong to the run in progress and are not folded yet.
   let liveFrom = Number.POSITIVE_INFINITY;
   // Bumped whenever anything a row draws from may have changed, so rows can reuse their last frame.
