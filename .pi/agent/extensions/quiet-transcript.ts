@@ -47,7 +47,8 @@ type AssistantMessage = Parameters<AssistantMessageComponent["updateContent"]>[0
 export default function (pi: ExtensionAPI) {
   let config = readConfig(undefined);
   const levelOf = (name: string) => toolLevel(config, name);
-  const thinkingVisible = () => pi.getSettings().hideThinkingBlock !== true;
+  let shutdownThinkingVisible: boolean | undefined;
+  const thinkingVisible = () => shutdownThinkingVisible ?? (pi.getSettings().hideThinkingBlock !== true);
   let thinkingUI: ThinkingMount | undefined;
   let presentations: ReadonlyMap<string, ToolPresentation> = new Map();
   // One set of rows for the main transcript: on /reload Pi rebuilds the chat before session_start, so rows it builds
@@ -239,6 +240,8 @@ export default function (pi: ExtensionAPI) {
     restoreBranch(ctx);
   });
   pi.on("session_shutdown", () => {
+    // Pi can still render the old transcript while loading the next runtime.
+    shutdownThinkingVisible = thinkingVisible();
     working.stop();
     thinkingUI?.dispose();
     thinkingUI = undefined;

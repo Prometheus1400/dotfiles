@@ -30,7 +30,7 @@ Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load 
 | [subagents](#subagents)                     | Dock & subagents  | Delegate to subagents; `/subagents` browser; activity widget              |
 | [md-viewer](#md-viewer)                     | Review & files    | `/md` live Markdown widget above the composer                            |
 | [review](#review)                           | Review & files    | Local web dashboard: context usage, code and Markdown review             |
-| [session-files](#session-files)             | Review & files    | `/changed` opens the current worktree in LazyGit                        |
+| [session-files](#session-files)             | Review & files    | `/changed` opens the current worktree in Neovim Diffview                 |
 | [session-prs](#session-prs)                 | Review & files    | `pr` tool, PR status widget, `/prs`                                      |
 | [environment-context](#environment-context) | Context injection | Injects the local date and timezone, and whether it runs in a Rex pane   |
 | [skills-list](#skills-list)                 | Misc              | `/skills` browser                                                        |
@@ -112,7 +112,7 @@ Set here: `edit`, `write`, and `ask_user_question` `persistent`; `todo` `hidden`
 
 Inline bash blocks wrap the command under their header: up to `previewRows.command` rows and the last `previewRows.short` output rows.
 
-Thinking visibility is independent of Collapsed/Expanded. Pi’s thinking-visibility toggle (`app.thinking.toggle`) and `hideThinkingBlock` setting also control the quiet display: hidden means no live thought, historical headline, thinking icon/count, or folded label. Showing thinking restores its configured `levels.thinking` presentation without opening folded blocks. The toggle changes display only, not reasoning effort or stored content, and uses Pi’s switching toast rather than a footer indicator.
+Thinking visibility is independent of Collapsed/Expanded. Pi’s thinking-visibility toggle (`app.thinking.toggle`) and `hideThinkingBlock` setting also control the quiet display: hidden means no live thought, historical headline, thinking icon/count, or folded label. Showing thinking restores its configured `levels.thinking` presentation without opening folded blocks. The toggle shows a toast and changes display only, not reasoning effort or stored content.
 
 ### codemode-view
 
@@ -189,7 +189,7 @@ With an inline level, open Collapsed blocks show the script and nested calls. Su
 
 ### toast
 
-`toast.ts` + `toast/api.ts` (helper: `toastChannel`, `showToast`). Bottom-right bordered overlay notices that fade after `holdMs`, up to `maxVisible` stacked, never entering the transcript. Also redirects Pi's `Reloaded …` and `Tool output: …` status notices to toasts.
+`toast.ts` + `toast/api.ts` (helper: `toastChannel`, `showToast`). Bottom-right bordered overlay notices that fade after `holdMs`, up to `maxVisible` stacked, never entering the transcript. Also redirects Pi's `Reloaded …`, `Tool output: …`, and `Thinking blocks: …` status notices to toasts.
 
 - Commands: `/toast [message]` previews one.
 - API: `pi.events.emit("toast:show", "text")` or `showToast(pi.events, { message, title?, key?, tone?, durationMs? })`. `tone` is `info`, `success`, `warning`, or `error`; a toast with the same `key` replaces the one on screen. Use real notifications for errors and anything needing action.
@@ -206,7 +206,7 @@ With an inline level, open Collapsed blocks show the script and nested calls. Su
 | `maxWidth`           | `44`    | –        | Widest toast, in terminal cells                                                 |
 | `bottomMargin`       | `6`     | –        | Rows between the bottom of the screen and the newest toast                      |
 | `reloadStatus`       | `true`  | –        | Show Pi's `Reloaded …` status notices as toasts instead of transcript lines     |
-| `hideToolViewStatus` | `true`  | –        | Show Pi's `Tool output: …` status notices as toasts instead of transcript lines |
+| `hideToolViewStatus` | `true`  | –        | Show Pi's `Tool output: …` and `Thinking blocks: …` notices as toasts instead of transcript lines |
 
 <!-- /settings -->
 
@@ -487,7 +487,7 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 ### session-files
 
-`/changed` (or Ctrl+V) opens the current Git worktree in LazyGit’s alternate screen using your usual LazyGit configuration. Press `q` to return to Pi. Requires `lazygit` on your PATH and an idle Pi TUI. Pi’s built-in clipboard shortcut is Alt+V.
+`/changed` (or Ctrl+V) opens the current Git worktree in Neovim Diffview. Press `q` to return to Pi. Requires an idle Pi TUI, `nvim` on your PATH, and the `diffview.nvim` plugin. Use Alt+V to paste from the clipboard in Pi.
 
 - Settings: `settings.json` → `changedFiles` (not set here):
 

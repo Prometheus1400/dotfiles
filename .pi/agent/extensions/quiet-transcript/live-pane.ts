@@ -1,4 +1,4 @@
-import { stripTerminalSequences, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import type { Call } from "./call-store.ts";
 import { kindOf, outputRail } from "./draw.ts";
@@ -40,9 +40,16 @@ export const livePaneRows = (
       ? nested.map(c => th.fg(c.failed ? "error" : "muted", `${c.failed ? "✗" : "·"} ${c.name}`))
       : kind === "bash" || kind === "web_search" ? textTail(th, call, room, cap) : [];
   } else if (thinking) {
-    const tail = stripTerminalSequences(thinking).trim().split("\n")
-      .flatMap(line => wrapTextWithAnsi(th.italic(th.fg("thinkingText", line.replaceAll("\t", "  "))), room));
-    lines = [th.fg("thinkingMedium", headline(thinking)), ...tail.slice(-3)];
+    const title = headline(thinking);
+    const text = stripTerminalSequences(thinking).trim();
+    const [first = ""] = text.split("\n", 1);
+    // Render a repeated first line as either the title or prose, not both.
+    const repeatsTitle = first.replace(/\*\*/g, "").replace(/\s+/g, " ").trim() === title;
+    const useTitle = !!title && (!repeatsTitle || visibleWidth(title) <= room || /^\*\*[^*]+\*\*$/.test(first.trim()));
+    const body = repeatsTitle && useTitle ? text.slice(first.length).trimStart() : text;
+    const tail = body ? body.split("\n")
+      .flatMap(line => wrapTextWithAnsi(th.italic(th.fg("thinkingText", line.replaceAll("\t", "  "))), room)) : [];
+    lines = [...(useTitle ? [th.fg("thinkingMedium", title)] : []), ...tail.slice(-3)];
   }
   return (cap > 0 ? lines.slice(-cap) : []).map((line, i, all) =>
     outputRail(th, i === all.length - 1) + truncateToWidth(line, room, "…"));

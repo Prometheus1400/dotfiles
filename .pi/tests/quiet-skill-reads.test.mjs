@@ -24,6 +24,7 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { l
   };
   let resolveRenderer;
   let handler;
+  let settingsActive = true;
   let toolsExpanded = false;
   const notifications = [];
   const statuses = new Map();
@@ -61,7 +62,10 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { l
   };
   quietTranscript({
     events,
-    getSettings: () => ({ quietTranscript: quietTranscriptSettings, hideThinkingBlock }),
+    getSettings: () => {
+      assert.ok(settingsActive, "settings read from a stale extension");
+      return { quietTranscript: quietTranscriptSettings, hideThinkingBlock };
+    },
     registerToolRenderer: resolver => {
       resolveRenderer = resolver;
     },
@@ -106,6 +110,11 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { l
     },
     startTui: () => handlers.get("session_start")({}, { mode: "tui", hasUI: true, ui, sessionManager }),
     stopTui: () => handlers.get("session_shutdown")(),
+    reload: () => {
+      handlers.get("session_shutdown")({ type: "session_shutdown", reason: "reload" });
+      settingsActive = false;
+    },
+    renderMounted: () => [...components.values()].flatMap(row => row.render(100)).join("\n"),
     beginLive: () => {
       handlers.get("agent_start")({ type: "agent_start" });
       handlers.get("message_start")({ type: "message_start", message: assistantMessage });
@@ -403,6 +412,17 @@ test("thinking visibility follows Pi's setting independently of tool view and ca
       assert.equal(h.statuses.size, 0);
     }
   }
+});
+
+test("mounted tool rows keep thinking hidden when rendered during reload", () => {
+  const h = setup({ levels: { thinking: "minimal" } }, [fixture("bash", { command: "check-all" }, "BASH-BODY")], undefined, "THOUGHT-HEADLINE");
+  h.startTui();
+  assert.match(h.render(true), /THOUGHT-HEADLINE/);
+  h.setThinkingHidden(true);
+  h.reload();
+  const out = h.renderMounted();
+  assert.match(out, /BASH-BODY/);
+  assert.doesNotMatch(out, /THOUGHT-HEADLINE/);
 });
 
 test("native thinking keeps its content while hidden thinking has no placeholder", () => {

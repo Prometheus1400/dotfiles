@@ -149,6 +149,16 @@ test("minimal partial output stays in the bounded live pane and never enters his
   assert.ok(thinking.every(line => visibleWidth(line) <= 30));
 });
 
+test("live thinking shows a title once and reserves detail rows for additional text", () => {
+  const { renderer } = setup();
+  const live = (text: string, width = 80) => renderer.drawLiveRows(th, [], text, width).map(stripTerminalSequences);
+  assert.deepEqual(live("**Checking the cache**"), ["╰ Checking the cache"]);
+  assert.deepEqual(live("Checking the cache"), ["╰ Checking the cache"]);
+  assert.deepEqual(live("**Checking the cache**", 10), ["╰ Checkin…"]);
+  assert.deepEqual(live("**Checking the cache**\n\nReading metadata."), ["│ Checking the cache", "╰ Reading metadata."]);
+  assert.match(live("checking the cache and reading metadata", 15).at(-1) ?? "", /metadata/);
+});
+
 test("bash preview keeps the last wrapped rows with wide text, tabs, and empty lines", () => {
   const { store, renderer } = setup();
   store.startRun();

@@ -5,6 +5,7 @@ import { compactCount } from "../lib/format.ts";
 import type { GitStatus } from "../lib/git.ts";
 import { flag, group, int, ms, readSettings, section, type Config } from "../lib/settings.ts";
 import { startTicker } from "../lib/tui.ts";
+import { collectFooterSections } from "./api.ts";
 import { gitPhrases, type GitPhrase, type GitPhrases, watchGit } from "./git.ts";
 import { activityRows, dashboardKey, sessionRow, stashKey } from "./layout.ts";
 import { enabledMcpServers, mcpHealth } from "./mcp.ts";
@@ -92,6 +93,7 @@ export default function (pi: ExtensionAPI) {
     const startedAt = Date.now();
 
     ctx.ui.setFooter((tui, theme, footerData) => {
+      const sections = ctx.mode === "tui" ? collectFooterSections(pi).map(section => section.mount(ctx, tui, theme)) : [];
       let git: GitStatus | undefined;
       const watch = config.git
         ? watchGit(ctx.cwd, config.gitRefreshMs, next => {
@@ -138,6 +140,7 @@ export default function (pi: ExtensionAPI) {
 
       return {
         dispose() {
+          for (const section of sections) section.dispose?.();
           unsub();
           watch?.stop();
           refreshGit = () => {};
@@ -145,7 +148,9 @@ export default function (pi: ExtensionAPI) {
           usageChanged = () => {};
           stopPoll();
         },
-        invalidate() {},
+        invalidate() {
+          for (const section of sections) section.invalidate?.();
+        },
         render(width: number): string[] {
           const usage = contextUsage();
           const level = pi.getThinkingLevel();
@@ -176,7 +181,7 @@ export default function (pi: ExtensionAPI) {
             width,
             theme,
           );
-          return [...activityRows(extensionStatuses, width, theme), row];
+          return [...activityRows(extensionStatuses, width, theme), row, ...sections.flatMap(section => section.render(width))];
         },
       };
     });

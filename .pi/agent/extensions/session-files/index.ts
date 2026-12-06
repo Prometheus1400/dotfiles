@@ -4,15 +4,16 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { run } from "../lib/exec.ts";
 import { readChangedFiles } from "./config.ts";
 
-async function runLazygit(cwd: string): Promise<string | undefined> {
+async function runDiffview(cwd: string): Promise<string | undefined> {
   try {
-    // Give LazyGit the foreground TTY; it manages its own alternate screen.
-    const child = spawn("bash", ["-m", "-c", "lazygit; exit $?"], { cwd, stdio: "inherit" });
+    // Give Neovim the foreground TTY; it manages its own alternate screen.
+    const command = "nvim --cmd 'let g:git_review = v:true' -c DiffviewOpen -c 'nnoremap q <Cmd>qa<CR>'";
+    const child = spawn("bash", ["-m", "-c", `${command}; exit $?`], { cwd, stdio: "inherit" });
     const [code, signal] = await once(child, "exit");
-    if (code === 127) return "lazygit not found on PATH";
-    if (code !== 0) return `lazygit exited (${signal ?? code})`;
+    if (code === 127) return "nvim not found on PATH";
+    if (code !== 0) return `Neovim exited (${signal ?? code})`;
   } catch (error) {
-    return `Failed to launch lazygit: ${error instanceof Error ? error.message : String(error)}`;
+    return `Failed to launch Neovim: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
 
@@ -39,7 +40,7 @@ export default function (pi: ExtensionAPI) {
       }
       const error = await ctx.ui.custom<string | undefined>((tui, _theme, _kb, done) => {
         tui.stop({ preserveScreen: true });
-        void runLazygit(ctx.cwd).then(error => {
+        void runDiffview(ctx.cwd).then(error => {
           tui.start();
           done(error);
           if (error) tui.requestRender(true);
@@ -52,7 +53,7 @@ export default function (pi: ExtensionAPI) {
     }
   };
 
-  const description = "Open the current Git worktree in LazyGit";
+  const description = "Open the current Git worktree in Neovim Diffview";
   pi.registerCommand("changed", { description, handler: async (_args, ctx) => openChanged(ctx) });
   pi.registerShortcut("ctrl+v", { description, handler: openChanged });
 }

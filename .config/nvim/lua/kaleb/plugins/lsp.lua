@@ -1,3 +1,7 @@
+if vim.g.git_review then
+  return {}
+end
+
 local lsps = {
   "clangd",
   "gopls",

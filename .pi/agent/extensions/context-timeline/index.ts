@@ -1,10 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { estimateTokens, sessionEntryToContextMessages, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { publishFooterSection } from "../footer/api.ts";
 import { compactCount } from "../lib/format.ts";
 import { group, oneOf, readSettings, section } from "../lib/settings.ts";
 
-const key = "context-timeline";
 export const settings = section(
   "contextTimeline",
   group({ weighting: oneOf(["tokens", "messages"], "tokens", "Size context bar segments by estimated tokens or message count") }),
@@ -149,132 +149,128 @@ export default function (pi: ExtensionAPI): void {
   let showActivity = (_tool: ActivityTool, _text: string): void => {};
   let clearActivity = (): void => {};
 
-  pi.on("session_start", (_event, ctx) => {
-    if (ctx.mode !== "tui") return;
-    const { weighting } = readSettings(pi, settings, ctx);
-    ctx.ui.setWidget(
-      key,
-      (tui, theme) => {
-        let timeline = emptyTimeline;
-        let layout: TokenLayout | undefined;
-        const tokenWeights = new Map<string, number>();
-        const raster = new Map<number, Cell[]>();
-        const flashes = new Map<number, boolean[]>();
-        let request = 0;
-        const update = async (current: ExtensionContext) => {
-          const version = ++request;
-          const file = current.sessionManager.getSessionFile();
-          let sidecar: unknown;
-          if (file) {
-            try {
-              sidecar = JSON.parse(await readFile(`${file}.acp.json`, "utf8"));
-            } catch {
-              // ACP state may not exist until the first turn.
-            }
+  publishFooterSection(pi, {
+    id: "context-timeline",
+    order: 100,
+    mount(ctx, tui, theme) {
+      const { weighting } = readSettings(pi, settings, ctx);
+      let timeline = emptyTimeline;
+      let layout: TokenLayout | undefined;
+      const tokenWeights = new Map<string, number>();
+      const raster = new Map<number, Cell[]>();
+      const flashes = new Map<number, boolean[]>();
+      let request = 0;
+      const update = async (current: ExtensionContext) => {
+        const version = ++request;
+        const file = current.sessionManager.getSessionFile();
+        let sidecar: unknown;
+        if (file) {
+          try {
+            sidecar = JSON.parse(await readFile(`${file}.acp.json`, "utf8"));
+          } catch {
+            // ACP state may not exist until the first turn.
           }
-          if (version !== request) return;
-          const entries = new Map(
-            current.sessionManager
-              .buildContextEntries()
-              .flatMap(entry =>
-                entry.type === "message" ||
-                entry.type === "custom_message" ||
-                (weighting === "tokens" && (entry.type === "branch_summary" || entry.type === "compaction"))
-                  ? [[entry.id, entry] as const]
-                  : [],
-              ),
-          );
-          const ids = [...entries.keys()];
-          timeline = projectTimeline(sidecar, ids) ?? { ...emptyTimeline, ids };
-          if (weighting === "tokens") {
-            layout = tokenLayout(timeline, id => {
-              const cached = tokenWeights.get(id);
-              if (cached !== undefined) return cached;
-              const entry = entries.get(id);
-              if (!entry) return 0;
-              const tokens = sessionEntryToContextMessages(entry).reduce((sum, message) => sum + estimateTokens(message), 0);
-              tokenWeights.set(id, tokens);
-              return tokens;
-            });
+        }
+        if (version !== request) return;
+        const entries = new Map(
+          current.sessionManager
+            .buildContextEntries()
+            .flatMap(entry =>
+              entry.type === "message" ||
+              entry.type === "custom_message" ||
+              (weighting === "tokens" && (entry.type === "branch_summary" || entry.type === "compaction"))
+                ? [[entry.id, entry] as const]
+                : [],
+            ),
+        );
+        const ids = [...entries.keys()];
+        timeline = projectTimeline(sidecar, ids) ?? { ...emptyTimeline, ids };
+        if (weighting === "tokens") {
+          layout = tokenLayout(timeline, id => {
+            const cached = tokenWeights.get(id);
+            if (cached !== undefined) return cached;
+            const entry = entries.get(id);
+            if (!entry) return 0;
+            const tokens = sessionEntryToContextMessages(entry).reduce((sum, message) => sum + estimateTokens(message), 0);
+            tokenWeights.set(id, tokens);
+            return tokens;
+          });
+        }
+        raster.clear();
+        flashes.clear();
+        tui.requestRender();
+      };
+      refresh = update;
+      void refresh(ctx);
+
+      let highlight: { tool: ActivityTool; ids: Set<string> } | undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      clearActivity = () => {
+        clearTimeout(timer);
+        highlight = undefined;
+        flashes.clear();
+        tui.requestRender();
+      };
+      showActivity = (tool, text) => {
+        const ids = activityIds(timeline, activityRefs(tool, text));
+        if (!timeline.ids.some(id => ids.has(id))) return;
+        clearTimeout(timer);
+        highlight = { tool, ids };
+        flashes.clear();
+        timer = setTimeout(clearActivity, highlightMs);
+        tui.requestRender();
+      };
+
+      const dim = (text: string) => theme.fg("dim", text);
+      const drawTier = (tier: Tier) => {
+        const [color, glyph] = tierStyles[tier];
+        return theme.fg(color, glyph);
+      };
+      return {
+        render(width) {
+          if (width < 1) return [];
+          const usage = ctx.getContextUsage();
+          const foldLabel = `${timeline.folds} ${timeline.folds === 1 ? "fold" : "folds"}`;
+          const usageLabel = usage?.tokens == null ? "" : `${compactCount(usage.tokens)} / ${compactCount(usage.contextWindow)} · `;
+          const detail = dim(` · ${usageLabel}${foldLabel}`);
+          const suffix = width - visibleWidth(detail) >= 12 ? detail : dim(` · ${foldLabel}`);
+          const barWidth = width - visibleWidth(suffix) - 4;
+          if (barWidth < 1) return [truncateToWidth(dim(`ctx · ${foldLabel}`), width)];
+          const filled = usedCells(barWidth, usage?.tokens, usage?.contextWindow);
+          const active = highlight;
+          let cells = raster.get(filled);
+          if (!cells) {
+            cells = layout ? tokenCells(layout, filled) : timelineCells(timeline.tiers, filled);
+            raster.set(filled, cells);
           }
-          raster.clear();
-          flashes.clear();
-          tui.requestRender();
-        };
-        refresh = update;
-        void refresh(ctx);
-
-        let highlight: { tool: ActivityTool; ids: Set<string> } | undefined;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        clearActivity = () => {
+          let hits = flashes.get(filled);
+          if (active && !hits) {
+            hits = layout
+              ? tokenHits(layout, filled, active.ids)
+              : timelineCells(
+                  timeline.ids.map(id => (active.ids.has(id) ? 1 : 0)),
+                  filled,
+                ).map(Boolean);
+            flashes.set(filled, hits);
+          }
+          const bar = cells
+            .map((cell, i) => {
+              if (!hits?.[i]) return cell ? drawTier(cell) : theme.fg("success", "─");
+              const glyph = cell ? tierStyles[cell][1] : "─";
+              return active?.tool === "decompress" ? theme.bold(theme.fg("text", glyph)) : theme.fg("mdCode", glyph);
+            })
+            .join("");
+          return [dim("ctx ") + bar + theme.fg("borderMuted", "·".repeat(barWidth - filled)) + suffix];
+        },
+        dispose() {
+          request++;
           clearTimeout(timer);
-          highlight = undefined;
-          flashes.clear();
-          tui.requestRender();
-        };
-        showActivity = (tool, text) => {
-          const ids = activityIds(timeline, activityRefs(tool, text));
-          if (!timeline.ids.some(id => ids.has(id))) return;
-          clearTimeout(timer);
-          highlight = { tool, ids };
-          flashes.clear();
-          timer = setTimeout(clearActivity, highlightMs);
-          tui.requestRender();
-        };
-
-        const dim = (text: string) => theme.fg("dim", text);
-        const drawTier = (tier: Tier) => {
-          const [color, glyph] = tierStyles[tier];
-          return theme.fg(color, glyph);
-        };
-        return {
-          render(width) {
-            if (width < 1) return [];
-            const usage = ctx.getContextUsage();
-            const foldLabel = `${timeline.folds} ${timeline.folds === 1 ? "fold" : "folds"}`;
-            const usageLabel = usage?.tokens == null ? "" : `${compactCount(usage.tokens)} / ${compactCount(usage.contextWindow)} · `;
-            const detail = dim(` · ${usageLabel}${foldLabel}`);
-            const suffix = width - visibleWidth(detail) >= 12 ? detail : dim(` · ${foldLabel}`);
-            const barWidth = Math.min(32, width - visibleWidth(suffix) - 4);
-            if (barWidth < 1) return [truncateToWidth(dim(`ctx · ${foldLabel}`), width)];
-            const filled = usedCells(barWidth, usage?.tokens, usage?.contextWindow);
-            const active = highlight;
-            let cells = raster.get(filled);
-            if (!cells) {
-              cells = layout ? tokenCells(layout, filled) : timelineCells(timeline.tiers, filled);
-              raster.set(filled, cells);
-            }
-            let hits = flashes.get(filled);
-            if (active && !hits) {
-              hits = layout
-                ? tokenHits(layout, filled, active.ids)
-                : timelineCells(
-                    timeline.ids.map(id => (active.ids.has(id) ? 1 : 0)),
-                    filled,
-                  ).map(Boolean);
-              flashes.set(filled, hits);
-            }
-            const bar = cells
-              .map((cell, i) => {
-                if (!hits?.[i]) return cell ? drawTier(cell) : theme.fg("success", "─");
-                const glyph = cell ? tierStyles[cell][1] : "─";
-                return active?.tool === "decompress" ? theme.bold(theme.fg("text", glyph)) : theme.fg("mdCode", glyph);
-              })
-              .join("");
-            return [dim("ctx ") + bar + dim("·".repeat(barWidth - filled)) + suffix];
-          },
-          invalidate() {},
-          dispose() {
-            request++;
-            clearTimeout(timer);
-            refresh = async () => {};
-            showActivity = () => {};
-            clearActivity = () => {};
-          },
-        };
-      },
-      { placement: "belowEditor" },
-    );
+          refresh = async () => {};
+          showActivity = () => {};
+          clearActivity = () => {};
+        },
+      };
+    },
   });
   pi.on("tool_execution_end", (event, ctx) => {
     if (event.isError) return;
