@@ -1,3 +1,12 @@
+local schemas = {
+  ["https://json.schemastore.org/kustomization.json"] = "kustomization.{yml,yaml}",
+  ["https://spec.openapis.org/oas/3.1/schema/2022-10-07"] = "openapi.{yml,yaml}",
+}
+local has_extra, extra = pcall(require, "kaleb.yaml_schemas")
+if has_extra then
+  schemas = vim.tbl_extend("force", schemas, extra)
+end
+
 return {
   settings = {
     yaml = {
@@ -9,14 +18,7 @@ return {
         url = "",
       },
       -- manually select schemas
-      schemas = {
-        ["https://json.schemastore.org/kustomization.json"] = "kustomization.{yml,yaml}",
-        ["https://spec.openapis.org/oas/3.1/schema/2022-10-07"] = "openapi.{yml,yaml}",
-        ["/Users/kaleb/Desktop/stargate-stuff/pipelines/.vscode/stargate-schema.json"] = {
-          "/Users/kaleb/Desktop/stargate-stuff/pipelines/**/*.{yml,yaml}",
-          "/Users/kaleb/Desktop/endor/platform/endor-pipelines/**/*.{yml,yaml}",
-        },
-      },
+      schemas = schemas,
       format = {
         enable = false,
       },

@@ -11,26 +11,33 @@ export type ToolBodyCall = {
   readonly status: "pending" | "running" | "ok" | "fail";
   readonly output: string;
 };
-/** live: an open row, collapsed or running; highlights: a Highlights preview; expanded: the Expanded view. */
-export type ToolBodyView = "live" | "highlights" | "expanded";
+/** live: an inline block; expanded: the bounded per-call history view. */
+export type ToolBodyView = "live" | "expanded";
 export type ToolBodyOptions = { readonly th: Theme; readonly maxRows: number; readonly view: ToolBodyView };
 
 export type ToolPresentation = {
   readonly label?: string;
   readonly icon?: string;
   readonly color?: ThemeColor;
-  /** Suggest showing short previews of successful calls in Highlights. */
-  readonly highlight?: boolean;
-  /** Lines drawn under the call's header in its opened block (live, Expanded, failed in Highlights). Styled, unclipped. */
+  /** Actual nested calls, used for collapsed tool and failure tallies. */
+  readonly nested?: (details: unknown) => readonly { readonly name: string; readonly failed: boolean; readonly error?: string }[];
+  /** Lines drawn under the call's header. Styled, unclipped; respect maxRows in Expanded. */
   readonly body?: (call: ToolBodyCall, options: ToolBodyOptions) => readonly string[] | undefined;
+  /**
+   * Open Collapsed rows show only the first `rows` lines of a successful result, then a count of the rest; `text`
+   * picks the part worth previewing. Running calls show no result text; failures show in full.
+   */
+  readonly collapsedOutput?: { readonly rows: number; readonly text?: (output: string) => string };
   readonly summarize?: (args: Readonly<Record<string, unknown>>, cwd: string) => string | undefined;
+  /** Changes whenever `body` would draw the same call differently, such as once background formatting settles. */
+  readonly revision?: (args: Readonly<Record<string, unknown>>) => unknown;
 };
 
 type Collect = (name: string, presentation: ToolPresentation) => void;
 
 /** Declare presentation for an exact tool name during extension setup. */
 export const publishToolPresentation = (events: Events, name: string, presentation: ToolPresentation) =>
-  events.on(COLLECT, (collect) => (collect as Collect)(name, presentation));
+  events.on(COLLECT, collect => (collect as Collect)(name, presentation));
 
 export const collectToolPresentations = (events: Events): ReadonlyMap<string, ToolPresentation> => {
   const presentations = new Map<string, ToolPresentation>();
@@ -41,7 +48,7 @@ export const collectToolPresentations = (events: Events): ReadonlyMap<string, To
   return presentations;
 };
 
-/** Quiet tool rows for a transcript that Pi's interactive mode does not draw, such as an agent's. */
+/** Quiet tool rows for a transcript that Pi's interactive mode does not draw, such as a subagent's. */
 export type QuietTranscript = {
   /** Quiet renderers for a tool, or undefined when the tool keeps its own renderer. */
   renderersFor(name: string): ToolRenderers | undefined;
@@ -49,7 +56,7 @@ export type QuietTranscript = {
   restore(messages: readonly { role?: string; content?: unknown }[]): void;
   /** Feed the transcript's session events; ones that do not shape tool rows are ignored. */
   observe(event: AgentSessionEvent): void;
-  /** Ctrl+O's next view: it sets Highlights itself and returns whether tool rows should expand. */
+  /** Ctrl+O's next view and its tools-expanded state. */
   cycleView(expanded: boolean): { expanded: boolean; label: string };
   /** The view Ctrl+O would switch to. */
   nextViewLabel(expanded: boolean): string;
@@ -60,12 +67,14 @@ type Provide = (create: () => QuietTranscript) => void;
 
 /** Offer quiet rows for other transcripts. */
 export const provideQuietTranscript = (events: Events, create: () => QuietTranscript) =>
-  events.on(TRANSCRIPT, (provide) => (provide as Provide)(create));
+  events.on(TRANSCRIPT, provide => (provide as Provide)(create));
 
 /** Quiet rows for a new transcript, or undefined when quiet-transcript is not loaded. */
 export const requestQuietTranscript = (events: Events): QuietTranscript | undefined => {
   let create: (() => QuietTranscript) | undefined;
-  const provide: Provide = (offered) => { create ??= offered; };
+  const provide: Provide = offered => {
+    create ??= offered;
+  };
   events.emit(TRANSCRIPT, provide);
   return create?.();
 };

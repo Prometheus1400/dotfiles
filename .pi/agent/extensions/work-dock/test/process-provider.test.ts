@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import processesProvider from "../../work-dock-processes.ts";
+import { defaults } from "../../lib/settings.ts";
+import { workDockSettings } from "../config.ts";
+import { registerProcesses } from "../processes.ts";
 import { COLLECT, type CollectProviders, type DockProvider } from "../api.ts";
 
 type Listener = (payload: unknown) => void;
@@ -21,7 +23,7 @@ class FakeEvents {
 function setup(status: string) {
   const events = new FakeEvents();
   const lifecycle = new Map<string, ((event: unknown, ctx: ExtensionContext) => void)[]>();
-  events.on("processes:request:list", (payload) => {
+  events.on("processes:request:list", payload => {
     (payload as { reply(data: unknown[]): void }).reply([{ id: "proc-1", name: "dev server", status }]);
   });
   const pi = {
@@ -32,11 +34,15 @@ function setup(status: string) {
       lifecycle.set(event, handlers);
     },
   } as unknown as ExtensionAPI;
-  processesProvider(pi);
+  registerProcesses(pi, defaults(workDockSettings).processes);
   const ctx = { hasUI: true, mode: "rpc", ui: { setWidget() {} } } as unknown as ExtensionContext;
   for (const listener of lifecycle.get("session_start") ?? []) listener({}, ctx);
   let provider: DockProvider | undefined;
-  events.emit(COLLECT, { add(value: DockProvider) { provider = value; } } satisfies CollectProviders);
+  events.emit(COLLECT, {
+    add(value: DockProvider) {
+      provider = value;
+    },
+  } satisfies CollectProviders);
   const shutdown = () => {
     for (const listener of lifecycle.get("session_shutdown") ?? []) listener({}, ctx);
   };
@@ -45,13 +51,18 @@ function setup(status: string) {
 
 test("managed process stop uses the graceful kill command and waits for its async reply", async () => {
   const { events, ctx, provider, shutdown } = setup("running");
-  let command: { id: string; signal: string; timeoutMs: number; reply(result: { ok: true } | { ok: false; reason?: string }): void } | undefined;
-  events.on("processes:command:kill", (payload) => { command = payload as typeof command; });
+  let command:
+    { id: string; signal: string; timeoutMs: number; reply(result: { ok: true } | { ok: false; reason?: string }): void } | undefined;
+  events.on("processes:command:kill", payload => {
+    command = payload as typeof command;
+  });
 
   const stop = provider()?.kill?.("proc-1", ctx);
   assert.ok(stop instanceof Promise);
   assert.deepEqual(command && { id: command.id, signal: command.signal, timeoutMs: command.timeoutMs }, {
-    id: "proc-1", signal: "SIGTERM", timeoutMs: 3000,
+    id: "proc-1",
+    signal: "SIGTERM",
+    timeoutMs: 3000,
   });
   command?.reply({ ok: true });
   assert.equal(await stop, true);
@@ -61,7 +72,9 @@ test("managed process stop uses the graceful kill command and waits for its asyn
 test("managed processes in terminate timeout use SIGKILL with a short timeout", async () => {
   const { events, ctx, provider, shutdown } = setup("terminate_timeout");
   let command: { signal: string; timeoutMs: number; reply(result: { ok: true } | { ok: false; reason?: string }): void } | undefined;
-  events.on("processes:command:kill", (payload) => { command = payload as typeof command; });
+  events.on("processes:command:kill", payload => {
+    command = payload as typeof command;
+  });
 
   const stop = provider()?.kill?.("proc-1", ctx);
   assert.ok(stop instanceof Promise);
@@ -74,7 +87,9 @@ test("managed processes in terminate timeout use SIGKILL with a short timeout", 
 test("process-stop failures report the backend reason without repeating the process id", async () => {
   const { events, ctx, provider, shutdown } = setup("running");
   let command: { reply(result: { ok: true } | { ok: false; reason?: string }): void } | undefined;
-  events.on("processes:command:kill", (payload) => { command = payload as typeof command; });
+  events.on("processes:command:kill", payload => {
+    command = payload as typeof command;
+  });
 
   const stop = provider()?.kill?.("proc-1", ctx);
   assert.ok(stop instanceof Promise);
@@ -83,7 +98,7 @@ test("process-stop failures report the backend reason without repeating the proc
   shutdown();
 });
 
-test("returns false when no managed-process stop handler is available", async (t) => {
+test("returns false when no managed-process stop handler is available", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { ctx, provider, shutdown } = setup("running");
   const stop = provider()?.kill?.("proc-1", ctx);

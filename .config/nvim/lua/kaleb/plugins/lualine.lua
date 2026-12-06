@@ -78,7 +78,7 @@ return {
         ["\19"] = P.mauve, -- CTRL-S
       }
 
-      require("lualine").setup({
+      local config = {
         options = {
           theme = theme,
           globalstatus = true,
@@ -169,7 +169,12 @@ return {
           lualine_y = {},
           lualine_z = {},
         },
-      })
+      }
+      local has_extra, extra = pcall(require, "kaleb.lualine_extra")
+      if has_extra then
+        table.insert(config.sections.lualine_x, 1, pill(extra(P, accent)))
+      end
+      require("lualine").setup(config)
     end,
   },
 }

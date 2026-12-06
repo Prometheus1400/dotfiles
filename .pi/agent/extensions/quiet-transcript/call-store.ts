@@ -1,3 +1,4 @@
+import { foldsHeld } from "./fold-hold.ts";
 import { foldsThinkingWith, type Level, thinkingFoldTarget } from "./config.ts";
 
 export type Status = "pending" | "running" | "ok" | "fail";
@@ -19,12 +20,17 @@ export const isActive = (call: Call): boolean => call.status === "running" || ca
 
 export type CallView = {
   readonly getCall: (id: string) => Call | undefined;
+  /** Whether this call and all calls before it have finished, so history can append in order. */
+  readonly canPublish?: (id: string) => boolean;
   readonly getThought: (id: string) => string | undefined;
   // Thinking from a later message that folds back into this call because no reply text came between them.
   readonly getThoughtAfter: (id: string) => string | undefined;
   // Whether the call is among the `count` most recent inline-until-done calls.
   readonly isRecent: (id: string, count: number) => boolean;
-  readonly getSegment: (id: string) => { readonly ids: readonly string[]; readonly live: boolean } | undefined;
+  /** `tight`: the segment directly follows another drawn segment, with only a thought between them. */
+  readonly getSegment: (
+    id: string,
+  ) => { readonly ids: readonly string[]; readonly live: boolean; readonly tight: boolean } | undefined;
 };
 
 type RenderObservation = {
@@ -41,24 +47,30 @@ const textOf = (content: unknown): string =>
   Array.isArray(content)
     ? content
         .filter((b): b is { type: "text"; text: string } => b?.type === "text" && typeof b.text === "string")
-        .map((b) => b.text)
+        .map(b => b.text)
         .join("\n")
     : "";
 
 type MessageLike = { role?: string; content?: unknown; timestamp?: number };
 type BranchEntry = { type: string; message?: MessageLike };
 type Block = { type?: string; text?: string; thinking?: string; id?: string; name?: string };
-type Item = { readonly t: "break" } | { readonly t: "call"; readonly id: string; readonly name: string };
-type Segment = { readonly ids: readonly string[]; readonly index: number };
+type Item =
+  | { readonly t: "break" }
+  | { readonly t: "thought" }
+  | { readonly t: "call"; readonly id: string; readonly name: string };
+type Segment = { readonly ids: readonly string[]; readonly index: number; readonly tight: boolean };
 
 const BREAK: Item = { t: "break" };
 const LIVE_THINKING_BREAK: Item = { t: "break" };
+// A minimal thought separates segments only while thinking is visible, so its headline can lead the next row.
+const THOUGHT: Item = { t: "thought" };
 
 // Renderer observations hydrate call records; messages establish their position in the transcript.
-export const createCallStore = (levelOf: (name: string) => Level, now = Date.now) => {
+export const createCallStore = (levelOf: (name: string) => Level, now = Date.now, thinkingVisible = () => true) => {
   const calls = new Map<string, CallRecord>();
   const thoughts = new Map<string, string>();
   const thoughtsAfter = new Map<string, string>();
+  const published = new Set<string>();
   // Messages are matched by timestamp because branch entries and transcript components hold different copies.
   const committedMessages = new Set<number>();
   const foldedBack = new Set<number>();
@@ -67,6 +79,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
   let segmentOf = new Map<string, Segment>();
   let segmentCount = 0;
   let signature: string | undefined;
+  let builtVisible: boolean | undefined;
   // Segments at or after this index belong to the run in progress and are not folded yet.
   let liveFrom = Number.POSITIVE_INFINITY;
   // Bumped whenever anything a row draws from may have changed, so rows can reuse their last frame.
@@ -99,7 +112,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
   };
 
   const thinkingText = (blocks: readonly Block[]): string =>
-    blocks.flatMap((b) => b.type === "thinking" && b.thinking?.trim() ? [b.thinking.trim()] : []).join("\n\n");
+    blocks.flatMap(b => (b.type === "thinking" && b.thinking?.trim() ? [b.thinking.trim()] : [])).join("\n\n");
 
   const foldsThinking = (): boolean => {
     const level = levelOf("thinking");
@@ -110,7 +123,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
   const trailingCall = (): string | undefined => {
     for (let i = committed.length - 1; i >= 0; i--) {
       const item = committed[i]!;
-      if (item.t === "break") return undefined;
+      if (item.t !== "call") return undefined;
       const level = levelOf(item.name);
       if (level === "hidden") continue;
       return level === "native" || level === "persistent" || !foldsThinkingWith(levelOf, item.name) ? undefined : item.id;
@@ -126,6 +139,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     if (!thinkingText(blocks)) return undefined;
     const first = thinkingFoldTarget(blocks);
     if (first) return first.id && foldsThinkingWith(levelOf, first.name) ? { id: first.id, after: false } : undefined;
+    if (levelOf("thinking") === "minimal") return undefined;
     const previous = trailingCall();
     return previous ? { id: previous, after: true } : undefined;
   };
@@ -155,8 +169,14 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     if (message.role !== "assistant") return [BREAK];
     if (!Array.isArray(message.content)) return [];
     const level = levelOf("thinking");
-    const thoughtBoundary = level === "persistent" ? BREAK :
-      liveThinking && (level === "inline" || level === "inline-until-done") ? LIVE_THINKING_BREAK : undefined;
+    const thoughtBoundary =
+      level === "persistent"
+        ? BREAK
+        : level === "minimal"
+          ? THOUGHT
+          : liveThinking && (level === "inline" || level === "inline-until-done")
+            ? LIVE_THINKING_BREAK
+            : undefined;
     const out: Item[] = [];
     for (const b of message.content as Block[]) {
       if (b.type === "text" && b.text?.trim()) out.push(BREAK);
@@ -166,23 +186,33 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     return out;
   };
 
+  const splits = (item: Item): boolean => item.t === "break" || (item.t === "thought" && thinkingVisible());
+
   // Whether the segments changed.
   const rebuild = (): boolean => {
     const items = [...committed, ...streaming];
-    const sig = items.map((i) => (i.t === "call" ? i.id : "|")).join(",");
+    const visible = thinkingVisible();
+    const sig = `${visible}:` + items.map(i => (i.t === "call" ? i.id : i.t === "thought" ? "~" : "|")).join(",");
     if (sig === signature) return false;
     signature = sig;
+    builtVisible = visible;
     segmentOf = new Map();
     segmentCount = 0;
-    let segment: { ids: string[]; index: number } | undefined;
+    let segment: { ids: string[]; index: number; tight: boolean; drawn: boolean } | undefined;
+    // Whether the next segment would sit right under a drawn segment row.
+    let tight = false;
     for (const item of items) {
+      if (item.t === "thought" && !visible) continue;
       const level = item.t === "call" ? levelOf(item.name) : undefined;
-      if (item.t === "break" || level === "native" || level === "persistent") {
+      if (item.t !== "call" || level === "native" || level === "persistent") {
+        // A segment that draws nothing passes on what it would have followed.
+        tight = item.t === "thought" && (segment ? segment.drawn || segment.tight : tight);
         segment = undefined;
         continue;
       }
-      segment ??= { ids: [], index: segmentCount++ };
+      segment ??= { ids: [], index: segmentCount++, tight, drawn: false };
       segment.ids.push(item.id);
+      segment.drawn ||= level !== "hidden";
       segmentOf.set(item.id, segment);
     }
     return true;
@@ -194,10 +224,33 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
   };
 
   const view: CallView = {
-    getCall: (id) => calls.get(id),
-    getThought: (id) => thoughts.get(id),
-    getThoughtAfter: (id) => thoughtsAfter.get(id),
+    getCall: id => calls.get(id),
+    canPublish(id) {
+      if (published.has(id)) return true;
+      const items = [...committed, ...streaming];
+      let found = false;
+      for (let i = items.length - 1; i >= 0; i--) {
+        const item = items[i]!;
+        if (splits(item)) {
+          if (found) {
+            published.add(id);
+            return true;
+          }
+          continue;
+        }
+        if (item.t !== "call") continue;
+        found ||= item.id === id;
+        if (!found || levelOf(item.name) === "hidden" || levelOf(item.name) === "native") continue;
+        const call = calls.get(item.id);
+        if (!call || isActive(call)) return false;
+      }
+      if (found) published.add(id);
+      return found;
+    },
+    getThought: id => thoughts.get(id),
+    getThoughtAfter: id => thoughtsAfter.get(id),
     isRecent(id, count) {
+      if (foldsHeld()) return true;
       let seen = 0;
       for (const items of [streaming, committed]) {
         for (let i = items.length - 1; i >= 0; i--) {
@@ -210,8 +263,10 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
       return false;
     },
     getSegment(id) {
+      // Pi's thinking toggle regroups history at the next draw.
+      if (thinkingVisible() !== builtVisible) rebuild();
       const segment = segmentOf.get(id);
-      return segment && { ids: segment.ids, live: segment.index >= liveFrom };
+      return segment && { ids: segment.ids, live: segment.index >= liveFrom, tight: segment.tight };
     },
   };
 
@@ -219,8 +274,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     view,
     observeRender,
     version: (): number => version,
-    hasCommitted: (message: MessageLike): boolean =>
-      message.timestamp !== undefined && committedMessages.has(message.timestamp),
+    hasCommitted: (message: MessageLike): boolean => message.timestamp !== undefined && committedMessages.has(message.timestamp),
     // Whether this assistant message's thinking draws inside the tool row above it instead of in the message.
     foldsBack(message: MessageLike): boolean {
       if (message.timestamp === undefined) return false;
@@ -229,7 +283,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     },
     hasActiveCalls: () => [...calls.values()].some(isActive),
     activeMinimalCalls: (): readonly Call[] =>
-      [...calls.values()].filter((c) => isActive(c) && levelOf(c.name) === "minimal" && inLiveSegment(c.id)),
+      [...calls.values()].filter(c => isActive(c) && levelOf(c.name) === "minimal" && inLiveSegment(c.id)),
     startExecution(id: string) {
       const call = calls.get(id);
       if (call) call.startedAt ??= now();
@@ -247,6 +301,7 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
       version++;
       thoughts.clear();
       thoughtsAfter.clear();
+      published.clear();
       committedMessages.clear();
       foldedBack.clear();
       committed = [];
@@ -266,9 +321,10 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
     },
     settleRun() {
       version++;
-      liveFrom = Number.POSITIVE_INFINITY;
+      // Held folds keep the run's segments open; releasing them settles the run again.
+      if (!foldsHeld()) liveFrom = Number.POSITIVE_INFINITY;
       for (const call of calls.values()) if (isActive(call)) call.status = "fail";
-      committed = committed.filter((item) => item !== LIVE_THINKING_BREAK);
+      committed = committed.filter(item => item !== LIVE_THINKING_BREAK);
       streaming = [];
       rebuild();
     },

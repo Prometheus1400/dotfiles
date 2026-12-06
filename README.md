@@ -6,9 +6,10 @@ Clone this repository in `~/dotfiles` and use Stow for the configuration files.
 
 Reserve the `todo` tool for complex tasks where tracking dependencies or progress helps. For routine work, including small edits and their verification, just do the work. A turn having several steps is not enough reason to start a task list.
 
-Press **Ctrl+O** (or run `/tool-view`) to cycle tool output between Collapsed,
-Highlights, and Expanded. Use `agent` to delegate and `/agents` to browse runs.
-With an empty composer, **↓** or **←** opens the shared agent and process dock.
+Press **Ctrl+O** (or run `/tool-view`) to toggle tool output between Collapsed
+and Expanded. Use `subagent` to delegate and `/subagents` to browse runs.
+With an empty composer, **↓** or **←** opens the shared subagent and process dock.
+Invoke `/skill:review` when you want a scope-only review; it never runs automatically.
 Use `/toast [message]` to preview a transient notification; toasts never enter
 the transcript, so use normal notifications for anything that needs action.
 
@@ -16,6 +17,16 @@ Per-extension commands, keys, settings, and setup are in the
 [Pi extensions catalog](.pi/agent/extensions/README.md). For cross-extension
 APIs (Work Dock providers, Quiet Transcript hints, composer widget roles), see
 [Composing Pi extensions](.pi/agent/extensions/COMPOSITION.md).
+
+## Optional desktop services
+
+To show upcoming events in SketchyBar, install Python 3 and Homebrew's
+`ical-buddy`, then set `SKETCHYBAR_EVENT_CALENDAR` to the calendar name in
+`~/.config/sketchybar/events.local.sh` or in SketchyBar's environment.
+
+On a Linux host with Rex and systemd, `mkdir -p ~/.local/state/rex-snapshot`
+before enabling `rex-snapshot.service`. Run `~/scripts/rex-snapshot linger`
+if the user service should stay up after logout.
 
 ## tmux picker
 

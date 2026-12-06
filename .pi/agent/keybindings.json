@@ -1,4 +1,5 @@
 {
   "app.message.followUp": [],
-  "app.message.dequeue": []
+  "app.message.dequeue": [],
+  "app.clipboard.pasteImage": "alt+v"
 }

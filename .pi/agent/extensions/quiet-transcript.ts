@@ -5,8 +5,8 @@
 // Once the agent settles, foldable segments become compact or grouped summaries. Persistent calls
 // keep their own blocks and separate the summaries on either side:
 //   ▸ 󰏫 src/config.ts +2 -1 · 󰈙 2 󰍉  3 · 󰅖 1 failed · 14.2s
-// Ctrl+O cycles through Collapsed, Highlights, and Expanded. Highlights opens short
-// previews for failures and selected successful calls without unfolding their neighbors.
+// Ctrl+O toggles Collapsed and Expanded. Expanded shows a header per call and bounded previews.
+// Minimal thinking stays in the live pane and leaves only a headline in history.
 //
 // Rows are drawn at frame time from a store fed by the tool rows' own render calls (status, args,
 // results) and by message events (transcript order and the text between calls). Rows that another row
@@ -14,291 +14,89 @@
 //
 // Settings (`quietTranscript` in settings.json, all optional):
 //   collapsedView: "compact" | "grouped" | "auto" (group when the compact summary would be clipped)
-//   highlights: { [toolName]: boolean } (override success previews in Highlights)
 //   lead: "icon" | "dot" | "icon+dot" | "bar"
 //   levels: { [toolName]: "persistent" | "inline" | "inline-until-done" | "minimal" | "hidden" | "native" }
 //   inline stays open until the run settles. inline-until-done keeps running calls and the latest inlineKeep calls
 //   open until the run settles. persistent keeps its block; native keeps the tool's renderer.
-//   inlineKeep: recent inline-until-done calls kept open during a run (default 3)
+//   inlineKeep: recent inline-until-done calls kept open during a run (default 5)
 //   levels.thinking uses the same modes; inline-until-done folds when the assistant message finishes.
 //   levels.bash: "native" also keeps Pi's frame for user shell commands (! and !!).
 //   skillReads: label SKILL.md reads as skill calls (display only; uses the read level)
+//   skillInvocations: draw /skill:name messages as a quiet skill row (default true)
+//   redrawOnSettle: fully redraw the screen when a run settles (default false)
+// Ctrl+F (with an empty editor) holds folds: nothing already drawn changes while you read back, and releasing
+// them, or sending the next prompt, applies them with one redraw.
 //   diffLines, writeLines: preview caps for edit and write blocks
 
-import {
-  AssistantMessageComponent,
-  BashExecutionComponent,
-  estimateTokens,
-  type ExtensionAPI,
-  type ExtensionContext,
-  type Theme,
-} from "@earendil-works/pi-coding-agent";
-import {
-  type Component,
-  type Container,
-  isKeyRelease,
-  matchesKey,
-  sliceByColumn,
-  stripTerminalSequences,
-  truncateToWidth,
-  type TUI,
-} from "@earendil-works/pi-tui";
+import { AssistantMessageComponent, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { isKeyRelease, matchesKey, type TUI } from "@earendil-works/pi-tui";
 import { getComposer } from "./composer/focus.ts";
-import { renderAgentCompletion } from "./quiet-transcript/agent-completion.ts";
+import { withTui } from "./lib/tui.ts";
 import { collectToolPresentations, provideQuietTranscript, type ToolPresentation } from "./quiet-transcript/api.ts";
-import { drawInlineThinking, drawUserShell } from "./quiet-transcript/call-renderer.ts";
-import {
-  foldsThinkingWith,
-  type Level,
-  readConfig,
-  thinkingFoldTarget,
-  toolLevel,
-  TOOL_VIEWS,
-  type ToolView,
-} from "./quiet-transcript/config.ts";
-import { createToolRows } from "./quiet-transcript/tool-rows.ts";
+import { foldsHeld, setFoldsHeld } from "./quiet-transcript/fold-hold.ts";
+import { loadConfig, readConfig, toolLevel, TOOL_VIEWS, type ToolView } from "./quiet-transcript/config.ts";
+import { ACP_NUDGE, renderAcpNudge } from "./quiet-transcript/acp-nudge.ts";
+import { mountSkillInvocation } from "./quiet-transcript/skill-mount.ts";
+import { mountInlineThinking, mountUserShell, type ThinkingMount } from "./quiet-transcript/thinking-mount.ts";
+import { createToolRows, mountTightRows } from "./quiet-transcript/tool-rows.ts";
 import { compactDelegateNotification } from "./quiet-transcript/delegate-notification.ts";
-import { type ProcessNotification, renderProcessNotification } from "./quiet-transcript/process-notification.ts";
+import { createWorkingIndicator } from "./quiet-transcript/working.ts";
 
 type AssistantMessage = Parameters<AssistantMessageComponent["updateContent"]>[0];
-
-// Render thinking at its transcript position and fold at the configured boundary.
-const mountInlineThinking = (
-  level: Exclude<Level, "native">,
-  levelOf: (name: string) => Level,
-  getTheme: () => Theme | undefined,
-  getToolsExpanded: () => boolean,
-  foldsBack: (message: AssistantMessage) => boolean,
-) => {
-  const proto: AssistantMessageComponent & { setExpanded?: (expanded: boolean) => void } = AssistantMessageComponent.prototype;
-  const updateContent = proto.updateContent;
-  const setExpanded = proto.setExpanded;
-  const live = new Set<AssistantMessageComponent>();
-  const standalone = new WeakSet<AssistantMessageComponent>();
-  const visibility = new WeakMap<AssistantMessageComponent, boolean>();
-  const syncVisibility = (component: AssistantMessageComponent) => {
-    const hide = level !== "persistent" && !live.has(component) && !(standalone.has(component) && getToolsExpanded());
-    if (visibility.get(component) === hide) return;
-    // Pi rebuilds the message in the setter, so record visibility first.
-    visibility.set(component, hide);
-    component.setHideThinkingBlock(hide);
-  };
-  const expand = function (this: AssistantMessageComponent, expanded: boolean) {
-    setExpanded?.call(this, expanded);
-    if (standalone.has(this)) syncVisibility(this);
-  };
-  const labels = new WeakMap<AssistantMessageComponent, string>();
-  // Thinking can start folding back into the tool row above once the call store commits the message.
-  const thinkingMessages = new Map<AssistantMessageComponent, AssistantMessage>();
-  const classify = (component: AssistantMessageComponent, message: AssistantMessage) => {
-    const first = thinkingFoldTarget(message.content);
-    const folds = foldsThinkingWith(levelOf, first?.name) || foldsBack(message);
-    if (level !== "hidden" && level !== "persistent" && !folds) standalone.add(component);
-    else standalone.delete(component);
-  };
-  const syncLabel = (component: AssistantMessageComponent) => {
-    if (level === "hidden" || level === "persistent") return;
-    const label = standalone.has(component) ? "▸ thinking" : "";
-    // Components built outside Pi's transcript (the agents view) start with Pi's default "Thinking..." label.
-    if (labels.get(component) === label) return;
-    // The setter re-renders the message, so record the label before calling it.
-    labels.set(component, label);
-    component.setHiddenThinkingLabel(label);
-  };
-  const streamingMessages = new WeakSet<AssistantMessageComponent>();
-  const styled = new WeakSet<Component>();
-  const update: typeof updateContent = function (this: AssistantMessageComponent, message, streaming) {
-    if (streaming === true) streamingMessages.add(this);
-    if (streaming === false) streamingMessages.delete(this);
-    const hasThinking = message.content.some((block) => block.type === "thinking" && block.thinking.trim());
-    if (hasThinking) {
-      thinkingMessages.set(this, message);
-      classify(this, message);
-      if (streaming && (level === "inline" || level === "inline-until-done")) live.add(this);
-      if (level === "inline-until-done" && streaming === false) live.delete(this);
-      syncVisibility(this);
-    }
-    updateContent.call(this, message, streaming);
-    if (!hasThinking) return;
-    // Pi's Markdown slots preserve the native transcript position and click handling.
-    const { markdownSlots, outputPad } = this as unknown as {
-      markdownSlots?: readonly { kind: string; markdown: Component }[];
-      outputPad?: number;
-    };
-    for (const { kind, markdown } of markdownSlots ?? []) {
-      if (kind !== "thinking" || styled.has(markdown)) continue;
-      styled.add(markdown);
-      const render = markdown.render.bind(markdown);
-      markdown.render = (width) => {
-        const th = getTheme();
-        const pad = " ".repeat(outputPad ?? 1);
-        if (!th || width <= pad.length + 2) return render(width);
-        const lines = render(width - 2);
-        if (!lines.length) return lines;
-        return drawInlineThinking({ th, width, pad }, lines, streamingMessages.has(this));
-      };
-    }
-    syncLabel(this);
-  };
-  proto.updateContent = update;
-  proto.setExpanded = expand;
-  const fold = () => {
-    for (const component of live) {
-      live.delete(component);
-      syncVisibility(component);
-    }
-  };
-  return {
-    fold,
-    refresh() {
-      for (const [component, message] of thinkingMessages) {
-        classify(component, message);
-        syncVisibility(component);
-        syncLabel(component);
-      }
-    },
-    dispose() {
-      fold();
-      thinkingMessages.clear();
-      if (proto.updateContent === update) proto.updateContent = updateContent;
-      if (proto.setExpanded === expand) {
-        if (setExpanded) proto.setExpanded = setExpanded;
-        else delete proto.setExpanded;
-      }
-    },
-  };
-};
-
-const isShellBlank = (line: string | undefined): boolean =>
-  line !== undefined && line.replace(/\x1b\[[0-9;:]*m/g, "").trim() === "";
-
-// User shell commands have their own transcript component, outside the tool renderer API.
-const mountUserShell = (getTheme: () => Theme | undefined): (() => void) => {
-  const proto = BashExecutionComponent.prototype;
-  const original = proto.render;
-  const ownRender = Object.hasOwn(proto, "render");
-  const render: typeof original = function (this: BashExecutionComponent, width) {
-    const th = getTheme();
-    const { colorKey, outputPad, contentContainer, loader } = this as unknown as {
-      colorKey?: "bashMode" | "dim";
-      outputPad?: number;
-      contentContainer?: Container;
-      loader?: Component;
-    };
-    if (!th || (colorKey !== "bashMode" && colorKey !== "dim") || outputPad === undefined ||
-        !contentContainer?.children.length || width < 2 * outputPad + 3) {
-      return original.call(this, width);
-    }
-
-    // Keep Pi's streaming, expansion, and status sections; only replace the frame and command row.
-    const bodyWidth = width - 2;
-    const rows = contentContainer.children.slice(1).flatMap((child) => {
-      const lines = child.render(bodyWidth);
-      const start = isShellBlank(lines[0]) ? 1 : 0;
-      let end = lines.length;
-      while (end > start && isShellBlank(lines[end - 1])) end--;
-      const inset = child === loader ? 1 : outputPad;
-      return lines.slice(start, end).map((line) => sliceByColumn(line, inset, bodyWidth - inset).trimEnd());
-    });
-    const d = { th, width, pad: " ".repeat(outputPad) };
-    return drawUserShell(d, colorKey, this.getCommand(), rows);
-  };
-  proto.render = render;
-  return () => {
-    if (proto.render !== render) return;
-    if (ownRender) proto.render = original;
-    else Reflect.deleteProperty(proto, "render");
-  };
-};
-
-const acpNudgeType = "acp-nudge";
-const parseAcpNudge = (data: unknown) => {
-  if (!data || typeof data !== "object" || !("text" in data) || typeof data.text !== "string") return;
-  const [summary, tier, range] = stripTerminalSequences(data.text).replace(/\s+/g, " ").trim().replace(/^\[ACP nudge\]\s*/, "").split(" · ");
-  if (summary) return { summary, tier, range, emergency: summary.startsWith("EMERGENCY ") };
-};
 
 export default function (pi: ExtensionAPI) {
   let config = readConfig(undefined);
   const levelOf = (name: string) => toolLevel(config, name);
-  let thinkingUI: ReturnType<typeof mountInlineThinking> | undefined;
+  const thinkingVisible = () => pi.getSettings().hideThinkingBlock !== true;
+  let thinkingUI: ThinkingMount | undefined;
   let presentations: ReadonlyMap<string, ToolPresentation> = new Map();
   // One set of rows for the main transcript: on /reload Pi rebuilds the chat before session_start, so rows it builds
   // must keep reading the store that session_start restores.
-  const rows = createToolRows({ config, presentations, levelOf, inlineThinking: () => !!thinkingUI, onRender: () => {
-    syncToolsExpanded();
-    tick();
-  } });
+  const rows = createToolRows({
+    config,
+    presentations,
+    levelOf,
+    thinkingVisible,
+    inlineThinking: () => !!thinkingUI,
+    onRender: () => {
+      syncToolsExpanded();
+      working.tick();
+    },
+  });
+  const working = createWorkingIndicator({
+    drawWorkingRow: (theme, stats, active, width) => rows.renderer.drawWorkingRow(theme, stats, active, width),
+    activeCalls: () => rows.calls.activeMinimalCalls(),
+    drawLiveRows: (theme, active, thinking, width) => rows.renderer.drawLiveRows(theme, active, thinking, width),
+    showsThinking: () => levelOf("thinking") === "minimal",
+    hasActiveCalls: () => rows.calls.hasActiveCalls(),
+    requestRender: () => rows.requestRender(),
+  });
   let ui: ExtensionContext["ui"] | undefined;
-  let workingText: string | undefined;
-
-  let timer: ReturnType<typeof setInterval> | undefined;
-  let agentRunning = false;
-  let runStartedAt = 0;
-  let completedOutput = 0;
-  let completedOutputEstimated = false;
-  let liveOutput = 0;
-  let liveOutputEstimated = false;
-
-  // Estimating walks the whole response, so a stream without reported usage re-estimates at most every 100ms.
-  let estimatedAt = Number.NEGATIVE_INFINITY;
-  const setLiveOutput = (message: Parameters<typeof estimateTokens>[0] & { role: "assistant" }): void => {
-    const reported = message.usage.output;
-    if (reported) {
-      liveOutput = reported;
-      liveOutputEstimated = false;
-      return;
-    }
-    const now = performance.now();
-    if (now - estimatedAt < 100) return;
-    estimatedAt = now;
-    liveOutput = estimateTokens(message);
-    liveOutputEstimated = liveOutput > 0;
-  };
-
-  // Change Pi's working text in place so nothing shifts while the tool is running.
-  const syncWorking = (): void => {
-    if (!ui) return;
-    const next = agentRunning ? rows.renderer.drawWorkingRow(ui.theme, {
-      elapsedMs: Date.now() - runStartedAt,
-      tokens: completedOutput + liveOutput,
-      estimated: completedOutputEstimated || liveOutputEstimated,
-    }, rows.calls.activeMinimalCalls(), Math.max(10, (process.stdout.columns || 80) - 6)) : undefined;
-    if (next === workingText) return;
-    workingText = next;
-    ui.setWorkingMessage(next);
-  };
-
-  const stopTimer = (): void => {
-    if (timer) clearInterval(timer);
-    timer = undefined;
-  };
-  const startTimer = (): void => {
-    if (timer) return;
-    timer = setInterval(() => {
-      if (!agentRunning) return stopTimer();
-      syncWorking();
-      if (rows.calls.hasActiveCalls()) rows.requestRender();
-    }, 80);
-  };
-  const tick = (): void => {
-    if (agentRunning) startTimer();
-    syncWorking();
-  };
 
   let disposeUserShell: (() => void) | undefined;
+  let disposeTightRows: (() => void) | undefined;
+  let disposeSkills: (() => void) | undefined;
   let tuiHandle: TUI | undefined;
   let offToolViewInput: (() => void) | undefined;
+  let runActive = false;
+  let offFoldHoldInput: (() => void) | undefined;
 
-  // Agent transcript views keep their own call stores; a message's thinking folds by the store that committed it.
-  const viewStores = new Set<WeakRef<typeof rows.calls>>();
-  const foldsBack = (message: AssistantMessage): boolean => {
-    for (const ref of viewStores) {
-      const store = ref.deref();
-      if (!store) viewStores.delete(ref);
-      else if (store.hasCommitted(message)) return store.foldsBack(message);
+  // Agent transcript views keep their own rows; a message's thinking folds and shows by the rows that committed it.
+  const viewRows = new Set<WeakRef<typeof rows>>();
+  const ownerOf = (message: AssistantMessage): typeof rows | undefined => {
+    for (const ref of viewRows) {
+      const own = ref.deref();
+      if (!own) viewRows.delete(ref);
+      else if (own.calls.hasCommitted(message)) return own;
     }
-    return rows.calls.foldsBack(message);
+    return undefined;
+  };
+  const foldsBack = (message: AssistantMessage): boolean => (ownerOf(message) ?? rows).calls.foldsBack(message);
+  // An agent view expands its messages itself; the main transcript follows Pi's tools-expanded state.
+  const showsThinking = (message: AssistantMessage, expanded: boolean): boolean => {
+    const own = ownerOf(message);
+    if (own) return expanded;
+    return ui ? rows.toolView(ui.getToolsExpanded()) !== "collapsed" : false;
   };
 
   const restoreBranch = (ctx: ExtensionContext): void => {
@@ -310,21 +108,33 @@ export default function (pi: ExtensionAPI) {
   // Collapsed, matching Pi's own collapsed state.
   let expansionUi: ExtensionContext["ui"] | undefined;
   let lastToolsExpanded = false;
-  // The footer shows the current view, so it stays visible between toggles.
-  let viewStatus: string | undefined;
-  const syncViewStatus = (): void => {
-    if (!ui) return;
-    const view = rows.toolView(ui.getToolsExpanded());
-    const next = ui.theme.fg(view === "collapsed" ? "dim" : "accent", `tools ${view}`);
-    if (next === viewStatus) return;
-    viewStatus = next;
-    ui.setStatus("tool-view", next);
-  };
   const syncToolsExpanded = (): void => {
     const expanded = expansionUi?.getToolsExpanded() ?? false;
-    if (lastToolsExpanded && !expanded) rows.setHighlights(false);
+    if (lastToolsExpanded && !expanded) {
+      thinkingUI?.refresh();
+    }
     lastToolsExpanded = expanded;
-    syncViewStatus();
+  };
+
+  const syncHoldStatus = (): void => {
+    ui?.setStatus("fold-hold", foldsHeld() && ui ? ui.theme.fg("warning", "folds held") : undefined);
+  };
+  const holdFolds = (): void => {
+    setFoldsHeld(true);
+    syncHoldStatus();
+  };
+  // Applies what the hold deferred: settled runs collapse, finished thinking folds, one full redraw.
+  const releaseFolds = (): void => {
+    if (!foldsHeld()) return;
+    setFoldsHeld(false);
+    rows.releaseHeld();
+    for (const ref of viewRows) ref.deref()?.releaseHeld();
+    thinkingUI?.refresh();
+    // Mid-run, finished thinking folds at settle like any other, and the message in flight keeps streaming.
+    if (!runActive) thinkingUI?.fold();
+    syncHoldStatus();
+    rows.requestRender();
+    tuiHandle?.requestRender(true);
   };
 
   const switchToolView = (ui: ExtensionContext["ui"], requested?: ToolView) => {
@@ -333,18 +143,17 @@ export default function (pi: ExtensionAPI) {
     const current = rows.toolView(expanded);
     const next = requested ?? rows.nextView(current);
     if (next === current) return;
-    if (next !== "expanded") rows.setHighlights(next === "highlights");
     if ((next === "expanded") !== expanded) ui.setToolsExpanded(next === "expanded");
     lastToolsExpanded = next === "expanded";
-    syncViewStatus();
+    thinkingUI?.refresh();
     tuiHandle?.requestRender(true);
   };
 
   pi.registerToolRenderer((toolName, next) => rows.renderersFor(toolName) ?? next());
   // Other transcripts (an agent's, in its inspector) get their own rows with the same settings.
   provideQuietTranscript(pi.events, () => {
-    const own = createToolRows({ config, presentations, levelOf, inlineThinking: () => !!thinkingUI });
-    viewStores.add(new WeakRef(own.calls));
+    const own = createToolRows({ config, presentations, levelOf, thinkingVisible, inlineThinking: () => !!thinkingUI });
+    viewRows.add(new WeakRef(own));
     return {
       renderersFor: own.renderersFor,
       restore(messages) {
@@ -355,173 +164,147 @@ export default function (pi: ExtensionAPI) {
         own.observe(event);
         if (event.type === "message_end") thinkingUI?.refresh();
       },
-      nextViewLabel: (expanded) => own.nextView(own.toolView(expanded)),
+      nextViewLabel: expanded => own.nextView(own.toolView(expanded)),
       cycleView(expanded) {
         const next = own.nextView(own.toolView(expanded));
-        if (next !== "expanded") own.setHighlights(next === "highlights");
         return { expanded: next === "expanded", label: next };
       },
     };
   });
   pi.registerCommand("tool-view", {
-    description: "Switch tool output: collapsed, highlights, expanded",
-    getArgumentCompletions: (prefix) => TOOL_VIEWS.filter((view) => view.startsWith(prefix))
-      .map((view) => ({ value: view, label: view })),
+    description: "Switch tool output: collapsed, expanded",
+    getArgumentCompletions: prefix => TOOL_VIEWS.filter(view => view.startsWith(prefix)).map(view => ({ value: view, label: view })),
     handler: async (args, ctx) => {
       if (!ctx.hasUI) return;
       const name = args.trim();
-      const requested = TOOL_VIEWS.find((view) => view === name);
+      const requested = TOOL_VIEWS.find(view => view === name);
       if (name && !requested) {
-        ctx.ui.notify("Usage: /tool-view [collapsed|highlights|expanded]", "warning");
+        ctx.ui.notify("Usage: /tool-view [collapsed|expanded]", "warning");
         return;
       }
       switchToolView(ctx.ui, requested);
     },
   });
-  pi.registerMessageRenderer("agents-complete", renderAgentCompletion);
-  pi.registerMessageRenderer<ProcessNotification>("ad-process:notification", renderProcessNotification);
-  pi.registerEntryRenderer(acpNudgeType, (entry, { expanded }, th) => {
-    const nudge = parseAcpNudge(entry.data);
-    if (!nudge) return;
-    const { summary, tier, range, emergency } = nudge;
-    return {
-      render: (width) => [truncateToWidth([
-        ` ${th.fg(emergency ? "warning" : "dim", "ACP")}`,
-        th.fg(emergency ? "warning" : "dim", summary),
-        tier && th.fg("dim", tier),
-        expanded && range && th.fg("dim", range),
-      ].filter(Boolean).join(th.fg("borderMuted", " · ")), width, "…")],
-      invalidate() {},
-    };
-  });
-  pi.registerMarkdownTransformer((markdown) => compactDelegateNotification(markdown) ?? markdown, { messageTypes: ["user"] });
+  pi.registerEntryRenderer(ACP_NUDGE, renderAcpNudge);
+  pi.registerMarkdownTransformer(markdown => compactDelegateNotification(markdown) ?? markdown, { messageTypes: ["user"] });
 
   pi.on("session_start", (_event, ctx) => {
-    config = readConfig((pi.getSettings() as Record<string, unknown>).quietTranscript);
+    config = loadConfig(pi, ctx);
     presentations = collectToolPresentations(pi.events);
     rows.configure(config, presentations);
-    agentRunning = false;
-    stopTimer();
     ui = ctx.hasUI ? ctx.ui : undefined;
+    working.halt();
+    working.bind(ui);
     expansionUi = ui;
     lastToolsExpanded = ui?.getToolsExpanded() ?? false;
     thinkingUI?.dispose();
     const thinkingLevel = levelOf("thinking");
-    thinkingUI = ctx.mode === "tui" && thinkingLevel !== "native"
-      ? mountInlineThinking(
-        thinkingLevel,
-        levelOf,
-        () => ui?.theme,
-        () => ui?.getToolsExpanded() ?? false,
-        foldsBack,
-      )
-      : undefined;
-    ui?.setHiddenThinkingLabel(thinkingUI ? "" : undefined);
+    thinkingUI =
+      ctx.mode === "tui" && thinkingLevel !== "native"
+        ? mountInlineThinking(thinkingLevel, levelOf, () => ui?.theme, showsThinking, foldsBack, config.previewRows.thinking, thinkingVisible)
+        : undefined;
+    ui?.setHiddenThinkingLabel("");
     disposeUserShell?.();
-    disposeUserShell = ctx.mode === "tui" && levelOf("bash") !== "native"
-      ? mountUserShell(() => ui?.theme)
-      : undefined;
+    disposeUserShell = ctx.mode === "tui" && levelOf("bash") !== "native" ? mountUserShell(() => ui?.theme) : undefined;
+    disposeTightRows?.();
+    disposeTightRows = ctx.mode === "tui" ? mountTightRows() : undefined;
+    disposeSkills?.();
+    disposeSkills = ctx.mode === "tui" && config.skillInvocations ? mountSkillInvocation(() => ui?.theme) : undefined;
     offToolViewInput?.();
     offToolViewInput = undefined;
+    offFoldHoldInput?.();
+    offFoldHoldInput = undefined;
+    setFoldsHeld(false);
     tuiHandle = undefined;
     if (ctx.mode === "tui" && ui) {
-      // A widget factory gives access to forced redraws without taking focus or drawing any rows.
-      const probe = "quiet-transcript-redraw";
-      ui.setWidget(probe, (tui) => {
+      withTui(ctx, "quiet-transcript-redraw", tui => {
         tuiHandle = tui;
-        return { render: () => [], invalidate() {} };
-      }, { placement: "belowEditor" });
-      ui.setWidget(probe, undefined);
-      offToolViewInput = ui.onTerminalInput((data) => {
+      });
+      offToolViewInput = ui.onTerminalInput(data => {
         if (isKeyRelease(data) || !matchesKey(data, "ctrl+o") || !tuiHandle || !getComposer(tuiHandle)) return;
         switchToolView(ctx.ui);
         return { consume: true };
       });
+      offFoldHoldInput = ui.onTerminalInput(data => {
+        if (isKeyRelease(data) || !matchesKey(data, "ctrl+f") || !tuiHandle) return;
+        // In a non-empty editor Ctrl+F stays Pi's cursor-right.
+        if (getComposer(tuiHandle)?.getText() !== "") return;
+        if (foldsHeld()) releaseFolds();
+        else holdFolds();
+        return { consume: true };
+      });
     }
-    workingText = undefined;
-    viewStatus = undefined;
-    syncViewStatus();
+    syncHoldStatus();
     restoreBranch(ctx);
   });
   pi.on("session_shutdown", () => {
-    agentRunning = false;
-    stopTimer();
+    working.stop();
     thinkingUI?.dispose();
     thinkingUI = undefined;
     disposeUserShell?.();
     disposeUserShell = undefined;
+    disposeTightRows?.();
+    disposeTightRows = undefined;
+    disposeSkills?.();
+    disposeSkills = undefined;
     offToolViewInput?.();
     offToolViewInput = undefined;
+    offFoldHoldInput?.();
+    offFoldHoldInput = undefined;
+    setFoldsHeld(false);
+    syncHoldStatus();
     tuiHandle = undefined;
-    ui?.setStatus("tool-view", undefined);
-    viewStatus = undefined;
     ui = undefined;
   });
   pi.on("session_tree", (_event, ctx) => restoreBranch(ctx));
   pi.on("session_compact", (_event, ctx) => restoreBranch(ctx));
 
-  pi.on("agent_start", (event) => {
-    if (!agentRunning) {
-      runStartedAt = Date.now();
-      completedOutput = 0;
-      completedOutputEstimated = false;
-      liveOutput = 0;
-      liveOutputEstimated = false;
-    }
-    agentRunning = true;
-    startTimer();
-    syncWorking();
+  pi.on("before_agent_start", () => releaseFolds());
+  pi.on("agent_start", event => {
+    runActive = true;
+    working.startRun();
     rows.observe(event);
   });
-  pi.on("agent_settled", (event) => {
-    agentRunning = false;
+  pi.on("agent_settled", event => {
+    runActive = false;
     rows.observe(event);
-    thinkingUI?.fold();
-    stopTimer();
-    syncWorking();
+    if (!foldsHeld()) thinkingUI?.fold();
+    working.settleRun();
     rows.requestRender();
     // The run's rows just collapsed. A differential render leaves the editor where the taller
-    // transcript ended, mid-screen; a full redraw puts the transcript end, and the editor, at the bottom.
-    tuiHandle?.requestRender(true);
+    // transcript ended, mid-screen; a full redraw puts the transcript end, and the editor, at the bottom,
+    // but rewrites the whole transcript, which is slow in long sessions.
+    if (config.redrawOnSettle && !foldsHeld()) tuiHandle?.requestRender(true);
   });
 
-  pi.on("message_start", (event) => {
+  pi.on("message_start", event => {
     rows.observe(event);
     if (event.message.role === "assistant") {
-      estimatedAt = Number.NEGATIVE_INFINITY;
-      setLiveOutput(event.message);
+      working.beginMessage();
+      working.noteMessage(event.message);
     }
   });
-  pi.on("message_update", (event) => {
+  pi.on("message_update", event => {
     const { message } = event;
     if (message.role !== "assistant") return;
     rows.observe(event);
     // Use a snapshot of this response, not the sum of its stream updates.
-    setLiveOutput(message);
-    syncWorking();
+    working.noteMessage(message);
   });
-  pi.on("message_end", (event) => {
+  pi.on("message_end", event => {
     const { message } = event;
     if (message.role !== "assistant") return;
     rows.observe(event);
-    thinkingUI?.refresh();
-    if (agentRunning) {
-      const hasUsage = message.usage.output > 0 || message.usage.totalTokens > 0;
-      const output = hasUsage ? message.usage.output : estimateTokens(message);
-      completedOutput += output;
-      completedOutputEstimated ||= !hasUsage && output > 0;
-    }
-    liveOutput = 0;
-    liveOutputEstimated = false;
-    syncWorking();
+    if (!foldsHeld()) thinkingUI?.refresh();
+    working.finishMessage(message);
   });
 
-  pi.on("tool_execution_start", (event) => {
+  pi.on("tool_execution_start", event => {
     if (event.parentToolCallId) return;
     rows.observe(event);
-    syncWorking();
+    working.tick();
   });
-  pi.on("tool_execution_end", (event) => {
-    if (rows.observe(event)) syncWorking();
+  pi.on("tool_execution_end", event => {
+    if (rows.observe(event)) working.tick();
   });
 }

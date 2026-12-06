@@ -1,8 +1,16 @@
 // Invisible suffix on the widget's last row, before the composer and footer.
-export const widgetEnd = '\u2063\u2060\u2063\u2060\u2063';
+export const widgetEnd = "\u2063\u2060\u2063\u2060\u2063";
 
-export function widgetRows(lines: readonly string[], viewportRows: number, fullscreen?: { transcriptRows: number; previewRows: number }): number {
-  const last = lines.findLastIndex((line) => line.endsWith(widgetEnd));
+export function widgetWidth(columns: number, maxColumns: number): number {
+  return Math.min(maxColumns, Math.max(1, columns - 2));
+}
+
+export function widgetRows(
+  lines: readonly string[],
+  viewportRows: number,
+  fullscreen?: { transcriptRows: number; previewRows: number },
+): number {
+  const last = lines.findLastIndex(line => line.endsWith(widgetEnd));
   if (last === -1) return 0;
   const below = lines.length - 1 - last;
   // Fullscreen keeps the status and pending messages above the widget in its dock.

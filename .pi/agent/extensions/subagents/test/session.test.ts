@@ -1,0 +1,320 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { createFauxCore, fauxAssistantMessage, fauxToolCall, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
+import { initTheme, type ExtensionAPI, type McpExtensionOptions } from "@earendil-works/pi-coding-agent";
+import type { TUI } from "@earendil-works/pi-tui";
+import { stripVTControlCharacters } from "node:util";
+import { DELEGATE, loadDefinitions } from "../definitions.ts";
+import type { Activity } from "../registry.ts";
+import { createChild, transcriptDir } from "../session.ts";
+import { createTranscriptView } from "../transcript-view.ts";
+
+const fixture = (t: { after(fn: () => void): void }) => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-subagents-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const write = (path: string, text: string) => {
+    const dest = join(dir, path);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, text);
+  };
+  return { dir, write };
+};
+
+test("subagent definitions use trusted project precedence and report invalid files", t => {
+  const { dir, write } = fixture(t);
+  const home = join(dir, "agent");
+  const project = join(dir, "project");
+  write("agent/subagents/reviewer.md", "---\nname: reviewer\ndescription: User reviewer\n---\nUser instructions");
+  write(
+    "project/.pi/subagents/nested/reviewer.md",
+    "---\nname: reviewer\ndescription: Project reviewer\nthinking: high\ndeny:\n  mcp: [private]\n  tools: [agent, subagent, agent_message, read]\n---\nProject instructions",
+  );
+  write("project/.pi/subagents/bad.md", "---\nname: bad\ndescription: Invalid denial\ndeny:\n  tools: [read*]\n---\nBad");
+  for (const suffix of [1, 2])
+    write(`project/.pi/subagents/dup-${suffix}.md`, `---\nname: duplicate\ndescription: Duplicate ${suffix}\n---`);
+  assert.equal(loadDefinitions(home).definitions.get("reviewer")?.prompt, "User instructions");
+  const loaded = loadDefinitions(home, project);
+  assert.equal(loaded.definitions.get("reviewer")?.thinking, "high");
+  assert.deepEqual(loaded.definitions.get("reviewer")?.deny.mcp, ["private"]);
+  assert.deepEqual(loaded.definitions.get("reviewer")?.deny.tools, ["subagent", "subagent_message", "read"]);
+  assert.equal(loaded.definitions.get("reviewer")?.prompt, "Project instructions");
+  assert.equal(loaded.definitions.has("duplicate"), false);
+  assert.match(loaded.errors.join("\n"), /bad\.md: deny\.tools requires exact tool names/);
+  assert.match(loaded.errors.join("\n"), /duplicate subagent duplicate/);
+});
+
+test("SDK child isolates extensions and enforces inherited denials after MCP connects", { timeout: 12_000 }, async t => {
+  const { dir, write } = fixture(t);
+  const piAgentDir = join(dir, "agent");
+  const cwd = join(dir, "project");
+  write("agent/extensions/not-loaded.ts", 'throw new Error("global extension must not load")');
+  write("project/.pi/extensions/not-loaded.ts", 'throw new Error("project extension must not load")');
+  write("project/.pi/skills/allowed/SKILL.md", "---\nname: allowed\ndescription: Allowed test skill\n---\nAllowed skill");
+  write("project/.pi/skills/blocked/SKILL.md", "---\nname: blocked\ndescription: Blocked test skill\n---\nBlocked skill");
+  const faux = createFauxCore({ provider: "subagents-test", models: [{ id: "fake", name: "Mock", reasoning: true }] });
+  const model = faux.getModel();
+  const connect: string[] = [];
+  const called: string[] = [];
+  const mcpOptions: McpExtensionOptions = {
+    logPath: join(dir, "mcp.log"),
+    loadConfig: () => ({
+      errors: [],
+      servers: [
+        { name: "blocked-server", source: "test", config: { type: "stdio", command: "mock" } },
+        {
+          name: "mock",
+          source: "test",
+          config: { type: "stdio", command: "mock", exposure: "codemode", toolExposure: { direct_block: "direct" } },
+        },
+      ],
+    }),
+    createTransport(entry) {
+      connect.push(entry.name);
+      type Transport = ReturnType<NonNullable<McpExtensionOptions["createTransport"]>>;
+      let receive: Parameters<Transport["onMessage"]>[0] | undefined;
+      return {
+        async start() {},
+        async close() {},
+        onMessage(fn) {
+          receive = fn;
+          return () => {
+            receive = undefined;
+          };
+        },
+        onError: () => () => {},
+        onClose: () => () => {},
+        async send(request) {
+          if (!("method" in request) || !("id" in request)) return;
+          const inputSchema = { type: "object", properties: {} };
+          let result: object;
+          if (request.method === "initialize")
+            result = { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "mock", version: "1" } };
+          else if (request.method === "tools/list")
+            result = { tools: ["ping", "direct_block", "script_block"].map(name => ({ name, description: `Mock ${name}`, inputSchema })) };
+          else if (request.method === "tools/call") {
+            const params = request.params;
+            assert.ok(params && typeof params === "object" && "name" in params);
+            called.push(String(params.name));
+            result = { content: [{ type: "text", text: "pong" }] };
+          } else throw new Error(`Unexpected MCP method ${request.method}`);
+          queueMicrotask(() => receive?.({ jsonrpc: "2.0", id: request.id, result }));
+        },
+      };
+    },
+  };
+  let api: ExtensionAPI | undefined;
+  let all: string[] = [];
+  let declared: string[] = [];
+  let prompt = "";
+  faux.setResponses([
+    context => {
+      all = api?.getAllTools().map(({ name }) => name) ?? [];
+      declared = getCurrentTools(context.messages).map(({ name }) => name);
+      prompt = getCurrentSystemPrompt(context.messages) ?? "";
+      return fauxAssistantMessage([
+        fauxToolCall("mcp__mock__direct_block", {}),
+        fauxToolCall("codemode", {
+          code: `text(ALL_TOOLS.some(({name}) => name === "mcp__mock__script_block"));\ntry { await tools.mcp__mock__script_block({}); } catch { text("blocked call"); }\ntext((await tools.mcp__mock__ping({})).content);`,
+          timeout_ms: 4_000,
+        }),
+      ]);
+    },
+    fauxAssistantMessage("finished"),
+  ]);
+  const child = await createChild(
+    {
+      context: {
+        cwd,
+        isProjectTrusted: () => true,
+        model,
+        modelRegistry: { getAll: () => [model] },
+        thinkingLevel: "high",
+        sessionManager: { getSessionFile: () => undefined },
+      },
+      run: { id: "test", cwd, label: "hidden label", definition: "delegate", depth: 1, background: true, task: "Try tools" },
+      definition: {
+        ...DELEGATE,
+        prompt: "Selected subagent instructions",
+        deny: { tools: ["mcp__mock__script_block"], mcp: [], skills: ["blocked"] },
+      },
+      inherited: { tools: ["write", "mcp__mock__direct_block"], mcp: ["blocked-server"], skills: [] },
+      signal: new AbortController().signal,
+      ask: async () => "answer",
+    },
+    {
+      piAgentDir,
+      controls: () => pi => {
+        api = pi;
+        pi.registerProvider(model.provider, {
+          baseUrl: model.baseUrl,
+          apiKey: "retained-test-value",
+          api: model.api,
+          streamSimple: faux.streamSimple,
+          models: [model],
+        });
+      },
+      mcp: mcpOptions,
+    },
+  );
+  try {
+    assert.ok(api);
+    for (let attempt = 0; !api.getAllTools().some(({ name }) => name === "mcp__mock__ping") && attempt < 80; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.equal(child.activity().model, "Mock");
+    assert.equal(child.activity().effort, "high");
+    assert.equal(await child.prompt("Try tools", () => {}), "finished");
+    assert.deepEqual(connect, ["mock"]);
+    assert.deepEqual(called, ["ping"]);
+    assert.ok(all.includes("mcp__mock__ping") && declared.includes("codemode"));
+    assert.ok(![...all, ...declared].some(name => ["write", "mcp__mock__direct_block", "mcp__mock__script_block"].includes(name)));
+    assert.match(prompt, /Selected subagent instructions/);
+    assert.match(prompt, /Allowed test skill/);
+    assert.doesNotMatch(prompt, /Blocked test skill|hidden label/);
+    initTheme("dark");
+    const view = createTranscriptView(child.transcript, { requestRender() {} } as unknown as TUI, { changed() {} });
+    view.toggle();
+    const raw = view.render(100).join("\n");
+    assert.doesNotMatch(raw, /\x1b\]133;/);
+    const rendered = stripVTControlCharacters(raw);
+    view.dispose();
+    assert.match(rendered, /Try tools[\s\S]*codemode[\s\S]*false[\s\S]*blocked call[\s\S]*pong[\s\S]*finished/);
+  } finally {
+    await child.dispose();
+  }
+});
+
+test(
+  "SDK child observes a live bash call, timestamps its output, and saves its transcript beside the parent",
+  { timeout: 8_000 },
+  async t => {
+    const { dir } = fixture(t);
+    const parentFile = join(dir, "sessions", "parent.jsonl");
+    const faux = createFauxCore({ provider: "subagents-bash-test", models: [{ id: "fake", name: "Mock" }] });
+    const model = faux.getModel();
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 0.2; printf 'bash fixture output\\n'" })]),
+      fauxAssistantMessage("done"),
+    ]);
+    const child = await createChild(
+      {
+        context: {
+          cwd: dir,
+          isProjectTrusted: () => true,
+          model,
+          modelRegistry: { getAll: () => [model] },
+          thinkingLevel: "off",
+          sessionManager: { getSessionFile: () => parentFile },
+        },
+        run: { id: "test", cwd: dir, label: "bash fixture", definition: "delegate", depth: 1, background: true, task: "Run the fixture" },
+        definition: DELEGATE,
+        signal: new AbortController().signal,
+        ask: async () => "answer",
+      },
+      {
+        piAgentDir: dir,
+        controls: () => pi => {
+          pi.registerProvider(model.provider, {
+            baseUrl: model.baseUrl,
+            apiKey: "fixture",
+            api: model.api,
+            streamSimple: faux.streamSimple,
+            models: [model],
+          });
+        },
+        mcp: { loadConfig: () => ({ errors: [], servers: [] }) },
+      },
+    );
+    try {
+      const events: Activity[] = [];
+      assert.equal(await child.prompt("Run the fixture", event => events.push(event)), "done");
+      const bash = events.find(({ activeTools }) => activeTools?.some(({ name }) => name === "bash"))?.activeTools?.[0];
+      const finished = events.find(({ activeTools, output }) => activeTools?.length === 0 && output.includes("bash fixture output"));
+      assert.equal(bash?.name, "bash");
+      assert.ok(finished?.lastOutputAt !== undefined && finished.lastOutputAt >= bash.startedAt);
+      assert.equal(events.at(-1)?.turns, 2);
+      assert.equal(child.lastReply(), "done");
+      assert.equal(dirname(child.transcriptFile ?? ""), transcriptDir(parentFile));
+      const saved = readFileSync(child.transcriptFile ?? "", "utf8")
+        .trim()
+        .split("\n")
+        .map(line => JSON.parse(line));
+      assert.equal(saved[0]?.parentSession, parentFile);
+      assert.ok(saved.some(entry => entry.type === "session_info" && entry.name === "bash fixture"));
+      assert.ok(saved.some(entry => entry.type === "message" && entry.message.role === "assistant"));
+    } finally {
+      await child.dispose();
+    }
+  },
+);
+
+test("createChild refuses blocked models by qualified or bare ID, including an inherited parent model", async t => {
+  const { dir } = fixture(t);
+  const faux = createFauxCore({ provider: "subsubagents-blocked-test", models: [{ id: "fake", name: "Mock" }] });
+  const model = faux.getModel();
+  const request = (reference?: string) => ({
+    context: {
+      cwd: dir,
+      isProjectTrusted: () => true,
+      model,
+      modelRegistry: { getAll: () => [model] },
+      thinkingLevel: "off" as const,
+      sessionManager: { getSessionFile: () => undefined },
+    },
+    run: { id: "test", cwd: dir, label: "blocked", definition: "delegate", depth: 1, background: true, task: "x" },
+    definition: { ...DELEGATE, model: reference },
+    signal: new AbortController().signal,
+    ask: async () => "answer",
+  });
+  const options = (blockedModels: { model: string; message?: string }[]) => ({
+    piAgentDir: dir,
+    blockedModels,
+    transcripts: "memory" as const,
+    controls: () => () => {},
+  });
+  const message = /is blocked for subagents\. Use other\/model instead\./;
+  await assert.rejects(
+    createChild(
+      request("subsubagents-blocked-test/fake"),
+      options([{ model: "subsubagents-blocked-test/fake", message: "Use other/model instead." }]),
+    ),
+    message,
+  );
+  await assert.rejects(
+    createChild(request("subsubagents-blocked-test/fake"), options([{ model: "fake", message: "Use other/model instead." }])),
+    message,
+  );
+  await assert.rejects(
+    createChild(request(), options([{ model: "subsubagents-blocked-test/fake", message: "Use other/model instead." }])),
+    message,
+  );
+});
+
+test("createChild's block error falls back to a generic hint without a message", async t => {
+  const { dir } = fixture(t);
+  const faux = createFauxCore({ provider: "subsubagents-blocked-test", models: [{ id: "fake", name: "Mock" }] });
+  const model = faux.getModel();
+  await assert.rejects(
+    createChild(
+      {
+        context: {
+          cwd: dir,
+          isProjectTrusted: () => true,
+          model,
+          modelRegistry: { getAll: () => [model] },
+          thinkingLevel: "off",
+          sessionManager: { getSessionFile: () => undefined },
+        },
+        run: { id: "test", cwd: dir, label: "blocked", definition: "delegate", depth: 1, background: true, task: "x" },
+        definition: DELEGATE,
+        signal: new AbortController().signal,
+        ask: async () => "answer",
+      },
+      { piAgentDir: dir, blockedModels: [{ model: "fake" }], transcripts: "memory", controls: () => () => {} },
+    ),
+    /is blocked for subagents\. Pick another model\./,
+  );
+});

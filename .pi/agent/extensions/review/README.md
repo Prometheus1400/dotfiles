@@ -49,6 +49,11 @@ Set defaults in Pi’s `settings.json`, for example:
 
 - `theme`: `mocha` (default), `graphite`, `paper`, or `system`.
 - `markdownTheme`: `cursor` (default), `inherit`, `graphite`, `mocha`, or `paper`.
+- `diffMode`: `unified` (default) or `split`. A choice saved in the browser wins.
+- `wrapLines`: `true` by default. A choice saved in the browser wins.
+- `textSize`: `normal` (default), `small`, `large`, or `extra-large`. A choice saved in the browser wins.
+- `pollMs`: `3000`. How often a visible review checks the worktree and how often the page polls Pi while idle. While Pi is working on a message the page polls at `1000`, or at `pollMs` when that is shorter.
+- `requestTimeoutMs`: `15000`. The deadline for one dashboard request.
 
 ## Checks
 

@@ -1,3 +1,4 @@
 {
-  "delegate": false
+  "delegate": false,
+  "autoUpdate": false
 }

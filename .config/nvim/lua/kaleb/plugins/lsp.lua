@@ -5,7 +5,7 @@ local lsps = {
   "lua_ls",
   "bashls",
   "jsonls",
-  -- "pyright",
+  "pyright",
   "yamlls",
   "zls",
   "rust_analyzer",
@@ -22,6 +22,16 @@ vim.api.nvim_create_autocmd("LspAttach", {
 
     if client and client.server_capabilities.inlayHintProvider then
       vim.lsp.inlay_hint.enable(false, { bufnr = bufnr })
+    end
+
+    if client and client.name == "pyright" then
+      local file = vim.api.nvim_buf_get_name(bufnr)
+      if file ~= "" then
+        local utils = require("kaleb.utils")
+        if utils.apply_pyright_settings(client.settings, file) then
+          client:notify("workspace/didChangeConfiguration", { settings = client.settings })
+        end
+      end
     end
 
     -- stylua: ignore start
@@ -67,10 +77,12 @@ return {
         -- debug = true,
         sources = {
           null_ls.builtins.code_actions.gitsigns,
-          null_ls.builtins.formatting.black,
+          null_ls.builtins.formatting.black.with({
+            args = { "--safe", "--line-length=120" },
+          }),
           null_ls.builtins.formatting.goimports,
           null_ls.builtins.formatting.isort,
-          null_ls.builtins.diagnostics.mypy,
+          -- null_ls.builtins.diagnostics.mypy,
           null_ls.builtins.formatting.prettier.with({
             filetypes = {
               "javascript",

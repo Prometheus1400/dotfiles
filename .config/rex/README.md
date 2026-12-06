@@ -7,17 +7,25 @@ This directory is tracked in `~/dotfiles/.config/rex` and linked to
 stow --target="$HOME" --ignore='^(?!\.config(?:$|/rex(?:$|/))).*' .
 ```
 
+For the agent pickers, use full Stow on the session host or also link
+`~/scripts/rex-picker`, `~/.config/rex-picker`, and `~/.config/tmux-picker`.
+Install tmux-picker through TPM there, plus Rex, Lua or LuaJIT, and jq and fzf
+for the resident popup.
+
 Local appearance backups remain available in `appearance-backups/` and are
 excluded from Git.
 
 Bindings are in `init.lua`, based on `~/.tmux.conf` and the running tmux keymap.
 The prefix is **Ctrl+Space**. Press it, release it, then press the next key.
+These are the base bindings; a site module can override them.
 
 | After the prefix | Action |
 | --- | --- |
 | Ctrl+Space | Send a literal Ctrl+Space to the terminal |
 | c | New tab |
-| n / p, Ctrl+n / Ctrl+p | Next / previous tab |
+| n, Ctrl+n / p, Ctrl+p | Next / previous tab |
+| e | Native Agents picker (Cursor agents, ready first) |
+| Shift+e | Agents picker in a resident fzf popup |
 | 1–9 | Select tab by number |
 | , | Rename tab |
 | $ | Rename session |
@@ -55,6 +63,13 @@ the popup shell; prefix+X closes the whole tab.
 **prefix+g** opens lazygit in a separate popup using the source pane's directory.
 Quit lazygit with `q` to close it and return to the underlying pane. Repeating
 prefix+g while that tab's lazygit popup is open focuses it rather than duplicating it.
+**prefix+e** uses Rex's native picker and reads Cursor agents from the focused
+session's host. **prefix+o** uses the native Sessions picker; **Cmd+K** remains
+Rex's own switcher. **prefix+Shift+e** uses the same plugins as tmux-picker in a
+resident fzf popup on the focused session's host. In that Agents view, C-s sends
+a message to the selected agent without leaving. A pick or Esc minimizes the
+popup and starts the next fzf, ready to show again. Opening it from another tab
+moves the existing popup there.
 **prefix+[** enters Rex's native copy mode in the focused terminal.
 Use `h/j/k/l` to move, `/` to search, `v` for character selection, `V` for lines,
 and Ctrl+V for rectangular selection. Press `y` or Enter to copy to the system
@@ -124,7 +139,7 @@ removed; colorful-menu rendering already uses `completion.menu.draw`.
 Last-session switching was exercised with three live sessions to distinguish
 visit history from list order. Picker cancellation preserves history, and
 removed sessions are skipped. The temporary history-check session was removed.
-Cross-host switching was checked between this Mac and `rex-pi` in both directions.
+Cross-host switching was checked in both directions with one remote host.
 A temporary fourth session verified switches requiring two native cycling steps;
 that test session was removed. Configuration checking reported no diagnostics.
 The scratch popup was checked in an isolated two-window session: each window

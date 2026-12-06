@@ -8,7 +8,7 @@ const theme = { fg: (_tone: string, text: string) => text } as Theme;
 const now = 1_000_000;
 const lines: Record<string, string> = { dev: "Listening on http://localhost:3000", build: "error: cannot find module 'x'" };
 const draw = (processes: readonly ActivityProcess[], width = 80, at = now) =>
-  renderProcessActivity(processes, (id) => lines[id], width, at, theme);
+  renderProcessActivity(processes, id => lines[id], width, at, theme);
 
 test("running processes show elapsed time and their latest output line", () => {
   assert.deepEqual(draw([{ id: "dev", name: "dev-server", status: "running", startTime: now - 134_000 }]), [

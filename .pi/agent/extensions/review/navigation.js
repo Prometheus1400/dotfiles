@@ -2,7 +2,7 @@ const { compare } = new Intl.Collator(undefined, { numeric: true });
 
 /** @param {string} path */
 export function fileInfo(path) {
-  const slash = path.lastIndexOf('/');
+  const slash = path.lastIndexOf("/");
   return { name: path.slice(slash + 1), dir: path.slice(0, slash + 1) };
 }
 
@@ -14,9 +14,10 @@ export function fileTree(paths) {
   /** @type {Tree} */
   const root = { folders: new Map(), files: [] };
   for (const path of [...paths].sort(compare)) {
-    const {dir, name} = fileInfo(path);
-    let node = root, prefix = '';
-    for (const part of dir.split('/').slice(0, -1)) {
+    const { dir, name } = fileInfo(path);
+    let node = root,
+      prefix = "";
+    for (const part of dir.split("/").slice(0, -1)) {
       prefix += `${part}/`;
       const folder = node.folders.get(part) ?? { name: part, path: prefix, folders: new Map(), files: [] };
       node.folders.set(part, folder);
@@ -31,7 +32,9 @@ export function fileTree(paths) {
 function match(text, term) {
   const at = text.indexOf(term);
   if (at >= 0) return 80 + (text === term ? 60 : at === 0 ? 30 : /[\W_]/.test(text[at - 1]) ? 15 : 0) - Math.min(at, 40);
-  let end = -1, start = -1, score = 0;
+  let end = -1,
+    start = -1,
+    score = 0;
   for (const char of term) {
     const next = text.indexOf(char, end + 1);
     if (next < 0) return -Infinity;
@@ -47,9 +50,14 @@ function match(text, term) {
 export function findFiles(paths, query, current) {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (!terms.length) return [...paths].sort((a, b) => Number(b === current) - Number(a === current) || compare(a, b));
-  return paths.map(path => {
-    const lower = path.toLowerCase(), name = fileInfo(lower).name;
-    const score = terms.reduce((sum, term) => sum + Math.max(match(name, term) + 55, match(lower, term)), 0);
-    return { path, score };
-  }).filter(x => x.score !== -Infinity).sort((a, b) => b.score - a.score || compare(a.path, b.path)).map(x => x.path);
+  return paths
+    .map(path => {
+      const lower = path.toLowerCase(),
+        name = fileInfo(lower).name;
+      const score = terms.reduce((sum, term) => sum + Math.max(match(name, term) + 55, match(lower, term)), 0);
+      return { path, score };
+    })
+    .filter(x => x.score !== -Infinity)
+    .sort((a, b) => b.score - a.score || compare(a.path, b.path))
+    .map(x => x.path);
 }

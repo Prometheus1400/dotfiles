@@ -1,37 +1,48 @@
-import { access } from 'node:fs/promises';
-import { constants } from 'node:fs';
-import { homedir } from 'node:os';
-import { resolve } from 'node:path';
-import type { Browser, Page } from 'puppeteer-core';
-import { paletteCss, type ImageAppearance } from './styles.ts';
+import { access } from "node:fs/promises";
+import { constants } from "node:fs";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
+import type { Browser, Page } from "puppeteer-core";
+import { paletteCss, type ImageAppearance } from "./styles.ts";
 
-const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({
-  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-})[c]!);
+const escapeHtml = (s: string) =>
+  s.replace(
+    /[&<>"']/g,
+    c =>
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      })[c]!,
+  );
 
 const embeddedImage = /^data:image\/(?:png|jpeg|gif|webp|avif);base64,[\w+/]+={0,2}$/i;
 
 export async function markdownHtml(source: string, appearance: ImageAppearance) {
-  const [{ Marked }, { default: hljs }] = await Promise.all([import('marked'), import('highlight.js')]);
+  const [{ Marked }, { default: hljs }] = await Promise.all([import("marked"), import("highlight.js")]);
   const markdown = new Marked({
     renderer: {
       html: ({ text }) => escapeHtml(text),
       code: ({ text, lang }) => {
         const language = lang?.trim().split(/\s+/)[0];
-        const body = language && hljs.getLanguage(language)
-          ? hljs.highlight(text, { language, ignoreIllegals: true }).value
-          : escapeHtml(text);
+        const body =
+          language && hljs.getLanguage(language) ? hljs.highlight(text, { language, ignoreIllegals: true }).value : escapeHtml(text);
         return `<pre><code>${body}</code></pre>`;
       },
-      link({ tokens }) { return `<a>${this.parser.parseInline(tokens)}</a>`; },
-      image: ({ href, text }) => embeddedImage.test(href)
-        ? `<img src="${escapeHtml(href)}" alt="${escapeHtml(text)}">`
-        : `<span class="asset">${escapeHtml(text || 'Image')}</span>`,
+      link({ tokens }) {
+        return `<a>${this.parser.parseInline(tokens)}</a>`;
+      },
+      image: ({ href, text }) =>
+        embeddedImage.test(href)
+          ? `<img src="${escapeHtml(href)}" alt="${escapeHtml(text)}">`
+          : `<span class="asset">${escapeHtml(text || "Image")}</span>`,
     },
   });
-  const light = !('light' in appearance) || appearance.light;
-  const classes = `${appearance.style} ${light ? 'light' : 'dark'}`;
-  const palette = appearance.style === 'pi' ? `:root.pi { ${paletteCss(appearance.palette)} }` : '';
+  const light = !("light" in appearance) || appearance.light;
+  const classes = `${appearance.style} ${light ? "light" : "dark"}`;
+  const palette = appearance.style === "pi" ? `:root.pi { ${paletteCss(appearance.palette)} }` : "";
   return `<!doctype html><html class="${classes}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <style>${styles}${palette}</style></head><body><article>${markdown.parse(source)}</article></body></html>`;
@@ -82,22 +93,32 @@ li:has(> input[type=checkbox]) { list-style:none; } input[type=checkbox] { accen
 .cursor :is(th,tr:nth-child(even)) { background:none; }
 `;
 
-async function chromePath() {
+export async function chromePath(): Promise<string> {
   const configured = process.env.PI_MD_CHROME;
   if (configured) {
     await access(configured, constants.X_OK);
     return configured;
   }
   const candidates = [
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     `${homedir()}/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`,
-    ...['chromium', 'chromium-browser', 'google-chrome'].flatMap((name) =>
-      (process.env.PATH ?? '').split(':').filter(Boolean).map((dir) => resolve(dir, name))),
+    ...["chromium", "chromium-browser", "google-chrome"].flatMap(name =>
+      (process.env.PATH ?? "")
+        .split(":")
+        .filter(Boolean)
+        .map(dir => resolve(dir, name)),
+    ),
   ];
   for (const path of candidates) {
-    if (await access(path, constants.X_OK).then(() => true, () => false)) return path;
+    if (
+      await access(path, constants.X_OK).then(
+        () => true,
+        () => false,
+      )
+    )
+      return path;
   }
-  throw new Error('Chrome not found; set PI_MD_CHROME to a Chromium executable');
+  throw new Error("Chrome not found; set PI_MD_CHROME to a Chromium executable");
 }
 
 export function createBrowserRenderer() {
@@ -110,19 +131,25 @@ export function createBrowserRenderer() {
   let height = 0;
 
   const openPage = async () => {
-    const { default: puppeteer } = await import('puppeteer-core');
+    const { default: puppeteer } = await import("puppeteer-core");
     const executablePath = await chromePath();
     controller.signal.throwIfAborted();
     browser = await puppeteer.launch({
-      executablePath, headless: true, pipe: true, timeout: 10_000, protocolTimeout: 8_000,
+      executablePath,
+      headless: true,
+      pipe: true,
+      timeout: 10_000,
+      protocolTimeout: 8_000,
       signal: controller.signal,
-      handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
       env: { HOME: homedir(), PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, LANG: process.env.LANG },
-      args: ['--disable-background-networking', '--no-first-run', '--hide-scrollbars'],
+      args: ["--disable-background-networking", "--no-first-run", "--hide-scrollbars"],
     });
     controller.signal.throwIfAborted();
     const [tab] = await browser.pages();
-    const active = tab ?? await browser.newPage();
+    const active = tab ?? (await browser.newPage());
     await active.setOfflineMode(true);
     return active;
   };
@@ -136,50 +163,62 @@ export function createBrowserRenderer() {
         height = pixelHeight;
       }
       if (loadedHtml !== html) {
-        await tab.setContent(html, { waitUntil: 'load', timeout: 8_000 });
+        await tab.setContent(html, { waitUntil: "load", timeout: 8_000 });
         loadedHtml = html;
       }
-      const { rows, offset, visibleRows } = await tab.evaluate((cell: number, wanted: number, height: number, zoom: number, fromZoom: number) => {
-        const article = document.querySelector('article')!;
-        const position = (element: Element) => {
-          const rect = element.getBoundingClientRect();
-          return { top: rect.top + window.scrollY, height: rect.height };
-        };
-        // Anchor zoom to the same document block (and approximate position within it).
-        let anchor: Element | undefined;
-        let fraction = 0;
-        if (zoom !== fromZoom && wanted > 0) {
-          article.style.zoom = String(cell * fromZoom / 2200);
-          const y = wanted * cell;
-          for (const element of article.children) {
-            const rect = position(element);
-            if (rect.top > y) break;
-            anchor = element;
-            fraction = Math.min(1, (y - rect.top) / Math.max(1, rect.height));
+      const { rows, offset, visibleRows } = await tab.evaluate(
+        (cell: number, wanted: number, height: number, zoom: number, fromZoom: number) => {
+          const article = document.querySelector("article")!;
+          const position = (element: Element) => {
+            const rect = element.getBoundingClientRect();
+            return { top: rect.top + window.scrollY, height: rect.height };
+          };
+          // Anchor zoom to the same document block (and approximate position within it).
+          let anchor: Element | undefined;
+          let fraction = 0;
+          if (zoom !== fromZoom && wanted > 0) {
+            article.style.zoom = String((cell * fromZoom) / 2200);
+            const y = wanted * cell;
+            for (const element of article.children) {
+              const rect = position(element);
+              if (rect.top > y) break;
+              anchor = element;
+              fraction = Math.min(1, (y - rect.top) / Math.max(1, rect.height));
+            }
           }
-        }
-        article.style.zoom = String(cell * zoom / 2200);
-        if (anchor) {
-          const rect = position(anchor);
-          wanted = Math.floor((rect.top + fraction * rect.height) / cell);
-        }
-        const rows = Math.max(1, Math.ceil(article.getBoundingClientRect().height / cell));
-        const visibleRows = Math.min(rows, Math.max(1, Math.floor(height / cell)));
-        const offset = Math.max(0, Math.min(wanted, rows - visibleRows));
-        document.body.style.minHeight = `${rows * cell}px`;
-        window.scrollTo(0, offset * cell);
-        return { rows, offset, visibleRows };
-      }, rowHeight, top, pixelHeight, zoom, fromZoom);
+          article.style.zoom = String((cell * zoom) / 2200);
+          if (anchor) {
+            const rect = position(anchor);
+            wanted = Math.floor((rect.top + fraction * rect.height) / cell);
+          }
+          const rows = Math.max(1, Math.ceil(article.getBoundingClientRect().height / cell));
+          const visibleRows = Math.min(rows, Math.max(1, Math.floor(height / cell)));
+          const offset = Math.max(0, Math.min(wanted, rows - visibleRows));
+          document.body.style.minHeight = `${rows * cell}px`;
+          window.scrollTo(0, offset * cell);
+          return { rows, offset, visibleRows };
+        },
+        rowHeight,
+        top,
+        pixelHeight,
+        zoom,
+        fromZoom,
+      );
       const imageHeight = visibleRows * rowHeight;
       const png = await tab.screenshot({
-        encoding: 'base64', type: 'png', captureBeyondViewport: false,
+        encoding: "base64",
+        type: "png",
+        captureBeyondViewport: false,
         ...(imageHeight < pixelHeight ? { clip: { x: 0, y: 0, width: pixelWidth, height: imageHeight } } : {}),
       });
       return { png, offset, rows, visibleRows };
     },
     close() {
       controller.abort();
-      return closing ??= Promise.resolve(page).catch(() => undefined).then(() => browser?.close()).catch(() => {});
+      return (closing ??= Promise.resolve(page)
+        .catch(() => undefined)
+        .then(() => browser?.close())
+        .catch(() => {}));
     },
   };
 }

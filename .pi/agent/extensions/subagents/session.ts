@@ -1,0 +1,283 @@
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  createAgentSession,
+  createCodemodeExtension,
+  createMcpExtension,
+  createToolSearchExtension,
+  DefaultResourceLoader,
+  estimateTokens,
+  getPackageDir,
+  ProjectTrustStore,
+  SessionManager,
+  SettingsManager,
+  type AgentSession,
+  type AgentSessionEvent,
+  type ExtensionContext,
+  type ExtensionFactory,
+  type McpExtensionOptions,
+} from "@earendil-works/pi-coding-agent";
+import { EMPTY_DENIALS, inheritDenials, type Denials } from "./definitions.ts";
+import type { Activity } from "./registry.ts";
+import type { ChildSession, SpawnRequest } from "./run.ts";
+import { sessionSource } from "./transcript-view.ts";
+import { contentText, previewLines } from "./text.ts";
+
+const sharedPrompt = () => readFileSync(new URL("./prompt.md", import.meta.url), "utf8").trim();
+type McpConfig = ReturnType<NonNullable<McpExtensionOptions["loadConfig"]>>;
+type McpConfigLoader = (options: { cwd: string; agentDir: string; projectTrusted: boolean }) => McpConfig;
+const loadPiMcpConfig = async (): Promise<McpConfigLoader> => {
+  // Pi 1.6 exposes a config injection point but not its config reader from the SDK entry point.
+  const path = join(getPackageDir(), "dist", "extensions", "mcp", "config.js");
+  const module: { loadMcpConfig?: McpConfigLoader } = await import(pathToFileURL(path).href);
+  if (!module.loadMcpConfig) throw new Error(`Could not load Pi's MCP configuration reader: ${path}`);
+  return module.loadMcpConfig;
+};
+const canonical = (name: string) => name.replaceAll("-", "_");
+export const filterMcpConfig = (config: McpConfig, deny: Denials): McpConfig => {
+  const denied = new Set(deny.mcp.map(canonical));
+  return { ...config, servers: config.servers.filter(server => !denied.has(canonical(server.name))) };
+};
+
+type ChildContext = Pick<ExtensionContext, "cwd" | "isProjectTrusted" | "model" | "thinkingLevel"> & {
+  modelRegistry: Pick<ExtensionContext["modelRegistry"], "getAll">;
+  sessionManager: Pick<ExtensionContext["sessionManager"], "getSessionFile">;
+};
+
+export type Transcripts = "persist" | "memory";
+
+/** The folder for a session's child transcripts: beside its file and named after it, so `/resume` never lists them. */
+export const transcriptDir = (sessionFile: string): string => `${sessionFile.replace(/\.jsonl$/u, "")}.subagents`;
+
+const childSessionManager = (cwd: string, transcripts: Transcripts, parentFile: string | undefined, run: { id: string; label: string }) => {
+  if (transcripts === "memory" || !parentFile) return SessionManager.inMemory(cwd);
+  // The session ID is the run ID, so `/subagents` can tell saved transcripts from runs it still holds.
+  const manager = SessionManager.create(cwd, transcriptDir(parentFile), { id: run.id, parentSession: parentFile });
+  manager.appendSessionInfo(run.label);
+  return manager;
+};
+
+const resolveModel = (reference: string | undefined, context: ChildContext) => {
+  if (!reference) return context.model;
+  const catalog = context.modelRegistry.getAll();
+  const qualified = catalog.find(model => `${model.provider}/${model.id}` === reference);
+  if (qualified) return qualified;
+  const matches = catalog.filter(model => model.id === reference);
+  if (matches.length === 1) return matches[0];
+  throw new Error(matches.length ? `Ambiguous model ${reference}; use provider/model` : `Unknown model ${reference}`);
+};
+
+export type BlockedModel = { readonly model: string; readonly message?: string };
+
+/** The entry of `blocked` that names the model, by `provider/model` or by bare model ID. */
+export const findBlockedModel = (model: { provider: string; id: string }, blocked: readonly BlockedModel[]): BlockedModel | undefined =>
+  blocked.find(entry => entry.model === `${model.provider}/${model.id}` || entry.model === model.id);
+
+const modelActivity = (session: AgentSession): Activity => ({
+  status: "Thinking…",
+  output: [],
+  model: session.model?.name || session.model?.id,
+  effort: session.thinkingLevel === "off" ? undefined : session.thinkingLevel,
+});
+
+const observeActivity = (session: AgentSession, emit: (activity: Activity) => void, now: () => number) => {
+  let current = modelActivity(session);
+  const tools = new Map<string, { name: string; startedAt: number }>();
+  // Finished assistant messages plus the one streaming now, matching the main working row's count.
+  let completed = { count: 0, estimated: false };
+  const countOf = (message: Parameters<typeof estimateTokens>[0] & { role: "assistant" }) => {
+    const reported = message.usage.output;
+    const count = reported || estimateTokens(message);
+    return { count, estimated: reported === 0 && count > 0 };
+  };
+  const withLive = (live: { count: number; estimated: boolean }) => ({
+    count: completed.count + live.count,
+    estimated: completed.estimated || live.estimated,
+  });
+  const measure = () => {
+    const usage = session.getContextUsage();
+    if (usage) current = { ...current, context: usage };
+  };
+  return session.subscribe((event: AgentSessionEvent) => {
+    const update = (status: string, text?: string) => {
+      const output = text ? previewLines(text) : [];
+      current = {
+        ...current,
+        status,
+        activeTools: [...tools.values()],
+        ...(output.length ? { output, lastOutputAt: now() } : {}),
+      };
+      emit(current);
+    };
+    if (event.type === "message_update" && event.message.role === "assistant") {
+      current = { ...current, outputTokens: withLive(countOf(event.message)) };
+      if (event.assistantMessageEvent.type !== "text_delta") emit(current);
+    } else if (event.type === "message_end" && event.message.role === "assistant") {
+      completed = withLive(countOf(event.message));
+      current = { ...current, outputTokens: completed, turns: (current.turns ?? 0) + 1 };
+      measure();
+      emit(current);
+    } else if (event.type === "compaction_end") {
+      if (event.result && !event.aborted) current = { ...current, compactions: (current.compactions ?? 0) + 1 };
+      measure();
+      emit(current);
+    } else if (event.type === "auto_retry_start") {
+      current = { ...current, retries: (current.retries ?? 0) + 1 };
+      emit(current);
+    }
+    switch (event.type) {
+      case "tool_execution_start":
+        tools.set(event.toolCallId, { name: event.toolName, startedAt: now() });
+        update(event.toolName);
+        break;
+      case "tool_execution_update":
+        update(event.toolName, contentText(event.partialResult?.content));
+        break;
+      case "tool_execution_end":
+        tools.delete(event.toolCallId);
+        update(Array.from(tools.values()).at(-1)?.name ?? "Thinking…", contentText(event.result?.content));
+        break;
+      case "message_end":
+        if (event.message.role === "user" || event.message.role === "toolResult") emit(current);
+        break;
+      case "message_update":
+        if (event.assistantMessageEvent.type === "text_delta" && event.message.role === "assistant") {
+          update("responding", contentText(event.message.content));
+        }
+        break;
+    }
+  });
+};
+
+const wrapSession = (session: AgentSession): ChildSession => {
+  let closed = false;
+  let closing: Promise<void> | undefined;
+  let start = session.messages.length;
+  return {
+    activity: () => modelActivity(session),
+    transcriptFile: session.sessionManager.isPersisted() ? session.sessionManager.getSessionFile() : undefined,
+    lastReply: () =>
+      session.messages
+        .slice(start)
+        .flatMap(message => (message.role === "assistant" ? [contentText(message.content).trim()] : []))
+        .findLast(Boolean) ?? "",
+    async prompt(task, onActivity) {
+      if (closed) throw new Error("Subagent session is closed");
+      const unsubscribe = observeActivity(session, onActivity, () => performance.now());
+      start = session.messages.length;
+      try {
+        await session.prompt(task, { expandPromptTemplates: false });
+        const last = session.messages.slice(start).findLast(message => message.role === "assistant");
+        if (last?.stopReason === "error" || last?.stopReason === "aborted") {
+          throw new Error(last.errorMessage ?? `Subagent ${last.stopReason}`);
+        }
+        return last ? contentText(last.content) : "";
+      } finally {
+        unsubscribe();
+      }
+    },
+    async steer(message) {
+      if (closed) throw new Error("Subagent session is closed");
+      if (!session.isStreaming) throw new Error("Subagent is no longer streaming; retry to resume it");
+      await session.steer(message, undefined, { source: "extension" });
+    },
+    transcript: sessionSource(session),
+    dispose() {
+      closed = true;
+      return (closing ??= (async () => {
+        try {
+          await Promise.allSettled([session.abort(), session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" })]);
+        } finally {
+          session.dispose();
+        }
+      })());
+    },
+  };
+};
+
+export const createChild = async (
+  request: SpawnRequest<ChildContext>,
+  {
+    piAgentDir,
+    controls,
+    transcripts = "persist",
+    blockedModels = [],
+    mcp: mcpOptions = {},
+  }: {
+    piAgentDir: string;
+    blockedModels?: readonly BlockedModel[];
+    controls: (deny: Denials) => ExtensionFactory;
+    transcripts?: Transcripts;
+    mcp?: McpExtensionOptions;
+  },
+): Promise<ChildSession> => {
+  const model = resolveModel(request.model ?? request.definition.model, request.context);
+  const blocked = model && findBlockedModel(model, blockedModels);
+  if (model && blocked)
+    throw new Error(`Model ${model.provider}/${model.id} is blocked for subagents. ${blocked.message ?? "Pick another model."}`);
+  const cwd = realpathSync(request.run.cwd);
+  if (!statSync(cwd).isDirectory()) throw new Error(`Not a directory: ${cwd}`);
+  const settings = SettingsManager.create(cwd, piAgentDir, { projectTrusted: false });
+  const savedTrust = new ProjectTrustStore(piAgentDir).get(cwd);
+  const trusted =
+    cwd === realpathSync(request.context.cwd)
+      ? request.context.isProjectTrusted()
+      : (savedTrust ?? settings.getDefaultProjectTrust() === "always");
+  settings.setProjectTrusted(trusted);
+  const deny = inheritDenials(request.inherited ?? EMPTY_DENIALS, request.definition.deny);
+  const allowed = (name: string) => !deny.tools.includes(name);
+  const guard: ExtensionFactory = pi => {
+    pi.on("tool_call", event => {
+      if (!allowed(event.toolName)) return { block: true, reason: "Tool denied for this subagent" };
+    });
+  };
+  const mcpConfig: NonNullable<McpExtensionOptions["loadConfig"]> =
+    mcpOptions.loadConfig ??
+    (await loadPiMcpConfig().then(
+      load => (ctx: ExtensionContext) => load({ cwd: ctx.cwd, agentDir: piAgentDir, projectTrusted: ctx.isProjectTrusted() }),
+    ));
+  request.signal.throwIfAborted();
+  const mcp = createMcpExtension({ ...mcpOptions, loadConfig: ctx => filterMcpConfig(mcpConfig(ctx), deny) });
+  const resources = new DefaultResourceLoader({
+    cwd,
+    agentDir: piAgentDir,
+    settingsManager: settings,
+    noExtensions: true,
+    noPromptTemplates: true,
+    noThemes: true,
+    appendSystemPrompt: [sharedPrompt(), request.definition.prompt].filter(Boolean),
+    skillsOverride: base => ({ ...base, skills: base.skills.filter(skill => !deny.skills.includes(skill.name)) }),
+    extensionFactories: [
+      guard,
+      ...(allowed("codemode") ? [createCodemodeExtension()] : []),
+      ...(allowed("tool_search") ? [createToolSearchExtension()] : []),
+      controls(deny),
+      mcp,
+    ],
+  });
+  await resources.reload();
+  request.signal.throwIfAborted();
+  const error = resources.getExtensions().errors[0];
+  if (error) throw new Error(`${error.path}: ${error.error}`);
+  const { session } = await createAgentSession({
+    cwd,
+    agentDir: piAgentDir,
+    settingsManager: settings,
+    resourceLoader: resources,
+    sessionManager: childSessionManager(cwd, transcripts, request.context.sessionManager.getSessionFile(), request.run),
+    excludeTools: [...deny.tools],
+    model,
+    thinkingLevel: request.thinking ?? request.definition.thinking ?? request.context.thinkingLevel,
+  });
+  const child = wrapSession(session);
+  try {
+    request.signal.throwIfAborted();
+    await session.bindExtensions({});
+    request.signal.throwIfAborted();
+    return child;
+  } catch (error) {
+    await child.dispose();
+    throw error;
+  }
+};

@@ -16,9 +16,9 @@ return {
       rust = function()
         local file = vim.fn.expand("%:p")
         local bin = vim.fn.expand("%:t:r")
-        local root = "/Users/kaleb/Projects/learning/project-euler"
+        local root = file:match("^(.+/project%-euler)/solutions/src/bin/.+%.rs$")
 
-        if file:match("/project%-euler/solutions/src/bin/.+%.rs$") then
+        if root then
           return ("cd %s && RUSTFLAGS='-Awarnings' cargo run --quiet -p solutions --release --bin %s")
             :format(vim.fn.shellescape(root), vim.fn.shellescape(bin))
         end

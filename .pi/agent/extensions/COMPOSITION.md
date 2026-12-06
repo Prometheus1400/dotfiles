@@ -52,7 +52,6 @@ publishToolPresentation(pi.events, 'run_checks', {
   label: 'checks',
   icon: '✓',
   color: 'success',
-  highlight: true,
   summarize: ({ suite }) => typeof suite === 'string' ? suite : undefined,
 });
 ```
@@ -61,19 +60,22 @@ All hints are optional. `color` is a Pi theme role for live and open rows;
 folded headings keep the muted transcript style. Keep `summarize(args, cwd)`
 synchronous, cheap, and side-effect free: it runs during rendering. Returning
 `undefined` or throwing falls back to the ordinary detail. Returning `''`
-suppresses the detail. `highlight: true` suggests a short preview for successful
-calls in Highlights. `quietTranscript.highlights[toolName]` overrides the
-suggestion. Failed calls are always highlighted unless hidden or native.
+suppresses the detail. Failed calls keep a short error receipt unless hidden
+or native.
 
-`body(call, { th, maxRows, view })` draws lines under the header of the tool's
-opened block (running, Expanded, or a Highlights preview). Return styled,
-unclipped lines; Quiet Transcript adds the rail and clips to width. `view` is
-`live`, `highlights`, or `expanded`; `maxRows` is infinite when expanded. In
-Highlights a successful call with a body shows only the body. A block with a
-body skips its one-line header summary. Keep `body` synchronous and cheap; do
-slow work (such as formatting) in the background and read the cached result.
-`codemode-view/` is a standalone example: it shows the highlighted, prettier
-formatted script and the nested calls. Delete the directory to turn it off.
+`body(call, { th, maxRows, view })` draws lines under the header of an inline
+block or the per-call Expanded view. Return styled, unclipped lines; Quiet
+Transcript adds the rail and clips to width. `view` is `live` or `expanded`.
+Expanded bodies are capped at `maxRows` (`previewRows.body`); codemode uses its
+own script cap and lists every nested call. A block with a body skips its
+one-line header summary. Keep `body` synchronous and cheap; do slow work (such
+as formatting) in the background and read the cached result.
+
+`nested(details)` returns the actual nested calls as `{ name, failed, error? }`
+records. Quiet Transcript adds tool names and repeat counts to the collapsed
+chip, plus a receipt for a nested failure even if the parent succeeded.
+`codemode-view/` uses both hooks for the formatted script and nested calls.
+Delete the directory to turn it off.
 
 For a completion or similar custom message, use the shared notice renderer
 with Pi's `registerMessageRenderer`. It can be used without enabling the
@@ -98,8 +100,9 @@ needs one of the shared positions, put a marker from
 by the widget factory:
 
 - `dockFill`: an expanding panel, such as the Markdown viewer.
-- `dockActivity`: a small live activity group, such as running Agents.
-- `dockTurnSummary`: the final summary immediately above the editor.
+- `dockActivity`: a small live activity group, such as running subagents.
+- `dockTurnSummary`: the final summary above the editor.
+- `dockWorking`: the live working pane below other widgets, followed only by queued input.
 
 For example, `{ [dockActivity]: true, render, invalidate }` opts a component
 into the activity slot. These are singleton roles, not a provider registry;

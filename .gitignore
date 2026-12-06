@@ -5,9 +5,23 @@
 .config/cursor/chats/
 .config/cursor/statsig-cache.json
 .config/cursor/prompt_history.json
+.config/opencode/service.json
+.config/opencode/plugins/
+.config/opencode/skills/
+
+.local/
 
 .zshrc.d/work.sh
 .zshrc.d/ignored.sh
 
 **/flake.lock
 .nvim/
+**/__pycache__/
+
+# Installed by terminal-browser setup, not tracked.
+.agents/skills/terminal-browser
+
+.zshenv.local
+.zprofile.local
+.config/tmux/local.conf
+.config/sketchybar/events.local.sh

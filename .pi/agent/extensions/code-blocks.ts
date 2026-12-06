@@ -1,55 +1,46 @@
 // Markdown tweaks. Table header rows take the heading color. Fenced code blocks lose their ``` rows and
-// get the language as a dim italic label instead.
-//
-// Settings (`codeBlocks` in settings.json, all optional):
-//   style: how a block is drawn (default "rail")
-//     plain  label row, then the code
-//     rail   a dim vertical bar down the left edge, with corners around the label and the end
-//     rule   a thin line above (with the label in it) and below
-//     bg     a background a little darker than the page
-//   wrap: what a row wider than the pane does (default "wrap")
-//     wrap      continues on the next row, inside the block
-//     truncate  is cut at the edge and ends in `…`
-//   label: show the language (default true)
-//   shade: bg style only, 0..1, how far the background moves from the user message color toward the
-//          text color (0 = as dark as a user message; default 0.015)
+// get the language as a dim italic label instead. Mermaid source Pi leaves undrawn (too wide for the pane, or
+// `markdown.mermaid` off) gets syntax colors.
 import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
 import { Markdown, backgroundAnsi, mixColors, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Color } from "@earendil-works/pi-tui";
+import { highlightMermaid } from "./code-blocks/mermaid.ts";
+import { padEnd, underBackground } from "./lib/layout.ts";
+import { liveTheme, wrapMethod } from "./lib/patch.ts";
+import { defaults, flag, group, num, oneOf, readSettings, section } from "./lib/settings.ts";
 
-const THEME_KEY = Symbol.for("@earendil-works/pi-coding-agent:theme");
-const ORIGINAL = Symbol.for("code-blocks.renderToken");
 const RESET = "\x1b[0m";
 
-type Style = "plain" | "rail" | "rule" | "bg";
-type Wrap = "wrap" | "truncate";
-type Options = { style: Style; shade: number; label: boolean; wrap: Wrap };
-let options: Options = { style: "rail", shade: 0.015, label: true, wrap: "wrap" };
+export const settings = section(
+  "codeBlocks",
+  group({
+    enabled: flag(true, "Enable code block and table rendering tweaks"),
+    style: oneOf(
+      ["plain", "rail", "rule", "bg"],
+      "rail",
+      "How a block is drawn: `plain` label row then code; `rail` a dim bar down the left edge; `rule` thin lines above and below; `bg` a slightly darker background",
+    ),
+    wrap: oneOf(["wrap", "truncate"], "wrap", "Rows wider than the pane `wrap` inside the block or `truncate` with `…`"),
+    label: flag(true, "Show the language"),
+    mermaid: flag(true, "Syntax-color Mermaid source that Pi doesn't draw as a diagram"),
+    shade: num(0.015, "`bg` style only: how far the background moves from the user message color toward the text color (0 to 1)", {
+      min: 0,
+      max: 1,
+    }),
+  }),
+);
+let options = defaults(settings);
 
-const STYLES: readonly Style[] = ["plain", "rail", "rule", "bg"];
-const WRAPS: readonly Wrap[] = ["wrap", "truncate"];
+type Token = { type?: string; lang?: string; text?: string };
 
-const readOptions = (raw: unknown): Options => {
-  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const shade = typeof o.shade === "number" && o.shade >= 0 && o.shade <= 1 ? o.shade : 0.015;
-  const style = STYLES.find((v) => v === o.style) ?? "rail";
-  return { style, shade, label: o.label !== false, wrap: WRAPS.find((v) => v === o.wrap) ?? "wrap" };
-};
-
-const liveTheme = (): Theme | undefined => (globalThis as Record<symbol, Theme | undefined>)[THEME_KEY];
-
-// Keep `bg` under text that resets its own attributes.
-const underBg = (s: string, bg: string): string =>
-  bg + s.replaceAll(RESET, `${RESET}${bg}`).replaceAll("\x1b[49m", bg);
-
-type Token = { type?: string; lang?: string };
+const language = (token: Token): string => (token.lang ?? "").trim().split(/\s+/)[0] ?? "";
 
 // pi indents each code row by two columns and leaves long rows for the page to wrap, which would put
 // the continuation at the left edge, outside the block. Fit rows here so each keeps its prefix.
 const rewrap = (body: readonly string[], width: number, prefix: string): string[] => {
   const room = Math.max(1, width - visibleWidth(prefix));
-  return body.flatMap((l) => {
+  return body.flatMap(l => {
     const code = l.startsWith("  ") ? l.slice(2) : l;
-    return options.wrap === "truncate" ? [prefix + truncateToWidth(code, room, "…")] : wrapTextWithAnsi(code, room).map((w) => prefix + w);
+    return options.wrap === "truncate" ? [prefix + truncateToWidth(code, room, "…")] : wrapTextWithAnsi(code, room).map(w => prefix + w);
   });
 };
 
@@ -57,8 +48,11 @@ const paint = (lines: string[], token: Token, width: number, theme: Theme): stri
   if (lines.length < 2) return lines;
   // pi's own rows: opening fence, code, closing fence, and a spacer when more content follows.
   const spacer = lines.at(-1) === "" ? [""] : [];
-  const body = lines.slice(1, spacer.length ? -2 : -1);
-  const lang = options.label ? (token.lang ?? "").trim().split(/\s+/)[0] : "";
+  const source = lines.slice(1, spacer.length ? -2 : -1);
+  // Each of pi's code rows carries the two-column indent `rewrap` strips.
+  const mermaid = options.mermaid && language(token).toLowerCase() === "mermaid" && typeof token.text === "string";
+  const body = mermaid ? highlightMermaid(token.text ?? "", theme).map(row => `  ${row}`) : source;
+  const lang = options.label ? language(token) : "";
   const label = lang ? theme.italic(theme.fg("dim", lang)) : "";
   const edge = (s: string): string => theme.fg("mdCodeBlockBorder", s);
 
@@ -68,12 +62,7 @@ const paint = (lines: string[], token: Token, width: number, theme: Theme): stri
 
     case "rail": {
       // The two-column indent pi puts before each code row becomes the bar.
-      return [
-        `${edge("╭")} ${label}`.trimEnd(),
-        ...rewrap(body, width, `${edge("│")} `),
-        edge("╰"),
-        ...spacer,
-      ];
+      return [`${edge("╭")} ${label}`.trimEnd(), ...rewrap(body, width, `${edge("│")} `), edge("╰"), ...spacer];
     }
 
     case "rule": {
@@ -91,7 +80,7 @@ const paint = (lines: string[], token: Token, width: number, theme: Theme): stri
       const bg = backgroundAnsi(mixColors(base, text, options.shade, "srgb"), theme.getColorMode());
       const row = (x: string): string => {
         const clipped = truncateToWidth(x, width, "");
-        return underBg(clipped + " ".repeat(Math.max(0, width - visibleWidth(clipped))), bg) + RESET;
+        return underBackground(padEnd(clipped, width), bg) + RESET;
       };
       return [row(label ? `  ${label}` : ""), ...rewrap(body, width, "  ").map(row), row(""), ...spacer];
     }
@@ -100,41 +89,53 @@ const paint = (lines: string[], token: Token, width: number, theme: Theme): stri
 
 // A table's header row sits between its top border and the `├` separator; paint each cell's text.
 const paintTableHeader = (lines: string[], theme: Theme): string[] => {
-  const end = lines.findIndex((l) => l.startsWith("├"));
+  const end = lines.findIndex(l => l.startsWith("├"));
   if (end < 2) return lines;
   return lines.map((line, i) =>
     i >= 1 && i < end
       ? line
           .split("│")
-          .map((cell) => (cell.trim() ? theme.fg("mdHeading", cell) : cell))
+          .map(cell => (cell.trim() ? theme.fg("mdHeading", cell) : cell))
           .join("│")
       : line,
   );
 };
 
-const install = (): void => {
-  const proto = Markdown.prototype as unknown as {
-    renderToken: (token: Token, width: number, ...rest: unknown[]) => string[];
-    [ORIGINAL]?: typeof Markdown.prototype.render;
-  };
+type RenderToken = (this: unknown, token: Token, width: number, ...rest: unknown[]) => string[];
+
+const patchKey = Symbol.for("kaleb.code-blocks.patch");
+const runtime = globalThis as typeof globalThis & { [patchKey]?: () => void };
+
+const install = (): (() => void) | undefined => {
+  // `renderToken` is private to Markdown; this is the shape it has at runtime.
+  const proto = Markdown.prototype as unknown as { renderToken: RenderToken };
   if (typeof proto.renderToken !== "function") return;
-  // A reload runs this again: wrap the original, never an earlier wrapper.
-  const original = (proto[ORIGINAL] as unknown as typeof proto.renderToken | undefined) ?? proto.renderToken;
-  proto[ORIGINAL] = original as never;
-  proto.renderToken = function (this: unknown, token, width, ...rest) {
-    const lines = original.call(this, token, width, ...rest);
-    if (!Array.isArray(lines)) return lines;
-    const theme = liveTheme();
-    if (!theme) return lines;
-    if (token?.type === "code") return paint(lines, token, width, theme);
-    if (token?.type === "table") return paintTableHeader(lines, theme);
-    return lines;
-  };
+  return wrapMethod(
+    proto,
+    "renderToken",
+    "code-blocks",
+    original =>
+      function (token, width, ...rest) {
+        const lines = original.call(this, token, width, ...rest);
+        if (!Array.isArray(lines)) return lines;
+        const theme = liveTheme();
+        if (!theme) return lines;
+        if (token?.type === "code") return paint(lines, token, width, theme);
+        if (token?.type === "table") return paintTableHeader(lines, theme);
+        return lines;
+      },
+  );
 };
 
 export default function (pi: ExtensionAPI) {
-  install();
-  pi.on("session_start", () => {
-    options = readOptions((pi.getSettings() as Record<string, unknown>).codeBlocks);
+  pi.on("session_start", (_event, ctx) => {
+    options = readSettings(pi, settings, ctx);
+    if (options.enabled) {
+      const remove = install();
+      if (remove) runtime[patchKey] = remove;
+    } else {
+      runtime[patchKey]?.();
+      delete runtime[patchKey];
+    }
   });
 }

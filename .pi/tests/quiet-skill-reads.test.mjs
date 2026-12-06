@@ -1,12 +1,15 @@
-import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import quietTranscript from '../agent/extensions/quiet-transcript.ts';
-import { publishToolPresentation, requestQuietTranscript } from '../agent/extensions/quiet-transcript/api.ts';
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { AssistantMessageComponent, getMarkdownTheme, initTheme } from "@earendil-works/pi-coding-agent";
+import { stripTerminalSequences } from "@earendil-works/pi-tui";
+import quietTranscript from "../agent/extensions/quiet-transcript.ts";
+import { publishToolPresentation, requestQuietTranscript } from "../agent/extensions/quiet-transcript/api.ts";
 
-const theme = { fg: (_role, text) => text, bold: text => text };
+const theme = { fg: (_role, text) => text, bold: text => text, italic: text => text };
+const keyText = () => "";
 
 let fixtureId = 0;
-function setup(quietTranscriptSettings, calls, publish = () => {}, thinking) {
+function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { live = false, hideThinkingBlock = false } = {}) {
   const handlers = new Map();
   const listeners = new Map();
   const events = {
@@ -15,238 +18,411 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking) {
       listeners.set(channel, channelListeners.add(handler));
       return () => channelListeners.delete(handler);
     },
-    emit: (channel, payload) => { for (const handler of listeners.get(channel) ?? []) handler(payload); },
+    emit: (channel, payload) => {
+      for (const handler of listeners.get(channel) ?? []) handler(payload);
+    },
   };
   let resolveRenderer;
   let handler;
   let toolsExpanded = false;
   const notifications = [];
   const statuses = new Map();
+  const widgets = new Map();
   const inputHandlers = new Set();
+  const components = new Map();
+  let workingVisible = true;
+  let hiddenThinkingLabel;
   let focused = true;
   const composer = { getText() {}, setText() {}, handleInput() {} };
-  const tui = { requestRender() {}, hasOverlay: () => false, getFocusedComponent: () => focused ? composer : null };
+  const tui = { requestRender() {}, hasOverlay: () => false, getFocusedComponent: () => (focused ? composer : null) };
   const ui = {
     theme,
-    onTerminalInput: (fn) => { inputHandlers.add(fn); return () => inputHandlers.delete(fn); },
-    setWidget: (_key, factory) => factory?.(tui),
-    setHiddenThinkingLabel() {},
+    onTerminalInput: fn => {
+      inputHandlers.add(fn);
+      return () => inputHandlers.delete(fn);
+    },
+    setWidget: (key, content, options) => {
+      if (content === undefined) {
+        widgets.get(key)?.dispose?.();
+        widgets.delete(key);
+      } else if (typeof content === "function") widgets.set(key, content(tui));
+      else widgets.set(key, { content, options });
+    },
+    setWorkingVisible: value => {
+      workingVisible = value;
+    },
+    setHiddenThinkingLabel(value) { hiddenThinkingLabel = value; },
     getToolsExpanded: () => toolsExpanded,
-    setToolsExpanded: (value) => { toolsExpanded = value; },
+    setToolsExpanded: value => {
+      toolsExpanded = value;
+    },
     notify: (...args) => notifications.push(args),
-    setStatus: (key, value) => value === undefined ? statuses.delete(key) : statuses.set(key, value),
+    setStatus: (key, value) => (value === undefined ? statuses.delete(key) : statuses.set(key, value)),
   };
   quietTranscript({
     events,
-    getSettings: () => ({ quietTranscript: quietTranscriptSettings }),
-    registerToolRenderer: resolver => { resolveRenderer = resolver; },
-    registerCommand: (_name, command) => { handler = command.handler; },
-    registerMessageRenderer() {}, registerEntryRenderer() {}, registerMarkdownTransformer() {},
+    getSettings: () => ({ quietTranscript: quietTranscriptSettings, hideThinkingBlock }),
+    registerToolRenderer: resolver => {
+      resolveRenderer = resolver;
+    },
+    registerCommand: (_name, command) => {
+      handler = command.handler;
+    },
+    registerMessageRenderer() {},
+    registerEntryRenderer() {},
+    registerMarkdownTransformer() {},
     on: (event, handler) => handlers.set(event, handler),
   });
   publish(events);
-  const content = calls.map((call) => ({ type: 'toolCall', id: `call-${++fixtureId}`, ...(typeof call === 'string'
-    ? { name: 'read', arguments: { path: call } } : call) }));
-  const sessionManager = { getBranch: () => [{ type: 'message', message: {
-    role: 'assistant', content: thinking ? [{ type: 'thinking', thinking }, ...content] : content,
-  } }] };
-  handlers.get('session_start')({}, { mode: 'rpc', hasUI: false, sessionManager });
+  const content = calls.map(call => ({
+    type: "toolCall",
+    id: `call-${++fixtureId}`,
+    ...(typeof call === "string" ? { name: "read", arguments: { path: call } } : call),
+  }));
+  const sessionManager = {
+    getBranch: () =>
+      live
+        ? []
+        : [
+            {
+              type: "message",
+              message: {
+                role: "assistant",
+                content: thinking ? [{ type: "thinking", thinking }, ...content] : content,
+              },
+            },
+          ],
+  };
+  handlers.get("session_start")({}, { mode: "rpc", hasUI: false, sessionManager });
   const native = {};
   return {
     events,
     native: resolveRenderer(content[0].name, () => native) === native,
-    command: (args = '') => handler(args, { hasUI: true, ui }),
+    command: (args = "") => handler(args, { hasUI: true, ui }),
     toggleExpanded: () => ui.setToolsExpanded(!toolsExpanded),
-    startTui: () => handlers.get('session_start')({}, { mode: 'tui', hasUI: true, ui, sessionManager }),
-    stopTui: () => handlers.get('session_shutdown')(),
-    setFocused: (value) => { focused = value; },
-    sendKey: (data) => [...inputHandlers].some((fn) => fn(data)?.consume),
+    setThinkingHidden: value => {
+      hideThinkingBlock = value;
+    },
+    startTui: () => handlers.get("session_start")({}, { mode: "tui", hasUI: true, ui, sessionManager }),
+    stopTui: () => handlers.get("session_shutdown")(),
+    beginLive: () => {
+      handlers.get("agent_start")({ type: "agent_start" });
+      handlers.get("message_start")({
+        type: "message_start",
+        message: { role: "assistant", content, usage: { output: 0, totalTokens: 0 } },
+      });
+    },
+    finishRun: () => handlers.get("agent_settled")({ type: "agent_settled" }),
+    setFocused: value => {
+      focused = value;
+    },
+    sendKey: data => [...inputHandlers].some(fn => fn(data)?.consume),
     notifications,
     statuses,
+    widgets,
+    get hiddenThinkingLabel() {
+      return hiddenThinkingLabel;
+    },
+    get workingVisible() {
+      return workingVisible;
+    },
     render(expanded = toolsExpanded, failed = false) {
-      return content.flatMap(({ id, name, arguments: args, output = 'File preview', details, isError, isPartial = false }, i) => {
-        const renderer = resolveRenderer(name, () => native);
-        if (renderer === native) return [];
-        const context = { toolCallId: id, args, cwd: '/project', expanded, outputPad: 1,
-          isPartial, isError: isError ?? (failed && i === 0), invalidate() {}, keyText: () => '' };
-        renderer.renderResult({ content: [{ type: 'text', text: output }], details }, {}, theme, context);
-        return [renderer.renderCall(args, theme, context)];
-      }).flatMap(row => row.render(100)).join('\n');
+      return content
+        .flatMap(({ id, name, arguments: args, output = "File preview", details, isError, isPartial = false }, i) => {
+          const renderer = resolveRenderer(name, () => native);
+          if (renderer === native) return [];
+          const context = {
+            toolCallId: id,
+            lastComponent: components.get(id),
+            args,
+            cwd: "/project",
+            expanded,
+            outputPad: 1,
+            isPartial,
+            isError: isError ?? (failed && i === 0),
+            executionStarted: true,
+            invalidate() {},
+            keyText,
+          };
+          renderer.renderResult({ content: [{ type: "text", text: output }], details }, {}, theme, context);
+          const component = renderer.renderCall(args, theme, context);
+          components.set(id, component);
+          return [component];
+        })
+        .flatMap(row => row.render(100))
+        .join("\n");
     },
   };
 }
 
-test('another transcript gets its own quiet rows and cycles the same views', () => {
-  const h = setup({}, ['README.md']);
+test("another transcript gets its own quiet rows and uses the two views", () => {
+  const h = setup({}, ["README.md"]);
   const quiet = requestQuietTranscript(h.events);
   assert.ok(quiet);
-  const args = { path: 'CHILD.md' };
-  quiet.restore([{ role: 'assistant', content: [{ type: 'toolCall', id: 'child-1', name: 'read', arguments: args }] }]);
-  const renderer = quiet.renderersFor('read');
-  assert.equal(renderer?.renderShell, 'self');
-  const context = { toolCallId: 'child-1', args, cwd: '/project', expanded: false, outputPad: 1,
-    isPartial: false, isError: false, invalidate() {}, keyText: () => '' };
-  renderer.renderResult({ content: [{ type: 'text', text: 'child preview' }] }, {}, theme, context);
-  const row = (expanded) => renderer.renderCall(args, theme, { ...context, expanded }).render(100).join('\n');
+  const args = { path: "CHILD.md" };
+  quiet.restore([{ role: "assistant", content: [{ type: "toolCall", id: "child-1", name: "read", arguments: args }] }]);
+  const renderer = quiet.renderersFor("read");
+  assert.equal(renderer?.renderShell, "self");
+  const context = {
+    toolCallId: "child-1",
+    args,
+    cwd: "/project",
+    expanded: false,
+    outputPad: 1,
+    isPartial: false,
+    isError: false,
+    invalidate() {},
+    keyText: () => "",
+  };
+  renderer.renderResult({ content: [{ type: "text", text: "child preview" }] }, {}, theme, context);
+  const row = expanded =>
+    renderer
+      .renderCall(args, theme, { ...context, expanded })
+      .render(100)
+      .join("\n");
   assert.equal(row(false), h.render(false));
-  assert.match(row(true), /CHILD\.md[\s\S]*child preview/);
+  assert.match(row(true), /CHILD\.md/);
+  assert.doesNotMatch(row(true), /child preview/);
   assert.doesNotMatch(h.render(true), /CHILD/);
-  assert.deepEqual([quiet.nextViewLabel(false), quiet.cycleView(false), quiet.cycleView(false), quiet.cycleView(true)], [
-    'highlights', { expanded: false, label: 'highlights' }, { expanded: true, label: 'expanded' }, { expanded: false, label: 'collapsed' },
-  ]);
-  assert.equal(requestQuietTranscript(setup({ levels: { read: 'native' } }, ['README.md']).events)?.renderersFor('read'), undefined);
+  assert.deepEqual(
+    [quiet.nextViewLabel(false), quiet.cycleView(false), quiet.nextViewLabel(true), quiet.cycleView(true)],
+    ["expanded", { expanded: true, label: "expanded" }, "collapsed", { expanded: false, label: "collapsed" }],
+  );
+  assert.equal(requestQuietTranscript(setup({ levels: { read: "native" } }, ["README.md"]).events)?.renderersFor("read"), undefined);
   assert.equal(requestQuietTranscript({ on() {}, emit() {} }), undefined);
 });
 
-test('skill reads get their own label and keep normal read previews and failures', () => {
-  const h = setup({ skillReads: true }, ['.agents/skills/rex/SKILL.md', 'README.md']);
+test("skill reads keep their label, expanded header, and failures", () => {
+  const h = setup({ skillReads: true }, [".agents/skills/rex/SKILL.md", "README.md"]);
   assert.match(h.render(false), /skill: rex.*\bread\b/);
   assert.match(h.render(true, true), /skill: rex/);
   assert.match(h.render(true, true), /failed/);
-  assert.match(h.render(true), /File preview/);
+  assert.doesNotMatch(h.render(true), /File preview/);
   assert.match(h.render(true), /read +README\.md/);
 });
 
-test('grouped summaries show skill names and the option respects read visibility', () => {
-  const paths = ['/skills/rex/SKILL.md', '/skills/plans/SKILL.md', 'notes/NOT-SKILL.md'];
-  const h = setup({ skillReads: true, collapsedView: 'grouped' }, paths);
+test("grouped summaries show skill names and the option respects read visibility", () => {
+  const paths = ["/skills/rex/SKILL.md", "/skills/plans/SKILL.md", "notes/NOT-SKILL.md"];
+  const h = setup({ skillReads: true, collapsedView: "grouped" }, paths);
   assert.match(h.render(false), /skill 2.*rex, plans/);
   assert.match(h.render(false), /read 1.*NOT-SKILL\.md/);
-  assert.match(setup({ skillReads: true, collapsedView: 'grouped' }, paths.slice(0, 1)).render(false), /skill: rex/);
+  assert.match(setup({ skillReads: true, collapsedView: "grouped" }, paths.slice(0, 1)).render(false), /skill: rex/);
   assert.doesNotMatch(setup({}, paths).render(false), /\bskill\b/);
-  assert.equal(setup({ skillReads: true, levels: { read: 'hidden' } }, paths).render(false), '');
-  assert.equal(setup({ skillReads: true, levels: { read: 'native' } }, paths).native, true);
+  assert.equal(setup({ skillReads: true, levels: { read: "hidden" } }, paths).render(false), "");
+  assert.equal(setup({ skillReads: true, levels: { read: "native" } }, paths).native, true);
 });
 
-test('an extension can present an exact tool name without replacing transcript folding', () => {
+test("an extension can present an exact tool name without replacing transcript folding", () => {
   const calls = [
-    { name: 'mcp__sample__check', arguments: { suite: 'unit' } },
-    { name: 'mcp__sample__other', arguments: {} },
+    { name: "mcp__sample__check", arguments: { suite: "unit" } },
+    { name: "mcp__sample__other", arguments: {} },
   ];
-  const publish = (events) => {
+  const publish = events => {
     publishToolPresentation(events, calls[0].name, {
-      label: '\x1b[31mChecks\x1b[0m', icon: '✓', color: 'success', summarize: ({ suite }, cwd) => `${suite}\n${cwd}`,
+      label: "\x1b[31mChecks\x1b[0m",
+      icon: "✓",
+      color: "success",
+      summarize: ({ suite }, cwd) => `${suite}\n${cwd}`,
     });
-    publishToolPresentation(events, calls[0].name, { label: 'Duplicate' });
+    publishToolPresentation(events, calls[0].name, { label: "Duplicate" });
   };
-  const h = setup({ collapsedView: 'grouped' }, calls, publish);
+  const h = setup({ collapsedView: "grouped" }, calls, publish);
   assert.match(h.render(false), /✓ Checks 1.*unit \/project/);
   assert.match(h.render(false), /\bmcp 1\b/);
   assert.doesNotMatch(h.render(false), /Duplicate|File preview|\x1b\[31m/);
   assert.match(h.render(true), /Checks +unit \/project/);
-  assert.match(h.render(true), /File preview/);
+  assert.doesNotMatch(h.render(true), /File preview/);
 
-  for (const level of ['native', 'hidden']) {
+  for (const level of ["native", "hidden"]) {
     const h = setup({ levels: { [calls[0].name]: level } }, calls.slice(0, 1), publish);
-    assert.equal(h.native, level === 'native');
-    assert.equal(h.render(false), '');
+    assert.equal(h.native, level === "native");
+    assert.equal(h.render(false), "");
   }
 });
 
-test('a throwing summary falls back to the built-in detail', () => {
-  const h = setup({ collapsedView: 'grouped' }, ['README.md'], (events) => {
-    publishToolPresentation(events, 'read', { label: 'File', summarize() { throw new Error('fixture'); } });
+test("a throwing summary falls back to the built-in detail", () => {
+  const h = setup({ collapsedView: "grouped" }, ["README.md"], events => {
+    publishToolPresentation(events, "read", {
+      label: "File",
+      summarize() {
+        throw new Error("fixture");
+      },
+    });
   });
   assert.match(h.render(false), /File 1.*README\.md/);
 });
 
 const fixture = (name, args, output, rest = {}) => ({ name, arguments: args, output, ...rest });
 
-test('Highlights keeps chronological folded runs around bounded failure and agent previews', async () => {
-  const error = Array.from({ length: 14 }, (_, i) => `FAILURE-${i + 1}!`).join('\n');
-  const h = setup({ collapsedView: 'grouped' }, [
-    fixture('read', { path: 'before.ts' }, 'FIRST-READ-BODY'),
-    fixture('bash', { command: 'check-all' }, error, { isError: true }),
-    fixture('web_search', { query: 'reference' }, 'SEARCH-BODY'),
-    fixture('agent', { label: 'Review checks' }, 'AGENT-BODY'),
-    fixture('read', { path: 'after.ts' }, 'SECOND-READ-BODY'),
-  ], (events) => publishToolPresentation(events, 'agent', { highlight: true }));
-  assert.doesNotMatch(h.render(), /FAILURE-|AGENT-BODY|READ-BODY|SEARCH-BODY/);
-  await h.command(); // Collapsed → Highlights.
-  const highlights = h.render();
-  assert.match(highlights, /before\.ts[\s\S]*FAILURE-14![\s\S]*reference[\s\S]*AGENT-BODY[\s\S]*after\.ts/);
-  assert.match(highlights, /8 earlier lines/);
-  assert.doesNotMatch(highlights, /FAILURE-8!|READ-BODY|SEARCH-BODY/);
-  h.toggleExpanded(); // A native expansion still opens all.
-  assert.match(h.render(), /FIRST-READ-BODY[\s\S]*SEARCH-BODY[\s\S]*SECOND-READ-BODY/);
-  h.toggleExpanded(); // Collapsing natively lands on Collapsed, as Pi's status says.
-  assert.doesNotMatch(h.render(), /FAILURE-|AGENT-BODY|READ-BODY|SEARCH-BODY/);
-  await h.command(); // Collapsed → Highlights.
-  assert.equal(h.render(), highlights);
-  await h.command(); // Highlights → Expanded.
-  assert.match(h.render(), /SEARCH-BODY/);
-  await h.command(); // Expanded → Collapsed.
-  assert.doesNotMatch(h.render(), /FAILURE-|AGENT-BODY|READ-BODY|SEARCH-BODY/);
-  await h.command('unknown');
-  assert.deepEqual(h.notifications.at(-1), ['Usage: /tool-view [collapsed|highlights|expanded]', 'warning']);
-});
-
-test('user overrides take precedence on successes, but not over failures or hidden/native levels', async () => {
-  const h = setup({
-    highlights: { agent: false, read: true, bash: false, suppressed: true, delegated: true },
-    levels: { suppressed: 'hidden', delegated: 'native' },
-  }, [
-    fixture('agent', { label: 'Review checks' }, 'AGENT-BODY'),
-    fixture('read', { path: 'selected.ts' }, 'SELECTED-BODY'),
-    fixture('bash', { command: 'check-all' }, 'FAILURE-BODY', { isError: true }),
-    fixture('suppressed', {}, 'HIDDEN-BODY', { isError: true }),
-    fixture('delegated', {}, 'NATIVE-BODY', { isError: true }),
-  ], (events) => publishToolPresentation(events, 'agent', { highlight: true }));
-  await h.command('highlights');
-  const out = h.render();
-  assert.match(out, /SELECTED-BODY[\s\S]*FAILURE-BODY/);
-  assert.doesNotMatch(out, /AGENT-BODY|HIDDEN-BODY|NATIVE-BODY|suppressed|delegated/);
-});
-
-test('Highlights shows completed question receipts without opening choices or pending results', async () => {
-  const h = setup({ highlights: { example: true } }, [
-    fixture('ask_user_question', { questions: [{ header: 'Settings', question: 'Where to save?', options: [{ label: 'Session only' }] }] }, '', {
-      details: { answers: [{ questionIndex: 0, answer: 'Project' }] },
-    }),
-    fixture('example', {}, 'PENDING-BODY', { isPartial: true }),
+test("Expanded renders chronological per-call headers and hides successful read output", () => {
+  const h = setup({ collapsedView: "grouped" }, [
+    fixture("read", { path: "first.ts" }, "FIRST-READ-BODY"),
+    fixture("bash", { command: "check-middle" }, "MIDDLE-BASH-BODY"),
+    fixture("read", { path: "last.ts" }, "LAST-READ-BODY"),
   ]);
-  await h.command('highlights');
-  assert.match(h.render(), /Settings +✓ Project/);
-  assert.doesNotMatch(h.render(), /Session only|PENDING-BODY/);
+  const out = h.render(true);
+  const first = out.indexOf("first.ts");
+  const middle = out.indexOf("bash");
+  const last = out.indexOf("last.ts");
+  assert.ok(first >= 0 && middle > first && last > middle, out);
+  assert.doesNotMatch(out, /FIRST-READ-BODY|LAST-READ-BODY/);
+  assert.match(out, /MIDDLE-BASH-BODY/);
 });
 
-test('thinking stays folded above a highlighted call', async () => {
-  const h = setup({}, [fixture('bash', { command: 'check-all' }, 'FAILURE-BODY', { isError: true })],
-    undefined, 'Hidden thinking text');
-  await h.command('highlights');
-  assert.match(h.render(), /▸ .*thinking 1[\s\S]*▾ .*bash[\s\S]*FAILURE-BODY/);
-  assert.doesNotMatch(h.render(), /Hidden thinking text/);
+test("Expanded omits hidden and native calls", () => {
+  const h = setup({ levels: { secret_tool: "hidden", delegated_tool: "native" } }, [
+    fixture("read", { path: "before.ts" }, "BEFORE-BODY"),
+    fixture("secret_tool", { value: "HIDDEN-ARGS" }, "HIDDEN-BODY"),
+    fixture("delegated_tool", { value: "NATIVE-ARGS" }, "NATIVE-BODY"),
+    fixture("read", { path: "after.ts" }, "AFTER-BODY"),
+  ]);
+  const out = h.render(true);
+  assert.ok(out.indexOf("before.ts") >= 0 && out.indexOf("after.ts") > out.indexOf("before.ts"), out);
+  assert.doesNotMatch(out, /secret_tool|HIDDEN-ARGS|HIDDEN-BODY|delegated_tool|NATIVE-ARGS|NATIVE-BODY/);
 });
 
-test('Ctrl+O cycles all three states only from the composer and is removed on shutdown', () => {
+test("Expanded bounds failed output to its final three lines", () => {
+  const error = Array.from({ length: 8 }, (_, i) => `FAILURE-${i + 1}!`).join("\n");
+  const h = setup({}, [fixture("bash", { command: "check-all" }, error, { isError: true })]);
+  const out = h.render(true);
+  assert.doesNotMatch(out, /FAILURE-[1-5]!/);
+  assert.match(out, /FAILURE-6![\s\S]*FAILURE-7![\s\S]*FAILURE-8!/);
+});
+
+test("inline and inline-until-done calls retain their live bodies", () => {
+  const h = setup(
+    { levels: { read: "inline", bash: "inline-until-done" } },
+    [fixture("read", { path: "inline.ts" }, "INLINE-READ-BODY"), fixture("bash", { command: "check-inline" }, "INLINE-BASH-BODY")],
+    undefined,
+    undefined,
+    { live: true },
+  );
+  h.beginLive();
+  const out = h.render(false);
+  h.finishRun();
+  assert.match(out, /inline\.ts[\s\S]*INLINE-READ-BODY[\s\S]*check-inline[\s\S]*INLINE-BASH-BODY/);
+});
+
+test("thinking history shows only its headline", () => {
+  const h = setup({}, [fixture("bash", { command: "check-all" }, "BASH-BODY")], undefined, "Weighing the options. SECOND-THOUGHT-LINE");
+  const out = h.render(true);
+  assert.match(out, /Weighing the options\./);
+  assert.doesNotMatch(out, /SECOND-THOUGHT-LINE/);
+});
+
+test("thinking visibility follows Pi's setting independently of tool view and cached rows", () => {
+  for (const collapsedView of ["compact", "grouped", "auto"]) {
+    for (const bash of ["minimal", "persistent"]) {
+      const h = setup(
+        { collapsedView, levels: { thinking: "minimal", bash } },
+        [fixture("bash", { command: "check-all" }, "TOOL-FAILURE", { isError: true })],
+        undefined,
+        "THOUGHT-HEADLINE. THOUGHT-DETAIL",
+      );
+      const shown = [h.render(false), h.render(true)];
+      for (const out of shown) assert.match(out, /THOUGHT-HEADLINE/);
+      h.setThinkingHidden(true);
+      for (const expanded of [false, true]) {
+        const out = h.render(expanded);
+        assert.doesNotMatch(out, /THOUGHT|thinking|󰧑/);
+        assert.match(out, /bash/);
+        assert.match(out, /failed/);
+        if (expanded || bash === "persistent") assert.match(out, /TOOL-FAILURE/);
+      }
+      h.setThinkingHidden(false);
+      assert.deepEqual([h.render(false), h.render(true)], shown);
+      assert.equal(h.notifications.length, 0);
+      assert.equal(h.statuses.size, 0);
+    }
+  }
+});
+
+test("native thinking keeps its content while hidden thinking has no placeholder", () => {
+  initTheme("dark", false);
+  const h = setup({ levels: { thinking: "native" } }, ["README.md"]);
+  h.startTui();
+  try {
+    assert.equal(h.hiddenThinkingLabel, "");
+    const message = { role: "assistant", content: [
+      { type: "thinking", thinking: "NATIVE-THOUGHT" }, { type: "text", text: "REPLY" },
+    ] };
+    const component = new AssistantMessageComponent(message, true, getMarkdownTheme(), h.hiddenThinkingLabel);
+    const hidden = component.render(80).map(stripTerminalSequences).join("\n");
+    assert.match(hidden, /REPLY/);
+    assert.doesNotMatch(hidden, /NATIVE-THOUGHT|Thinking|thinking/);
+    component.setHideThinkingBlock(false);
+    assert.match(component.render(80).map(stripTerminalSequences).join("\n"), /NATIVE-THOUGHT/);
+  } finally {
+    h.stopTui();
+  }
+});
+
+test("another transcript follows the shared thinking visibility setting", () => {
+  const h = setup({ levels: { thinking: "minimal" } }, ["README.md"]);
+  const quiet = requestQuietTranscript(h.events);
+  const args = { path: "CHILD.md" };
+  quiet.restore([{ role: "assistant", content: [
+    { type: "thinking", thinking: "CHILD-THOUGHT. Detail" },
+    { type: "toolCall", id: "child-1", name: "read", arguments: args },
+  ] }]);
+  const renderer = quiet.renderersFor("read");
+  const context = {
+    toolCallId: "child-1", args, cwd: "/project", expanded: false, outputPad: 1,
+    isPartial: false, isError: false, invalidate() {}, keyText: () => "",
+  };
+  renderer.renderResult({ content: [{ type: "text", text: "contents" }] }, {}, theme, context);
+  const row = renderer.renderCall(args, theme, context);
+  const shown = row.render(100);
+  assert.match(shown.join("\n"), /CHILD-THOUGHT/);
+  h.setThinkingHidden(true);
+  const hidden = row.render(100).join("\n");
+  assert.doesNotMatch(hidden, /CHILD-THOUGHT|thinking|󰧑/);
+  assert.match(hidden, /read/);
+  h.setThinkingHidden(false);
+  assert.deepEqual(row.render(100), shown);
+});
+
+test("thinking headlines stay compact around persistent blocks in both views", async () => {
+  const thought = "Weighing the options. SECOND-THOUGHT-LINE";
+  const own = setup({ levels: { bash: "persistent" } }, [fixture("bash", { command: "own-block" }, "OWN-BODY")], undefined, thought);
+  assert.match(own.render(), /Weighing the options\.[\s\S]*own-block/);
+  assert.match(own.render(), /Weighing the options\./);
+  assert.doesNotMatch(own.render(), /SECOND-THOUGHT-LINE/);
+  await own.command("expanded");
+  assert.match(own.render(), /Weighing the options\.[\s\S]*own-block/);
+  assert.doesNotMatch(own.render(), /SECOND-THOUGHT-LINE/);
+});
+
+test("Ctrl+O toggles two states only from the composer and is removed on shutdown", async () => {
   const h = setup({}, [
-    fixture('read', { path: 'example.ts' }, 'READ-BODY'),
-    fixture('bash', { command: 'check-all' }, 'FAILURE-BODY', { isError: true }),
+    fixture("read", { path: "example.ts" }, "READ-BODY"),
+    fixture("bash", { command: "check-all" }, "FAILURE-BODY", { isError: true }),
   ]);
-  const ctrlO = '\x0f';
+  const ctrlO = "\x0f";
   h.startTui();
   h.startTui(); // Restarting must replace the listener.
+  assert.equal(h.workingVisible, false);
   try {
     h.setFocused(false);
     assert.equal(h.sendKey(ctrlO), false);
     assert.doesNotMatch(h.render(), /READ-BODY|FAILURE-BODY/);
     h.setFocused(true);
-    const status = () => h.statuses.get('tool-view')?.replace(/\x1b\[[0-9;]*m/g, '');
-    assert.equal(status(), 'tools collapsed');
-    assert.equal(h.sendKey('o'), false);
+    assert.equal(h.statuses.has("tool-view"), false);
+    assert.equal(h.sendKey("o"), false);
     assert.equal(h.sendKey(ctrlO), true);
     assert.match(h.render(), /FAILURE-BODY/);
     assert.doesNotMatch(h.render(), /READ-BODY/);
-    assert.equal(status(), 'tools highlights');
-    assert.equal(h.sendKey(ctrlO), true);
-    assert.match(h.render(), /READ-BODY/);
-    assert.equal(status(), 'tools expanded');
+    assert.equal(h.statuses.has("tool-view"), false);
     assert.equal(h.sendKey(ctrlO), true);
     assert.doesNotMatch(h.render(), /READ-BODY|FAILURE-BODY/);
-    assert.equal(status(), 'tools collapsed');
+    assert.equal(h.statuses.has("tool-view"), false);
   } finally {
     h.stopTui();
   }
   assert.equal(h.sendKey(ctrlO), false);
-  assert.equal(h.statuses.has('tool-view'), false);
+  assert.equal(h.statuses.has("tool-view"), false);
+  assert.equal(h.workingVisible, true);
+  assert.equal(h.widgets.has("quiet-transcript-live"), false);
+  await h.command("unknown");
+  assert.deepEqual(h.notifications.at(-1), ["Usage: /tool-view [collapsed|expanded]", "warning"]);
 });
