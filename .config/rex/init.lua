@@ -280,47 +280,6 @@ rex.action{
 }
 rex.bind("ctrl+p", "toggle_popup")
 
-rex.action{
-  name = "lazygit_popup",
-  title = "Open Lazygit Popup",
-  run = function(ctx)
-    local view = assert(rex.session.view{})
-    for _, window in ipairs(view.windows) do
-      if window.window_id == view.active_window_id then
-        for _, layer in ipairs(window.layers) do
-          for _, block in ipairs(layer.blocks or {}) do
-            if block.label == "rex-lazygit-popup" then
-              assert(rex.session.focus_block{ block_id = block.block_id })
-              return
-            end
-          end
-        end
-        if window.zoomed_block_id then
-          assert(rex.session.zoom_block{ block_id = window.zoomed_block_id, zoom = false })
-        end
-      end
-    end
-    local process = rex.block.call("com.superlogical.terminal", "process", {})
-    local source = process and (process.foreground or process.child)
-    local options = {
-      command = { os.getenv("HOME") .. "/.nix-profile/bin/lazygit" },
-      shell = "none",
-      exit = { on_completion = true },
-    }
-    if source and source.cwd then options.cwd = source.cwd end
-    assert(rex.session.new_layer{
-      bounds = popup_bounds,
-      focus = true,
-      layout = { block = {
-        flavor = "com.superlogical.terminal.shell",
-        label = "rex-lazygit-popup",
-        options = options,
-      } },
-    })
-  end,
-}
-bind("g", "lazygit_popup")
-
 -- tmux-picker's views through
 -- ~/scripts/rex-picker, run on the host of the focused session. The picker stays
 -- resident, one per session: after a pick or Esc it minimizes its layer and
@@ -469,6 +428,154 @@ local function on_session_host(ctx, name, args)
   local result = reply.result or {}
   return result, result.error
 end
+
+-- Find checkout roots on the session host. Emit the launch path and physical
+-- root separately so aliases don't create duplicate choices.
+local git_review_scan = [[
+physical_dir() ( CDPATH= cd -P "$1" 2>/dev/null && pwd -P )
+checkout_root() (
+  root=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || exit 1
+  physical_dir "$root"
+)
+cwd=$1
+command -v git >/dev/null || exit 1
+if root=$(checkout_root "$cwd"); then
+  printf '%s\000%s\000' "$cwd" "$root"
+fi
+base=${cwd%/}
+for path in "$base"/* "$base"/.[!.]* "$base"/..?*; do
+  [ -d "$path" ] && [ -e "$path/.git" ] || continue
+  root=$(checkout_root "$path") || continue
+  [ "$root" = "$(physical_dir "$path")" ] || continue
+  printf '%s\000%s\000' "$path" "$root"
+done
+]]
+
+local function git_review_worktrees(cwd)
+  local result = rex.exec({ "/bin/sh", "-c", git_review_scan, "git-review", cwd })
+  if not result or not result.ok then return { error = "Could not look for Git checkouts" } end
+  local paths, seen = {}, {}
+  for path, root in result.stdout:gmatch("([^%z]+)%z([^%z]+)%z") do
+    if not seen[root] then
+      seen[root] = true
+      paths[#paths + 1] = path
+    end
+  end
+  return { paths = paths }
+end
+
+rex.action{
+  name = "git_review_worktrees",
+  title = "Find Git Review Worktrees",
+  args = { cwd = "string" },
+  run = function(_, args) return git_review_worktrees(args.cwd) end,
+}
+
+local git_review_label = "rex-git-review-popup"
+local git_review_return = {}
+local function choose_git_review_cwd(ctx, cwd)
+  local listing, err
+  if cwd then
+    if ctx.server then
+      listing, err = on_session_host(ctx, "git_review_worktrees", { cwd = cwd })
+    else
+      listing = git_review_worktrees(cwd)
+      err = listing.error
+    end
+  end
+  local paths = listing and listing.paths or {}
+  if #paths == 1 then return paths[1] end
+  if #paths == 0 then
+    rex.ui.pick{
+      title = err or (cwd and "No Git checkout in this directory or its children"
+        or "No working directory for this pane"),
+      items = { { id = "dismiss", title = "Dismiss" } },
+    }
+    return
+  end
+
+  local items = {}
+  for i, path in ipairs(paths) do
+    items[i] = { id = tostring(i), title = path == cwd and "Current directory" or path:match("[^/]+$"), detail = path }
+  end
+  local answer = rex.ui.pick{ title = "Review Git changes in…", items = items }
+  if type(answer) == "string" then return paths[tonumber(answer)] end
+end
+
+-- Let the client send the popup's geometry before Neovim reads the PTY.
+-- Use a bounded wait because the actual grid could also be 80 × 24.
+local git_review_start = [[
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  size=$(stty size </dev/tty) || break
+  [ "$size" != "24 80" ] && break
+  sleep 0.05
+done
+exec "$@"
+]]
+
+rex.action{
+  name = "git_review_popup",
+  title = "Toggle Git Review Popup",
+  run = function(ctx)
+    local view = assert(rex.session.view{})
+    local window_id = view.active_window_id
+    local window
+    for _, candidate in ipairs(view.windows) do
+      if candidate.window_id == window_id then
+        window = candidate
+        break
+      end
+    end
+    if not window then return end
+    for _, layer in ipairs(window.layers or {}) do
+      for _, block in ipairs(layer.kind == "floating" and layer.blocks or {}) do
+        if block.label == git_review_label then
+          if ctx.block_id == block.block_id and layer.state ~= "minimized" then
+            assert(rex.session.set_layer_state{ layer_id = layer.layer_id, state = "minimized" })
+            if git_review_return[window_id] then
+              rex.session.focus_block{ block_id = git_review_return[window_id] }
+            end
+          else
+            git_review_return[window_id] = ctx.block_id
+            assert(rex.session.set_layer_state{ layer_id = layer.layer_id, state = "normal", focus = true })
+          end
+          return
+        end
+      end
+    end
+
+    local process = rex.block.call("com.superlogical.terminal", "process", {})
+    local cwd = process and (process.foreground and process.foreground.cwd or process.child and process.child.cwd)
+    cwd = choose_git_review_cwd(ctx, cwd)
+    if not cwd then return end
+    if window.zoomed_block_id then
+      assert(rex.session.zoom_block{ block_id = window.zoomed_block_id, zoom = false })
+    end
+    git_review_return[window_id] = ctx.block_id
+    assert(rex.session.new_layer{
+      window_id = window_id,
+      bounds = { 0.025, 0.025, 0.95, 0.95 },
+      focus = true,
+      layout = { block = {
+        flavor = "com.superlogical.terminal.shell",
+        label = git_review_label,
+        options = {
+          command = {
+            "/bin/sh", "-c", git_review_start, "git-review",
+            os.getenv("HOME") .. "/.nix-profile/bin/nvim",
+            "--cmd", "let g:git_review = v:true",
+            "-c", "DiffviewOpen",
+            "-c", "nnoremap q <Cmd>qa<CR>",
+          },
+          cwd = cwd,
+          shell = "none",
+          exit = { on_completion = true },
+        },
+      } },
+    })
+  end,
+}
+bind("g", "git_review_popup")
 
 local function picker_error(message)
   rex.ui.pick{

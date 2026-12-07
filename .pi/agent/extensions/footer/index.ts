@@ -5,6 +5,7 @@ import { compactCount } from "../lib/format.ts";
 import type { GitStatus } from "../lib/git.ts";
 import { flag, group, int, ms, readSettings, section, type Config } from "../lib/settings.ts";
 import { startTicker } from "../lib/tui.ts";
+import { collectFooterSections } from "./api.ts";
 import { gitPhrases, type GitPhrase, type GitPhrases, watchGit } from "./git.ts";
 import { activityRows, dashboardKey, sessionRow, stashKey } from "./layout.ts";
 import { enabledMcpServers, mcpHealth } from "./mcp.ts";
@@ -15,6 +16,7 @@ export const settings = section(
   "footer",
   group({
     contextPercent: group({
+      enabled: flag(true, "Show context usage as a percentage in the footer"),
       warning: int(70, "Context use at which the percentage turns to the warning color", { min: 0, max: 100 }),
       error: int(90, "Context use at which the percentage turns to the error color", { min: 0, max: 100 }),
     }),
@@ -91,6 +93,7 @@ export default function (pi: ExtensionAPI) {
     const startedAt = Date.now();
 
     ctx.ui.setFooter((tui, theme, footerData) => {
+      const sections = ctx.mode === "tui" ? collectFooterSections(pi).map(section => section.mount(ctx, tui, theme)) : [];
       let git: GitStatus | undefined;
       const watch = config.git
         ? watchGit(ctx.cwd, config.gitRefreshMs, next => {
@@ -137,6 +140,7 @@ export default function (pi: ExtensionAPI) {
 
       return {
         dispose() {
+          for (const section of sections) section.dispose?.();
           unsub();
           watch?.stop();
           refreshGit = () => {};
@@ -144,12 +148,14 @@ export default function (pi: ExtensionAPI) {
           usageChanged = () => {};
           stopPoll();
         },
-        invalidate() {},
+        invalidate() {
+          for (const section of sections) section.invalidate?.();
+        },
         render(width: number): string[] {
           const usage = contextUsage();
           const level = pi.getThinkingLevel();
           const win = usage?.contextWindow ?? ctx.model?.contextWindow;
-          const pct = usage?.percent == null ? undefined : `${usage.percent.toFixed(1)}%`;
+          const pct = config.contextPercent.enabled && usage?.percent != null ? `${usage.percent.toFixed(1)}%` : undefined;
 
           const head = [modelLabel(), win ? window$(win) : "", level === "off" ? "" : cap(level)].filter(Boolean).join(" ");
           const mode = readVimMode();
@@ -175,7 +181,7 @@ export default function (pi: ExtensionAPI) {
             width,
             theme,
           );
-          return [...activityRows(extensionStatuses, width, theme), row];
+          return [...activityRows(extensionStatuses, width, theme), row, ...sections.flatMap(section => section.render(width))];
         },
       };
     });

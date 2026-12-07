@@ -31,7 +31,7 @@ These are the base bindings; a site module can override them.
 | $ | Rename session |
 | o | Session picker |
 | l | Toggle to the last session visited through session shortcuts, across hosts |
-| g | Open lazygit in a centered 70% × 70% popup in the source directory |
+| g | Choose a checkout and toggle its 95% × 95% Diffview popup |
 | [ | Enter native copy mode |
 | ( / ) | Previous / next session in order |
 | d | Close the app window; server session remains running |
@@ -60,9 +60,19 @@ Each window has its own scratch shell, starting in the source pane's directory.
 Hiding it keeps the shell and running commands alive; showing it in that window
 again reuses it. Use `exit` or prefix+x to close
 the popup shell; prefix+X closes the whole tab.
-**prefix+g** opens lazygit in a separate popup using the source pane's directory.
-Quit lazygit with `q` to close it and return to the underlying pane. Repeating
-prefix+g while that tab's lazygit popup is open focuses it rather than duplicating it.
+**prefix+g** opens Neovim's Diffview. It checks the source pane's current
+checkout and its immediate children, including symlinks to other checkouts.
+If there's just one choice, it opens directly. If there are several, Rex shows a
+picker with **Current directory** first when the pane is already in a checkout. Press
+prefix+g again to hide the popup without losing your place, and once more to
+bring it back. To shrink the popup text, press `⌘−` once the popup has focus.
+`q` quits; the next open checks for worktrees again.
+
+Use `j` / `k` to preview files, `Ctrl+D` / `Ctrl+U` to scroll the diff, and
+`Enter` to focus it. In the diff, `[h` / `]h` jump between changes,
+`Tab` / `Shift+Tab` switch files, and `Space e` returns to the file list.
+Press `s` in the list to stage or unstage one file, or `g?` for shortcuts.
+The popup skips language servers and project startup files.
 **prefix+e** uses Rex's native picker and reads Cursor agents from the focused
 session's host. **prefix+o** uses the native Sessions picker; **Cmd+K** remains
 Rex's own switcher. **prefix+Shift+e** uses the same plugins as tmux-picker in a
@@ -146,7 +156,6 @@ The scratch popup was checked in an isolated two-window session: each window
 keeps its own shell PID and source directory across hide/show, and opening one
 does not move the other. Hiding restores each window's source focus and zoom.
 The old shared popup is adopted by its own window. The test session was removed.
-The lazygit popup was checked in a temporary Git repository: it opened at the
-configured size, displayed that repository's files, reused an existing popup,
-and closed on `q` while restoring the source pane. It uses the installed
-`~/.nix-profile/bin/lazygit` executable because Rex's default PATH omits it.
+The Diffview popup was checked in a temporary Git repository: it used the source
+pane's directory, updated the diff on `j` / `k`, reused the popup, and returned to
+the source pane on `q`. It launches `~/.nix-profile/bin/nvim` directly.

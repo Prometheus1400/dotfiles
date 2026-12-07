@@ -73,12 +73,18 @@ test("caps the stack by dropping the oldest toast", () => {
   shutdown();
 });
 
-test("reload and tool output statuses become toasts, other status stays native", () => {
+test("reload and transcript view statuses become toasts, other status stays native", () => {
   const { open, shutdown } = setup();
   const chat = Object.create(InteractiveMode.prototype);
   chat.showStatus("Tool output: expanded");
   assert.equal(open().length, 1);
   assert.match(open()[0].component.render(40).join("\n"), /Tool output: expanded/u);
+  for (const visibility of ["hidden", "visible"]) {
+    const status = `Thinking blocks: ${visibility}`;
+    chat.showStatus(status);
+    assert.equal(open().length, 1);
+    assert.ok(open()[0].component.render(40).join("\n").includes(status));
+  }
   chat.showStatus("Reloaded keybindings, extensions");
   assert.equal(open().length, 1);
   assert.match(open()[0].component.render(40).join("\n"), /Reloaded keybindings/u);
@@ -118,6 +124,7 @@ test("settings set the stack size and turn off status routing", () => {
   const chat = Object.create(InteractiveMode.prototype);
   assert.throws(() => chat.showStatus("Reloaded keybindings"), TypeError);
   assert.throws(() => chat.showStatus("Tool output: expanded"), TypeError);
+  assert.throws(() => chat.showStatus("Thinking blocks: hidden"), TypeError);
   assert.equal(open().length, 2);
   shutdown();
 });

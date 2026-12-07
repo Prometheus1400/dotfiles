@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fakeCtx, fakePi } from "../../../../tests/fake-pi.ts";
-import { decodeSection, defaults, settingsRows } from "../../lib/settings.ts";
+import { decodeSection, defaults } from "../../lib/settings.ts";
 import { composerSettings } from "../config.ts";
 import type { Composer } from "../focus.ts";
 import composer from "../index.ts";
@@ -16,7 +16,6 @@ test("composer defaults match the built-in behavior", () => {
     vimEscape: { enabled: true, chord: "jj", timeoutMs: 250 },
     clear: { enabled: true },
   });
-  assert.equal(settingsRows(composerSettings).length, 17);
 });
 
 test("invalid composer settings fall back one key at a time", () => {

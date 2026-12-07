@@ -72,9 +72,17 @@ test("Rex context verifies the inherited pane and updates when it becomes stale 
     (await h.run()).content,
     "<environment_context>\nRex pane unverified. `$REX_BLOCK` and implicit Rex targets are not reliable for this process.\n</environment_context>",
   );
-  for (const result of [identity("test-pane", null), { code: 1 }, { code: 0, stdout: "{" }, new Error("missing Rex")]) {
+  assert.equal(await h.run(), undefined);
+  for (const [name, result] of [
+    ["missing parent", identity("test-pane", null)],
+    ["nonzero exit", { code: 1 }],
+    ["malformed JSON", { code: 0, stdout: "{" }],
+    ["command error", new Error("missing Rex")],
+  ]) {
+    h.result = identity("test-pane");
+    assert.equal((await h.run())?.details, "verified", name);
     h.result = result;
-    assert.equal(await h.run(), undefined);
+    assert.equal((await h.run())?.details, "unverified", name);
   }
 
   h.result = identity("test-pane");

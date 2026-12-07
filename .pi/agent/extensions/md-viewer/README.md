@@ -14,6 +14,6 @@ Image mode uses a local Chrome/Chromium to render styled Markdown, tables, check
 
 ## Install
 
-Install the dependencies with `npm ci`, make this directory discoverable under `~/.pi/agent/extensions/md-viewer`, then `/reload` in Pi. The viewer uses Pi's public widget API and works in regular mode. It needs no Pi patch or settings change.
+Install the dependencies with `npm run setup` in `~/dotfiles/.pi`, make this directory discoverable under `~/.pi/agent/extensions/md-viewer`, then `/reload` in Pi. The viewer uses Pi's public widget API and works in regular mode. It needs no Pi patch or settings change.
 
 Run `node --test *.test.ts` to check Chromium rendering and widget geometry.

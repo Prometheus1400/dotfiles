@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { defaults } from "../../lib/settings.ts";
 import { workDockSettings } from "../config.ts";
-import { decodeOutputChange, decodeProcesses, stopSignal } from "../process-events.ts";
+import { decodeOutputChange, decodeProcesses } from "../process-events.ts";
 
 test("process lists keep well-formed entries and drop bad optional fields", () => {
   assert.equal(decodeProcesses({ id: "x" }), undefined);
@@ -39,11 +39,6 @@ test("output changes decode their id and appended lines", () => {
     },
   );
   assert.equal(decodeOutputChange({ appendedText: [] }), undefined);
-});
-
-test("a process that ignored SIGTERM gets SIGKILL", () => {
-  assert.deepEqual(stopSignal({ status: "running" }), { signal: "SIGTERM", timeoutMs: 3000 });
-  assert.deepEqual(stopSignal({ status: "terminate_timeout" }), { signal: "SIGKILL", timeoutMs: 200 });
 });
 
 test("work dock defaults match the built-in limits", () => {

@@ -13,7 +13,7 @@ export const toastSettings = section(
     maxWidth: int(44, "Widest toast, in terminal cells", { min: 16 }),
     bottomMargin: int(6, "Rows between the bottom of the screen and the newest toast", { min: 0 }),
     reloadStatus: flag(true, "Show Pi's `Reloaded …` status notices as toasts instead of transcript lines"),
-    hideToolViewStatus: flag(true, "Show Pi's `Tool output: …` status notices as toasts instead of transcript lines"),
+    hideToolViewStatus: flag(true, "Show Pi's `Tool output: …` and `Thinking blocks: …` notices as toasts instead of transcript lines"),
   }),
 );
 type ToastConfig = Config<typeof toastSettings>;
@@ -27,11 +27,9 @@ type Toast = {
   close: () => void;
 };
 
-// Pi writes built-in status notices into the transcript. With `reloadStatus`, those matching toastedStatus become
-// toasts instead; `hideToolViewStatus` routes "Tool output: x" notices to toasts too.
-// The shared key keeps one patch across reloads.
+// Route selected built-in transcript notices to toasts. The shared key keeps one patch across reloads.
 const toastedStatus = /^Reloaded /u;
-const toolViewStatus = /^Tool output:/u;
+const transcriptViewStatus = /^(?:Tool output|Thinking blocks):/u;
 type StatusHost = { showStatus(message: string): void };
 const statusKey = Symbol.for("kaleb.pi.toast.status");
 /** What happens to a status notice: shown in the transcript or sent to the sink. */
@@ -41,7 +39,9 @@ type PatchedProto = StatusHost & { [statusKey]?: { sink?: StatusSink; original: 
 const routeStatus =
   (config: Pick<ToastConfig, "reloadStatus" | "hideToolViewStatus">, toast: (message: string) => void): StatusSink =>
   message => {
-    if (!(config.hideToolViewStatus && toolViewStatus.test(message)) && !(config.reloadStatus && toastedStatus.test(message))) return "show";
+    if (!(config.hideToolViewStatus && transcriptViewStatus.test(message)) && !(config.reloadStatus && toastedStatus.test(message))) {
+      return "show";
+    }
     toast(message);
     return "toasted";
   };

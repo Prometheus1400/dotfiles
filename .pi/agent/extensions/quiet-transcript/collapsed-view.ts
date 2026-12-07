@@ -1,9 +1,5 @@
 export type CollapsedView = "compact" | "grouped" | "auto";
 
-export function collapsedView(value: unknown): CollapsedView {
-  return value === "grouped" || value === "auto" ? value : "compact";
-}
-
 export function useGroupedView(mode: CollapsedView, compactWidth: number, availableWidth: number): boolean {
   return mode === "grouped" || (mode === "auto" && compactWidth > availableWidth);
 }

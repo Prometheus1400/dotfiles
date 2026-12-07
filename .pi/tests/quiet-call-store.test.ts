@@ -118,6 +118,27 @@ test("thinking right after a grouped call folds back into that call", () => {
   assert.equal(view.getThoughtAfter("b"), "Live");
 });
 
+test("stream updates regroup on thinking visibility and boundary changes, not text growth", () => {
+  let visible = false;
+  const store = createCallStore(() => "minimal", Date.now, () => visible);
+  store.restoreBranch([message(assistant(tool("history")))]);
+  store.startRun();
+  store.startMessage(assistant(thought("Plan"), tool("draft")), true);
+  const version = store.version();
+  store.updateAssistant(assistant(thought("Plan more"), tool("draft")), true);
+  assert.equal(store.version(), version);
+  assert.deepEqual(store.view.getSegment("draft")?.ids, ["history", "draft"]);
+
+  visible = true;
+  store.updateAssistant(assistant(thought("Plan more"), tool("draft")), true);
+  assert.equal(store.version(), version + 1);
+  assert.deepEqual(store.view.getSegment("draft")?.ids, ["draft"]);
+
+  store.updateAssistant(assistant(thought("Plan more"), tool("draft"), text("Reply"), tool("check")), true);
+  assert.deepEqual(store.view.getSegment("draft")?.ids, ["draft"]);
+  assert.deepEqual(store.view.getSegment("check")?.ids, ["check"]);
+});
+
 test("stream snapshots replace draft order, and settlement folds live thinking breaks", () => {
   const store = newStore();
   const { view } = store;

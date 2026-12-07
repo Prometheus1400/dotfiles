@@ -4,6 +4,7 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { dockActivity } from "../composer-layout/roles.ts";
 import { RAIL_CELLS, renderRail } from "../lib/rail.ts";
 import { inline } from "../lib/text.ts";
+import { startTicker } from "../lib/tui.ts";
 import { formatElapsed } from "./inspector.ts";
 import { decodeOutputChange, isLive, requestOutput, type Process } from "./process-events.ts";
 import type { ProcessView } from "./process-inspector.ts";
@@ -62,16 +63,14 @@ export function mountProcessActivity(
 ): () => void {
   const lastLines = new Map<string, string>();
   let render: (() => void) | undefined;
-  let ticker: ReturnType<typeof setInterval> | undefined;
+  let stopTicker: (() => void) | undefined;
   const sync = () => {
     const processes = view.list();
     const showing = activityRows(processes).length > 0;
-    if (showing && !ticker) {
-      ticker = setInterval(sync, 1000);
-      ticker.unref?.();
-    } else if (!showing && ticker) {
-      clearInterval(ticker);
-      ticker = undefined;
+    if (showing) stopTicker ??= startTicker(1000, sync);
+    else if (stopTicker) {
+      stopTicker();
+      stopTicker = undefined;
     }
     for (const id of lastLines.keys()) if (!processes.some(process => process.id === id)) lastLines.delete(id);
     for (const process of processes) {
@@ -107,7 +106,7 @@ export function mountProcessActivity(
   return () => {
     offList();
     offOutput();
-    clearInterval(ticker);
+    stopTicker?.();
     ctx.ui.setWidget("processes", undefined);
   };
 }

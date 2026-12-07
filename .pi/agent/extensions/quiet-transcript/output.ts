@@ -86,34 +86,36 @@ export const outputBlock = (
   const body = bodyOf(ctx, th, c, rows.body, view);
   const preview = view === "live" && c.status !== "fail" ? ctx.toolPresentations.get(c.name)?.collapsedOutput : undefined;
   const kind = kindOf(c.name);
-  const hideOutput = c.status !== "fail" && ((view === "expanded" && kind !== "bash") || (!!preview && c.status !== "ok"));
+  const searchExcerpt = view === "expanded" && kind === "web_search" && c.status !== "fail";
+  const expandedLimit = c.status === "fail" || searchExcerpt ? 3 : kind === "bash" ? 1 : 0;
+  const hideOutput = view === "expanded" ? expandedLimit === 0 : !!preview && c.status !== "ok";
   const text = preview?.text ? preview.text(c.output) : c.output;
   const output = hideOutput ? "" : stripTerminalSequences(text).trimEnd().replaceAll("\t", "  ");
   const room = Math.max(1, d.width - visibleWidth(d.pad + indent) - 2);
   const lines = output ? wrapTextWithAnsi(output, room) : [];
   const cap =
     kind === "read" && c.status !== "fail" ? rows.read : kind === "bash" || kind === "codemode" ? rows.short : rows.output;
-  const limit = view === "expanded" ? (c.status === "fail" ? 3 : kind === "bash" ? 1 : 0) : cap;
-  const tail = preview ? lines.slice(0, preview.rows) : limit > 0 ? lines.slice(-limit) : [];
-  const hidden = lines.length - tail.length;
+  const limit = view === "expanded" ? expandedLimit : cap;
+  const shown = preview ? lines.slice(0, preview.rows) : searchExcerpt ? lines.slice(0, limit) : limit > 0 ? lines.slice(-limit) : [];
+  const hidden = lines.length - shown.length;
   const hiddenRow = (last: boolean) =>
     fit(d, `${indent}${outputRail(th, last)}${th.fg("dim", preview ? `… ${hidden} more lines` : `… ${hidden} earlier lines`)}`);
   // A blank rail row separates the body from the output.
-  const rest = tail.length || hidden > 0;
+  const rest = shown.length || hidden > 0;
   const bodyRows = [...body, ...(body.length && rest ? [""] : [])].map((l, i, all) =>
     fit(d, `${indent}${outputRail(th, i === all.length - 1 && !rest)}${l}`),
   );
   return [
     // The body draws the call itself, so the header skips its one-line summary.
     ...(kind === "bash" && !body.length
-      ? wrappedCommandHeader(ctx, rows, d, c, indent, tail.length > 0)
+      ? wrappedCommandHeader(ctx, rows, d, c, indent, shown.length > 0)
       : [callHeader(ctx, d, c, indent, !body.length)]),
     ...bodyRows,
     ...(hidden > 0 && !preview && view !== "expanded" ? [hiddenRow(false)] : []),
-    ...tail.map((l, i) =>
+    ...shown.map((l, i) =>
       fit(
         d,
-        `${indent}${outputRail(th, i === tail.length - 1 && !(preview && hidden > 0))}${th.fg(c.status === "fail" ? "error" : "muted", l)}`,
+        `${indent}${outputRail(th, i === shown.length - 1 && !(preview && hidden > 0))}${th.fg(c.status === "fail" ? "error" : "muted", l)}`,
       ),
     ),
     ...(hidden > 0 && preview ? [hiddenRow(true)] : []),

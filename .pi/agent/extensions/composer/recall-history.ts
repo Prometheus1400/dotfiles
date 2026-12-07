@@ -76,14 +76,16 @@ export function createHistory(
   const currentFile = session.getSessionFile();
   const directory = session.getSessionDir();
   const standard = !directory || inDirectory(directory, join(getAgentDir(), "sessions"));
-  const projects = Promise.all([
-    SessionManager.listAll(undefined, signal),
-    standard ? [] : SessionManager.listAll(directory, undefined, signal),
-  ]).then(groups => [...new Map(groups.flat().map(item => [item.path, item])).values()]);
-  const root = pi
-    .exec("git", ["rev-parse", "--show-toplevel"], { cwd: ctx.cwd, signal, timeout: 1000 })
-    .then(result => (result.code === 0 && result.stdout.trim() ? resolve(result.stdout.trim()) : undefined))
-    .catch(() => undefined);
+  const readScope = () => Promise.all([
+    Promise.all([
+      SessionManager.listAll(undefined, signal),
+      standard ? [] : SessionManager.listAll(directory, undefined, signal),
+    ]).then(groups => [...new Map(groups.flat().map(item => [item.path, item])).values()]),
+    pi.exec("git", ["rev-parse", "--show-toplevel"], { cwd: ctx.cwd, signal, timeout: 1000 })
+      .then(result => (result.code === 0 && result.stdout.trim() ? resolve(result.stdout.trim()) : undefined))
+      .catch(() => undefined),
+  ]);
+  let scope: ReturnType<typeof readScope> | undefined;
   const directories = new Map<string, Promise<string>>();
   const canonical = (cwd: string) => {
     const cached = directories.get(cwd);
@@ -96,7 +98,7 @@ export function createHistory(
 
   return {
     async load(target) {
-      const [all, top] = await Promise.all([projects, root]);
+      const [all, top] = await (scope ??= readScope());
       signal.throwIfAborted();
       const candidates = all.filter(({ path, cwd }) => path !== currentFile && cwd);
       const here = await canonical(ctx.cwd);

@@ -1,13 +1,74 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { createEventBus, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import installTimeline from "../../context-timeline/index.ts";
+import { publishFooterSection } from "../api.ts";
 import { gitPhrases, phraseText } from "../git.ts";
+import installFooter from "../index.ts";
 import { sessionRow } from "../layout.ts";
 import { mcpHealth } from "../mcp.ts";
 import { noRouting, recordRouted, routedLabel, routedModelId, startPrompt } from "../routing.ts";
 
 const theme = { fg: (_color: string, text: string) => text } as unknown as ExtensionContext["ui"]["theme"];
+
+test("the footer renders published sections in order below the session row and forwards lifecycle calls", () => {
+  type FooterFactory = NonNullable<Parameters<ExtensionContext["ui"]["setFooter"]>[0]>;
+  const start: Array<(event: { type: "session_start" }, ctx: ExtensionContext) => void> = [];
+  const pi = {
+    events: createEventBus(),
+    on: (event: string, handler: (typeof start)[number]) => {
+      if (event === "session_start") start.push(handler);
+    },
+    getSettings: () => ({ footer: { git: false } }),
+    getThinkingLevel: () => "off",
+    getAllTools: () => [],
+  } as unknown as ExtensionAPI;
+  installFooter(pi);
+  installTimeline(pi);
+  const lifecycle: string[] = [];
+  publishFooterSection(pi, {
+    id: "extra",
+    mount: () => ({
+      render: width => [`extra ${width}`],
+      invalidate: () => lifecycle.push("invalidate"),
+      dispose: () => lifecycle.push("dispose"),
+    }),
+  });
+
+  let component: ReturnType<FooterFactory> | undefined;
+  const ctx = {
+    mode: "tui",
+    hasUI: true,
+    cwd: process.cwd(),
+    getContextUsage: () => ({ tokens: 0, contextWindow: 500_000, percent: 0 }),
+    sessionManager: { getSessionFile: () => undefined, buildContextEntries: () => [] },
+    ui: {
+      setFooter: (factory: FooterFactory) => {
+        component = factory({ requestRender() {} } as Parameters<FooterFactory>[0], theme, {
+          getGitBranch: () => null,
+          getAvailableProviderCount: () => 0,
+          getExtensionStatuses: () => new Map(),
+          onBranchChange: () => () => {},
+        });
+      },
+    },
+  } as unknown as ExtensionContext;
+  start.forEach(handler => handler({ type: "session_start" }, ctx));
+
+  assert.ok(component);
+  try {
+    const rows = component.render(80);
+    assert.match(rows.at(-3) ?? "", /^no model /);
+    assert.equal(rows.at(-2), "extra 80");
+    assert.match(rows.at(-1) ?? "", /^ctx ·+ · 0 \/ 500K · 0 folds$/);
+    assert.equal(visibleWidth(rows.at(-1) ?? ""), 80);
+    component.invalidate();
+  } finally {
+    component.dispose?.();
+  }
+  assert.deepEqual(lifecycle, ["invalidate", "dispose"]);
+});
 
 test("routed label names the latest model and the mix when it is not uniform", () => {
   const names: Record<string, string> = { opus: "Claude Opus 5.5", haiku: "Claude Haiku 5" };

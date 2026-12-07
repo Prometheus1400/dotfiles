@@ -10,6 +10,7 @@ import {
 } from "@earendil-works/pi-tui";
 import { elapsed } from "../lib/format.ts";
 import { inline, multiline } from "../lib/text.ts";
+import { startTicker } from "../lib/tui.ts";
 
 export type InspectorBlock = { label?: string; text: string; tone?: ThemeColor; separate?: boolean };
 /** Live output that renders itself, such as a session transcript, shown above the snapshot's output blocks. */
@@ -209,7 +210,7 @@ export const createInspector = ({
 
 export const openInspector = async (ctx: ExtensionContext, source: InspectorSource) => {
   let off: (() => void) | undefined;
-  let ticker: ReturnType<typeof setInterval> | undefined;
+  let stopTicker: (() => void) | undefined;
   try {
     await ctx.ui.custom<void>((tui, theme, _keys, done) => {
       const inspector = createInspector({
@@ -221,12 +222,11 @@ export const openInspector = async (ctx: ExtensionContext, source: InspectorSour
         back: () => done(undefined),
       });
       off = source.subscribe(inspector.refresh);
-      ticker = setInterval(inspector.tick, 1000);
-      ticker.unref?.();
+      stopTicker = startTicker(1000, inspector.tick);
       return inspector;
     }, inspectorOverlay);
   } finally {
     off?.();
-    clearInterval(ticker);
+    stopTicker?.();
   }
 };

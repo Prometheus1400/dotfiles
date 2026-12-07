@@ -20,6 +20,13 @@ vim.opt.undodir = vim.fn.expand("~/.local/share/nvim/undo")
 -- Enable autoread when files are changed outside of Neovim
 vim.opt.autoread = true
 vim.o.splitright = true
+
+if vim.g.git_review then
+  vim.opt.diffopt:remove("inline:char")
+  vim.opt.diffopt:append("inline:none")
+  vim.opt.fillchars:append({ diff = " " })
+end
+
 -- Needed for Obisidian
 vim.opt.conceallevel = 1
 vim.o.winborder = "rounded"

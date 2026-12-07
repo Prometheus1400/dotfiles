@@ -6,11 +6,16 @@
 git:
   pagers:
     - colorArg: always
-      pager: delta --features=catppuccin-mocha --paging=never --line-numbers --wrap-max-lines=0 --hunk-header-style=line-number --hunk-header-decoration-style=ul
+      # Load just the palette so the global side-by-side setting stays out of this view.
+      pager: >-
+        delta --config "$HOME/.config/delta/catppuccin.gitconfig"
+        --features=catppuccin-mocha --paging=never --line-numbers
+        --keep-plus-minus-markers --hunk-header-style=line-number
+        --hunk-header-decoration-style=none
   autoRefresh: true
   autoFetch: false
   autoDetectExternalChanges: true
-  diffContextSize: 1
+  diffContextSize: 3
 gui:
   screenMode: half
   enlargedSideViewLocation: top
@@ -38,5 +43,5 @@ keybinding:
   universal:
     # Enter focuses the diff instead of opening the staging view.
     # Staging / dir collapse still available via `i`.
-    focusMainView: [<enter>, "0"]
+    focusMainView: <enter>
     goInto: i

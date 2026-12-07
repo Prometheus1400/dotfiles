@@ -9,9 +9,20 @@ return {
   { "echasnovski/mini.bracketed", version = "*", event = "VeryLazy", opts = {} },
   { "echasnovski/mini.comment", version = "*", event = "VeryLazy", opts = {} },
   { "echasnovski/mini.cursorword", version = "*", event = "VeryLazy", opts = {} },
-  { "echasnovski/mini.icons", version = "*", event = "VeryLazy", opts = {} },
+  {
+    "echasnovski/mini.icons",
+    version = "*",
+    event = "VeryLazy",
+    opts = {},
+    config = function(_, opts)
+      local icons = require("mini.icons")
+      icons.setup(opts)
+      icons.mock_nvim_web_devicons()
+    end,
+  },
   {
     "echasnovski/mini.sessions",
+    cond = not vim.g.git_review,
     version = "*",
     priority = 1000,
     opts = {

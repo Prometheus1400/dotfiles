@@ -2,6 +2,7 @@
 
 Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load from `~/.pi/agent/extensions`. Pi auto-discovers every `name.ts` and every `name/index.ts` in this directory.
 
+- **Install dependencies** for all extensions with `npm run setup` in `~/dotfiles/.pi`. Extension packages are npm workspaces with a shared `.pi/package-lock.json`.
 - **Reload** with `/reload` after editing, installing dependencies, or changing settings.
 - **Disable** an extension by deleting (or moving out) its file or directory. Entries in `settings.json` named below can switch some features off without deleting anything. `settings.json` `packages` also lists `composer/index.ts` and `quiet-transcript.ts` by path; Pi loads each path once. Remove those entries too if you delete the files.
 - Cross-extension APIs (Work Dock providers, Quiet Transcript hints, Composer decorators, layout roles, native transcript decorations): [COMPOSITION.md](COMPOSITION.md).
@@ -29,7 +30,7 @@ Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load 
 | [subagents](#subagents)                     | Dock & subagents  | Delegate to subagents; `/subagents` browser; activity widget              |
 | [md-viewer](#md-viewer)                     | Review & files    | `/md` live Markdown widget above the composer                            |
 | [review](#review)                           | Review & files    | Local web dashboard: context usage, code and Markdown review             |
-| [session-files](#session-files)             | Review & files    | `/changed` opens unstaged Git files                                     |
+| [session-files](#session-files)             | Review & files    | `/changed` opens the current worktree in Neovim Diffview                 |
 | [session-prs](#session-prs)                 | Review & files    | `pr` tool, PR status widget, `/prs`                                      |
 | [environment-context](#environment-context) | Context injection | Injects the local date and timezone, and whether it runs in a Rex pane   |
 | [skills-list](#skills-list)                 | Misc              | `/skills` browser                                                        |
@@ -66,7 +67,7 @@ Also renders ACP nudge entries as `▸ acp · nudge · 35% of input budget · T1
 | Collapsed | Headline-led compact or grouped summaries, persistent blocks, and a live pane for minimal calls |
 | Expanded | A header per call, thinking headlines, bounded scripts and diffs, question receipts, and short failure tails; hidden and native levels still apply |
 
-Expanded bash shows up to `previewRows.command` command rows and the last output line (three on failure). Reads, searches, and generic tools show headers only unless they fail. Presentation bodies use `previewRows.body`; codemode lists every nested call beneath its bounded script.
+In minimal mode, Bash and `web_search` show the command or query above up to four output rows. Both stay in the live pane until the next tool, visible thinking, reply, or end of the run. Expanded shows Bash’s last output row and up to `previewRows.command` command rows. Web search shows the first three result rows. Failures show the last three output rows. Reads and generic tools show headers only on success. Presentation bodies use `previewRows.body`; codemode lists every nested call beneath its bounded script.
 
 Leaving Expanded through Pi's own toggle lands on Collapsed.
 
@@ -111,7 +112,7 @@ Set here: `edit`, `write`, and `ask_user_question` `persistent`; `todo` `hidden`
 
 Inline bash blocks wrap the command under their header: up to `previewRows.command` rows and the last `previewRows.short` output rows.
 
-Thinking visibility is independent of Collapsed/Expanded. Pi’s thinking-visibility toggle (`app.thinking.toggle`) and `hideThinkingBlock` setting also control the quiet display: hidden means no live thought, historical headline, thinking icon/count, or folded label. Showing thinking restores its configured `levels.thinking` presentation without opening folded blocks. The toggle changes display only, not reasoning effort or stored content, and uses Pi’s switching toast rather than a footer indicator.
+Thinking visibility is independent of Collapsed/Expanded. Pi’s thinking-visibility toggle (`app.thinking.toggle`) and `hideThinkingBlock` setting also control the quiet display: hidden means no live thought, historical headline, thinking icon/count, or folded label. Showing thinking restores its configured `levels.thinking` presentation without opening folded blocks. The toggle shows a toast and changes display only, not reasoning effort or stored content.
 
 ### codemode-view
 
@@ -119,7 +120,7 @@ Thinking visibility is independent of Collapsed/Expanded. Pi’s thinking-visibi
 
 With an inline level, open Collapsed blocks show the script and nested calls. Successful result text stays hidden unless it leads with an error, such as a caught `TypeError`; that shows its first line and a count of the rest.
 
-- Setup: `npm install` in `codemode-view/` (prettier). Without it, scripts are shown unformatted.
+- Setup: `npm run setup` in `.pi` (prettier). Without it, scripts are shown unformatted.
 - Disable: delete `codemode-view/`; codemode rows revert to header plus output.
 - Uses the `levels.codemode` setting from quiet-transcript (set here: `minimal`).
 - Settings: `settings.json` → `codemodeView`:
@@ -188,7 +189,7 @@ With an inline level, open Collapsed blocks show the script and nested calls. Su
 
 ### toast
 
-`toast.ts` + `toast/api.ts` (helper: `toastChannel`, `showToast`). Bottom-right bordered overlay notices that fade after `holdMs`, up to `maxVisible` stacked, never entering the transcript. Also redirects Pi's `Reloaded …` and `Tool output: …` status notices to toasts.
+`toast.ts` + `toast/api.ts` (helper: `toastChannel`, `showToast`). Bottom-right bordered overlay notices that fade after `holdMs`, up to `maxVisible` stacked, never entering the transcript. Also redirects Pi's `Reloaded …`, `Tool output: …`, and `Thinking blocks: …` status notices to toasts.
 
 - Commands: `/toast [message]` previews one.
 - API: `pi.events.emit("toast:show", "text")` or `showToast(pi.events, { message, title?, key?, tone?, durationMs? })`. `tone` is `info`, `success`, `warning`, or `error`; a toast with the same `key` replaces the one on screen. Use real notifications for errors and anything needing action.
@@ -197,15 +198,15 @@ With an inline level, open Collapsed blocks show the script and nested calls. Su
 
 <!-- settings:toast -->
 
-| Key                  | Default | Set here | What it does                                                                    |
-| -------------------- | ------- | -------- | ------------------------------------------------------------------------------- |
-| `holdMs`             | `4500`  | –        | How long a toast stays before it fades, unless the request sets `durationMs`    |
-| `fadeMs`             | `500`   | –        | How long a toast takes to fade out                                              |
-| `maxVisible`         | `4`     | –        | Most toasts stacked at once; the oldest closes first                            |
-| `maxWidth`           | `44`    | –        | Widest toast, in terminal cells                                                 |
-| `bottomMargin`       | `6`     | –        | Rows between the bottom of the screen and the newest toast                      |
-| `reloadStatus`       | `true`  | –        | Show Pi's `Reloaded …` status notices as toasts instead of transcript lines     |
-| `hideToolViewStatus` | `true`  | –        | Show Pi's `Tool output: …` status notices as toasts instead of transcript lines |
+| Key                  | Default | Set here | What it does                                                                                      |
+| -------------------- | ------- | -------- | ------------------------------------------------------------------------------------------------- |
+| `holdMs`             | `4500`  | –        | How long a toast stays before it fades, unless the request sets `durationMs`                      |
+| `fadeMs`             | `500`   | –        | How long a toast takes to fade out                                                                |
+| `maxVisible`         | `4`     | –        | Most toasts stacked at once; the oldest closes first                                              |
+| `maxWidth`           | `44`    | –        | Widest toast, in terminal cells                                                                   |
+| `bottomMargin`       | `6`     | –        | Rows between the bottom of the screen and the newest toast                                        |
+| `reloadStatus`       | `true`  | –        | Show Pi's `Reloaded …` status notices as toasts instead of transcript lines                       |
+| `hideToolViewStatus` | `true`  | –        | Show Pi's `Tool output: …` and `Thinking blocks: …` notices as toasts instead of transcript lines |
 
 <!-- /settings -->
 
@@ -313,6 +314,7 @@ Context % turns yellow, then red, at the `contextPercent` thresholds. When a rou
 
 | Key                      | Default | Set here | What it does                                                                       |
 | ------------------------ | ------- | -------- | ---------------------------------------------------------------------------------- |
+| `contextPercent.enabled` | `true`  | `false`  | Show context usage as a percentage in the footer                                   |
 | `contextPercent.warning` | `70`    | –        | Context use at which the percentage turns to the warning color                     |
 | `contextPercent.error`   | `90`    | –        | Context use at which the percentage turns to the error color                       |
 | `refreshMs`              | `3000`  | –        | Re-render interval for statuses that change without an event                       |
@@ -456,7 +458,7 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 <!-- /settings -->
 
-- Setup: `npm ci` in `md-viewer/` (`highlight.js`, `marked`, `puppeteer-core`; no `node_modules` is installed here at the moment). Env `PI_MD_CHROME` points to a Chromium binary if auto-detection fails.
+- Setup: `npm run setup` in `.pi` (`highlight.js`, `marked`, `puppeteer-core`). Env `PI_MD_CHROME` points to a Chromium binary if auto-detection fails.
 - Disable: delete `md-viewer/`.
 
 ### review
@@ -481,24 +483,20 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 <!-- /settings -->
 
-- Setup: Pi 1.6.1+, Node 22.19+, Git; `npm ci --omit=dev --prefix ~/.pi/agent/extensions/review`; `gh` authenticated for PR review.
+- Setup: Pi 1.6.1+, Node 22.19+, Git; `npm run setup` in `.pi`; `gh` authenticated for PR review.
 - Disable: delete `review/`. The `pi-dashboard` footer status goes with it.
 
 ### session-files
 
-`/changed` (or Ctrl+V) opens unstaged changes in your editor. When the current directory contains Git checkouts, pick `.` or a direct child checkout, including symlinked worktrees. `.` scopes the review to the current directory, even when the Git root is above it.
-
-The list includes unstaged edits and non-ignored untracked files, but not staged-only changes. Deleted files are reported without opening buffers. Neovim with Snacks.nvim shows a sidebar tree and a `pi changes` quickfix list that jumps to the first unstaged hunk in each file. Use `:PiChanged` or the configured keymap to reopen the tree. Other editors open the files directly. TUI only; the agent must be idle. Pi’s built-in clipboard shortcut is Alt+V.
+`/changed` (or Ctrl+V) opens the current Git worktree in Neovim Diffview. Press `q` to return to Pi. Requires an idle Pi TUI, `nvim` on your PATH, and the `diffview.nvim` plugin. Use Alt+V to paste from the clipboard in Pi.
 
 - Settings: `settings.json` → `changedFiles` (not set here):
 
 <!-- settings:changedFiles -->
 
-| Key           | Default        | Set here | What it does                                             |
-| ------------- | -------------- | -------- | -------------------------------------------------------- |
-| `enabled`     | `true`         | –        | Register `/changed`                                      |
-| `editor`      | `"nvim"`       | –        | Editor when `$PI_CHANGED_EDITOR` and `$EDITOR` are unset |
-| `nvimTreeKey` | `"<leader>tc"` | –        | nvim keymap that reopens the changed-files tree          |
+| Key       | Default | Set here | What it does        |
+| --------- | ------- | -------- | ------------------- |
+| `enabled` | `true`  | –        | Register `/changed` |
 
 <!-- /settings -->
 
@@ -568,7 +566,7 @@ Both add a `<environment_context>` custom message before an agent run (and after
 
 `shell-guard/index.ts` + `policy.ts`. Parses `bash` tool calls, `process` start calls, and user `!`/`!!` shell commands, and asks `Cancel` / `Run once` before: recursive `rm` of broad or sensitive targets (the cwd or an ancestor, `$HOME`, top-level directories, `.git`, `~/Desktop`, `Documents`, `Downloads`, `Library`, `.ssh`, `.pi`, `.config`, and similar, or unresolved variables), `diskutil` erase/partition, `mkfs` or `dd of=` to a disk device, and destructive syntax it can't parse. Looks inside `sudo`/`env`/`command` and `sh -c` strings. With no UI it blocks and says approval is required.
 
-- Setup: `npm install` in `shell-guard/` (`sh-syntax`). Delete `shell-guard/` to disable.
+- Setup: `npm run setup` in `.pi` (`sh-syntax`). Delete `shell-guard/` to disable.
 - Settings: `settings.json` → `shellGuard`:
 
 <!-- settings:shellGuard -->

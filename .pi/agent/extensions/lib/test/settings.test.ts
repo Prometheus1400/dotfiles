@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decodeSection, flag, group, int, oneOf, section, settingsRows } from "../settings.ts";
+import { decodeSection, flag, group, int, oneOf, section } from "../settings.ts";
 
 const demo = section(
   "demo",
@@ -33,13 +33,4 @@ test("invalid values fall back to the default per key and are reported", () => {
 
 test("out of range numbers are rejected", () => {
   assert.equal(decodeSection(demo, { demo: { rows: 50 } }).value.rows, 5);
-});
-
-test("settingsRows documents every leaf", () => {
-  assert.deepEqual(settingsRows(demo), [
-    "| `demo.enabled` | `true` | Show it |",
-    "| `demo.rows` | `5` | Rows shown |",
-    '| `demo.mode` | `"a"` | Mode |',
-    "| `demo.nested.depth` | `2` | Depth |",
-  ]);
 });

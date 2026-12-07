@@ -7,7 +7,8 @@ Inspect context and cache usage, review Git changes or rendered Markdown, and se
 Requires Pi 1.6.1+, Node 22.19+, and Git. Pull request reviews also require a recent `gh` CLI authenticated for the selected repository (`gh auth login`).
 
 ```sh
-npm ci --omit=dev --prefix ~/.pi/agent/extensions/review
+cd ~/dotfiles/.pi
+npm run setup
 ```
 
 Put this directory at `~/.pi/agent/extensions/review` (a symlink works), then restart Pi or run `/reload`. Run `/dashboard` (or `/review`) and click **Open ↗** in the terminal status. It opens Markdown by default; set `review.page` in `settings.json` to `"context"`, `"code"`, or `"markdown"` to open a different page. The page header switches between them. `/dashboard url` prints the same link. If your terminal does not support clickable links, run `/dashboard url` or `/review url` and open the full URL, including its `#` fragment. Keep the URL private: it grants access to the dashboard. An open tab reconnects at the same URL after `/clear` or `/new`; drafts, review messages, and content inspection reset. `/dashboard stop` closes both tabs’ listener and clears the terminal status.
@@ -58,8 +59,9 @@ Set defaults in Pi’s `settings.json`, for example:
 ## Checks
 
 ```sh
+cd ~/dotfiles/.pi
 npm ci
-npm test
+npm test --workspace pi-review
 ```
 
 Tests use local Git repositories and an offline `gh` fixture.

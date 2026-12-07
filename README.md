@@ -4,6 +4,11 @@ Clone this repository in `~/dotfiles` and use Stow for the configuration files.
 
 ## Pi workflow
 
+Install Pi globally, then run `cd ~/dotfiles/.pi && npm run setup`. The extension
+packages are npm workspaces: this installs all their dependencies and links the
+global Pi packages for development. Commit dependency changes with the shared
+`.pi/package-lock.json`; use `npm ci` in `.pi` for a clean install.
+
 Reserve the `todo` tool for complex tasks where tracking dependencies or progress helps. For routine work, including small edits and their verification, just do the work. A turn having several steps is not enough reason to start a task list.
 
 Press **Ctrl+O** (or run `/tool-view`) to toggle tool output between Collapsed

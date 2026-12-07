@@ -1,6 +1,6 @@
 import { extname, join, posix, relative, sep } from "node:path";
 import hljs from "highlight.js/lib/common";
-import { marked, Renderer } from "marked";
+import { marked, Renderer, type TokensList } from "marked";
 import sanitizeHtml from "sanitize-html";
 import { readWorkingBytes, readWorkingFile } from "./files.ts";
 import { git, nulList } from "./git-source.ts";
@@ -84,9 +84,9 @@ export function imagePath(document: string, href: string): string | undefined {
   return path && path !== "." && !path.startsWith("../") && path !== ".." && imageTypes[extname(path).toLowerCase()] ? path : undefined;
 }
 
-async function loadImages(workspace: Workspace, document: string, source: string): Promise<Map<string, string>> {
+async function loadImages(workspace: Workspace, document: string, tokens: TokensList): Promise<Map<string, string>> {
   const hrefs = new Set<string>();
-  marked.walkTokens(marked.lexer(source, markdownOptions), token => {
+  marked.walkTokens(tokens, token => {
     if (token.type === "image") hrefs.add(token.href);
   });
   const images = new Map<string, string>();
@@ -160,8 +160,11 @@ const sanitize = (html: string) =>
           frame.tag === "img" && !/^data:image\//.test(frame.attribs.src ?? ""),
   });
 
-export function renderBlocks(source: string, images: ImageSources = new Map()): Block[] {
-  const tokens = marked.lexer(source, markdownOptions);
+export function renderBlocks(
+  source: string,
+  images: ImageSources = new Map(),
+  tokens = marked.lexer(source, markdownOptions),
+): Block[] {
   const options = { ...markdownOptions, renderer: markdownRenderer(images) };
   const blocks: Block[] = [];
   let offset = 0,
@@ -189,6 +192,7 @@ export function renderBlocks(source: string, images: ImageSources = new Map()): 
 export async function readDocument(workspace: Workspace, path: string, signal: AbortSignal) {
   if (!(await isDocument(workspace, path, signal))) throw new Error("This document isn’t available in the selected worktree.");
   const source = (await readWorkingFile(workspace.root, path, 384 * 1024)).replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
-  const images = await loadImages(workspace, path, source);
-  return { source, images };
+  const tokens = marked.lexer(source, markdownOptions);
+  const images = await loadImages(workspace, path, tokens);
+  return { source, images, tokens };
 }
