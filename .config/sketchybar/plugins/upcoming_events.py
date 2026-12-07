@@ -6,6 +6,9 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime
 
+class CalendarError(Exception):
+    """icalbuddy could not read the calendar (e.g. missing Calendar permission)"""
+
 @dataclass
 class Event:
     calendar: str
@@ -44,7 +47,9 @@ def get_todays_events(calendars: list[str]) -> list[Event]:
             "-ss", separator, "eventsToday"]
     current_date = datetime.now().date()
     try:
-        process = subprocess.run(args, text=True, capture_output=True, check=True)
+        process = subprocess.run(args, text=True, capture_output=True)
+        if process.returncode != 0 or process.stderr.strip():
+            raise CalendarError(process.stderr.strip() or f"icalbuddy exited {process.returncode}")
         events_for_all_calendars = process.stdout.strip().split("\n\n")
         events_for_desired_calendars = [event for event in events_for_all_calendars if re.search(pattern, event)]
         final_events = []
@@ -62,9 +67,8 @@ def get_todays_events(calendars: list[str]) -> list[Event]:
                 except:
                     pass
         return final_events
-    except subprocess.CalledProcessError as e:
-        print(f"Error fetching events: {e.stderr}", file=sys.stderr)
-        return []
+    except OSError as e:
+        raise CalendarError(str(e)) from e
 
 def filter_inactive_events(events: list[Event]) -> list[Event]:
     """Filters inactive events meaning events that have started and ended before now
@@ -80,7 +84,12 @@ def main():
         exit(1)
 
     calendars = sys.argv[1:]
-    all_events = get_todays_events(calendars)
+    try:
+        all_events = get_todays_events(calendars)
+    except CalendarError as e:
+        print("Calendar error")
+        print(e, file=sys.stderr)
+        exit(0)
     active_events = filter_inactive_events(all_events)
     sorted_active_events = sorted(active_events, key=lambda event: event.start_time)
     if not sorted_active_events:
