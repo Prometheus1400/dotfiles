@@ -74,7 +74,7 @@ export const createToolRows = (options: {
   let running = false;
   let requestRender: () => void = () => {};
   let keyText: KeybindingHints["keyText"] = () => "";
-  const toolView = (expanded: boolean): ToolView => expanded ? "expanded" : "collapsed";
+  const toolView = (expanded: boolean): ToolView => (expanded ? "expanded" : "collapsed");
   const liveThinking = () => options.inlineThinking() && running;
 
   // A row draws the same lines until the store changes, unless a call it shows is still running (its time ticks).

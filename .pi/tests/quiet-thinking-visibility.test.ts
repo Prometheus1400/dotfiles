@@ -10,10 +10,21 @@ import { mountInlineThinking } from "../agent/extensions/quiet-transcript/thinki
 type AssistantMessage = Parameters<AssistantMessageComponent["updateContent"]>[0];
 const th = { fg: (_role: string, text: string) => text, bold: (text: string) => text, italic: (text: string) => text } as Theme;
 const response = (content: AssistantMessage["content"]): AssistantMessage => ({
-  role: "assistant", api: "anthropic-messages", provider: "anthropic", model: "test", content,
-  timestamp: 1, stopReason: "stop",
-  usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+  role: "assistant",
+  api: "anthropic-messages",
+  provider: "anthropic",
+  model: "test",
+  content,
+  timestamp: 1,
+  stopReason: "stop",
+  usage: {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 0,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  },
 });
 const thought = { type: "thinking", thinking: "**THOUGHT-HEADLINE**\nTHOUGHT-DETAIL" } as const;
 const reply = { type: "text", text: "REPLY" } as const;
@@ -25,7 +36,15 @@ for (const level of ["minimal", "inline", "inline-until-done", "persistent", "hi
     let hidden = false;
     const config = readConfig({ levels: { thinking: level } });
     const originalSetter = AssistantMessageComponent.prototype.setHideThinkingBlock;
-    const mount = mountInlineThinking(level, name => toolLevel(config, name), () => th, (_message, expanded) => expanded, () => false, 4, () => !hidden);
+    const mount = mountInlineThinking(
+      level,
+      name => toolLevel(config, name),
+      () => th,
+      (_message, expanded) => expanded,
+      () => false,
+      4,
+      () => !hidden,
+    );
     t.after(() => {
       mount.dispose();
       assert.equal(AssistantMessageComponent.prototype.setHideThinkingBlock, originalSetter);
@@ -42,7 +61,15 @@ for (const level of ["minimal", "inline", "inline-until-done", "persistent", "hi
 
     const notifications: string[] = [];
     const chat = Object.assign(Object.create(InteractiveMode.prototype), {
-      runtimeHost: { session: { settingsManager: { setHideThinkingBlock(value: boolean) { hidden = value; } } } },
+      runtimeHost: {
+        session: {
+          settingsManager: {
+            setHideThinkingBlock(value: boolean) {
+              hidden = value;
+            },
+          },
+        },
+      },
       hideThinkingBlock: hidden,
       chatContainer: new Container(),
       ui: { requestRender() {} },
@@ -78,7 +105,15 @@ test("minimal headlines captured while hidden return when thinking becomes visib
   initTheme("dark", false);
   let visible = false;
   const config = readConfig({ levels: { thinking: "minimal" } });
-  const mount = mountInlineThinking("minimal", name => toolLevel(config, name), () => th, () => false, () => false, 4, () => visible);
+  const mount = mountInlineThinking(
+    "minimal",
+    name => toolLevel(config, name),
+    () => th,
+    () => false,
+    () => false,
+    4,
+    () => visible,
+  );
   t.after(() => mount.dispose());
   const component = new AssistantMessageComponent(response([thought]), true, getMarkdownTheme(), "");
   assert.deepEqual(plain(component), []);
@@ -92,7 +127,13 @@ test("thinking visibility hides live thoughts but leaves tool previews, stats an
   let visible = true;
   const config = readConfig({ levels: { thinking: "minimal" } });
   const store = createCallStore(name => toolLevel(config, name));
-  const renderer = createCallRenderer(config, store.view, new Map(), () => 0, () => visible);
+  const renderer = createCallRenderer(
+    config,
+    store.view,
+    new Map(),
+    () => 0,
+    () => visible,
+  );
   assert.match(renderer.drawLiveRows(th, [], thought.thinking, 80).join("\n"), /THOUGHT-HEADLINE/);
   visible = false;
   assert.deepEqual(renderer.drawLiveRows(th, [], thought.thinking, 80), []);
@@ -100,8 +141,19 @@ test("thinking visibility hides live thoughts but leaves tool previews, stats an
   const message = response([thought, { type: "toolCall", id: "shell", name: "bash", arguments: { command: "check-all" } }]);
   store.startRun();
   store.finishAssistant(message, false);
-  store.observeRender("bash", { toolCallId: "shell", args: { command: "check-all" }, cwd: "/project", executionStarted: true, isPartial: true, isError: false, durationMs: undefined },
-    { content: [{ type: "text", text: "TOOL-PREVIEW" }], details: undefined });
+  store.observeRender(
+    "bash",
+    {
+      toolCallId: "shell",
+      args: { command: "check-all" },
+      cwd: "/project",
+      executionStarted: true,
+      isPartial: true,
+      isError: false,
+      durationMs: undefined,
+    },
+    { content: [{ type: "text", text: "TOOL-PREVIEW" }], details: undefined },
+  );
   const active = store.activeMinimalCalls();
   const stats = { elapsedMs: 1000, tokens: 23, estimated: false };
   const segment = store.view.getSegment("shell");

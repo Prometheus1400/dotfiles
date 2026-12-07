@@ -58,13 +58,18 @@ const mountMinimalThinking = (
   const render = proto.render;
   const states = new WeakMap<AssistantMessageComponent, { label: string; pad: number }>();
   const update: typeof updateContent = function (this: AssistantMessageComponent, message, streaming) {
-    const thought = message.content.filter(b => b.type === "thinking").map(b => b.thinking).join("\n\n");
+    const thought = message.content
+      .filter(b => b.type === "thinking")
+      .map(b => b.thinking)
+      .join("\n\n");
     const first = thinkingFoldTarget(message.content);
     const folded = foldsThinkingWith(levelOf, first?.name);
     const previous = states.get(this);
     states.set(this, {
-      label: folded || (streaming === true && !message.content.some(b => b.type === "text" && b.text.trim()))
-        ? "" : headline(thought) || previous?.label || "",
+      label:
+        folded || (streaming === true && !message.content.some(b => b.type === "text" && b.text.trim()))
+          ? ""
+          : headline(thought) || previous?.label || "",
       pad: (this as unknown as { outputPad?: number }).outputPad ?? 1,
     });
     updateContent.call(this, { ...message, content: message.content.filter(b => b.type !== "thinking") }, streaming);

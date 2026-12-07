@@ -15,8 +15,13 @@ const message = (...content: unknown[]) => ({ role: "assistant", content });
 const thought = (thinking: string) => ({ type: "thinking", thinking });
 const result = (text: string) => ({ content: [{ type: "text", text }], details: undefined });
 const observation = (toolCallId: string) => ({
-  toolCallId, args: { path: `${toolCallId}.txt` }, cwd: "/project", executionStarted: true,
-  isPartial: false, isError: false, durationMs: 100,
+  toolCallId,
+  args: { path: `${toolCallId}.txt` },
+  cwd: "/project",
+  executionStarted: true,
+  isPartial: false,
+  isError: false,
+  durationMs: 100,
 });
 const setup = () => {
   const config = readConfig({ levels: { thinking: "minimal", audit: "persistent" } });
@@ -64,7 +69,11 @@ test("back-to-back calls share one row across assistant messages", () => {
 test("hidden thinking does not split segments, and showing it regroups them", () => {
   let visible = false;
   const config = readConfig({ levels: { thinking: "minimal" } });
-  const store = createCallStore(name => toolLevel(config, name), Date.now, () => visible);
+  const store = createCallStore(
+    name => toolLevel(config, name),
+    Date.now,
+    () => visible,
+  );
   store.restoreBranch([
     { type: "message", message: message(thought("**First**"), tool("a")) },
     { type: "message", message: message(thought("**Second**"), tool("b")) },
@@ -84,16 +93,21 @@ test("segment rows stack only directly under another drawn segment row", () => {
     { type: "message", message: message(thought("Four"), tool("e", "quiet")) },
     { type: "message", message: message(thought("Five"), tool("f")) },
   ]);
-  assert.deepEqual(["a", "b", "d", "e", "f"].map(id => store.view.getSegment(id)?.tight), [false, false, false, true, true]);
+  assert.deepEqual(
+    ["a", "b", "d", "e", "f"].map(id => store.view.getSegment(id)?.tight),
+    [false, false, false, true, true],
+  );
 });
 
 test("Collapsed keeps top-level and nested failure counts without output details", () => {
   for (const collapsedView of ["compact", "grouped", "auto"]) {
     const config = readConfig({ collapsedView });
     const store = createCallStore(name => toolLevel(config, name));
-    const renderer = createCallRenderer(config, store.view, new Map([
-      ["codemode", { nested: () => [{ name: "read", failed: true, error: "NESTED-FAILURE" }] }],
-    ]));
+    const renderer = createCallRenderer(
+      config,
+      store.view,
+      new Map([["codemode", { nested: () => [{ name: "read", failed: true, error: "NESTED-FAILURE" }] }]]),
+    );
     store.restoreBranch([{ type: "message", message: message(tool("shell", "bash"), tool("code", "codemode")) }]);
     store.observeRender("bash", { ...observation("shell"), isError: true }, result("TOP-LEVEL-FAILURE\n}"));
     store.observeRender("codemode", observation("code"), result("script succeeded"));
@@ -132,7 +146,11 @@ test("minimal partial output stays in the bounded live pane and never enters his
   const { store, renderer, draw } = setup();
   store.startRun();
   store.finishAssistant(message(tool("shell", "bash")), false);
-  store.observeRender("bash", { ...observation("shell"), isPartial: true }, result(Array.from({ length: 8 }, (_, i) => `live-${i}`).join("\n")));
+  store.observeRender(
+    "bash",
+    { ...observation("shell"), isPartial: true },
+    result(Array.from({ length: 8 }, (_, i) => `live-${i}`).join("\n")),
+  );
   assert.deepEqual(draw("shell"), []);
   const live = renderer.drawLiveRows(th, store.activeMinimalCalls(), "", 30);
   assert.equal(live.length, 4);
@@ -163,12 +181,12 @@ test("bash preview keeps the last wrapped rows with wide text, tabs, and empty l
   const { store, renderer } = setup();
   store.startRun();
   store.finishAssistant(message(tool("shell", "bash")), false);
-  store.observeRender("bash", { ...observation("shell"), isPartial: true }, result(
-    "discard\nkeep\n\n\x1b[31m12345678漢字\x1b[0m\nx\ty\n\n",
-  ));
-  assert.deepEqual(renderer.drawLiveRows(th, store.activeMinimalCalls(), "", 10), [
-    "│ keep", "│ 12345678", "│ 漢字", "╰ x  y",
-  ]);
+  store.observeRender(
+    "bash",
+    { ...observation("shell"), isPartial: true },
+    result("discard\nkeep\n\n\x1b[31m12345678漢字\x1b[0m\nx\ty\n\n"),
+  );
+  assert.deepEqual(renderer.drawLiveRows(th, store.activeMinimalCalls(), "", 10), ["│ keep", "│ 12345678", "│ 漢字", "╰ x  y"]);
 });
 
 test("a hidden call can host later visible calls without exposing itself", () => {
@@ -192,10 +210,14 @@ test("Expanded keeps the question and answer while Collapsed keeps the receipt",
   const store = createCallStore(name => toolLevel(config, name));
   const renderer = createCallRenderer(config, store.view, new Map());
   store.restoreBranch([{ type: "message", message: message(tool("ask", "ask_user_question")) }]);
-  store.observeRender("ask_user_question", {
-    ...observation("ask"),
-    args: { questions: [{ header: "View", question: "Which transcript view should be used?" }] },
-  }, { ...result("answered"), details: { answers: [{ questionIndex: 0, selected: ["Collapsed"] }] } });
+  store.observeRender(
+    "ask_user_question",
+    {
+      ...observation("ask"),
+      args: { questions: [{ header: "View", question: "Which transcript view should be used?" }] },
+    },
+    { ...result("answered"), details: { answers: [{ questionIndex: 0, selected: ["Collapsed"] }] } },
+  );
   const collapsed = renderer.drawCall("ask", d, "collapsed").join("\n");
   assert.match(collapsed, /Collapsed/);
   assert.doesNotMatch(collapsed, /Which transcript view/);
@@ -213,9 +235,7 @@ test("read output is not copied into the live pane", () => {
 test("Expanded bounds bash output and generic presentation bodies", () => {
   const config = readConfig({ previewRows: { body: 2 } });
   const store = createCallStore(name => toolLevel(config, name));
-  const renderer = createCallRenderer(config, store.view, new Map([
-    ["example", { body: () => ["body-1", "body-2", "body-3"] }],
-  ]));
+  const renderer = createCallRenderer(config, store.view, new Map([["example", { body: () => ["body-1", "body-2", "body-3"] }]]));
   store.restoreBranch([{ type: "message", message: message(tool("shell", "bash"), tool("body", "example")) }]);
   const lines = Array.from({ length: 8 }, (_, i) => `output-${i}`);
   store.observeRender("bash", { ...observation("shell"), args: { command: "echo output" } }, result(lines.join("\n")));
@@ -236,12 +256,22 @@ test("the working widget owns transient rows and clears without requesting a ful
   const widths: number[] = [];
   let detail: string[] = [];
   const working = createWorkingIndicator({
-    drawWorkingRow: (_theme, _stats, _active, width) => { widths.push(width); return "working"; },
-    activeCalls: () => [], completedPreview: () => undefined, drawLiveRows: () => detail,
-    showsThinking: () => true, hasActiveCalls: () => false, requestRender: () => assert.fail("no active call"),
+    drawWorkingRow: (_theme, _stats, _active, width) => {
+      widths.push(width);
+      return "working";
+    },
+    activeCalls: () => [],
+    completedPreview: () => undefined,
+    drawLiveRows: () => detail,
+    showsThinking: () => true,
+    hasActiveCalls: () => false,
+    requestRender: () => assert.fail("no active call"),
   });
   working.bind({
-    theme: th, setWorkingVisible: visible => { visibility.push(visible); },
+    theme: th,
+    setWorkingVisible: visible => {
+      visibility.push(visible);
+    },
     setWidget: (key, content) => {
       if (content === undefined) widgets.delete(key);
       else {
@@ -255,11 +285,17 @@ test("the working widget owns transient rows and clears without requesting a ful
   });
   try {
     working.startRun();
-    assert.deepEqual([...widgets.values()].flatMap(component => component.render(100)), ["working"]);
+    assert.deepEqual(
+      [...widgets.values()].flatMap(component => component.render(100)),
+      ["working"],
+    );
     detail = ["╰ detail"];
     working.tick();
     for (const width of [14, 100]) {
-      assert.deepEqual([...widgets.values()].flatMap(component => component.render(width)), ["working", "╰ detail"]);
+      assert.deepEqual(
+        [...widgets.values()].flatMap(component => component.render(width)),
+        ["working", "╰ detail"],
+      );
       assert.equal(widths.at(-1), width);
     }
     assert.ok([...widgets.values()].flatMap(component => component.render(3)).every(line => visibleWidth(line) <= 3));
@@ -271,15 +307,28 @@ test("the working widget owns transient rows and clears without requesting a ful
   assert.deepEqual(visibility, [false, true]);
 });
 
-
 test("the real main-screen renderer keeps scrollback across 30 minimal calls and pane removal", () => {
   const writes: string[] = [];
   const noop = () => {};
   const terminal: Terminal = {
-    columns: 100, rows: 24, kittyProtocolActive: false,
-    start: noop, stop: noop, drainInput: async () => {}, write: data => { writes.push(data); },
-    moveBy: noop, hideCursor: noop, showCursor: noop, clearLine: noop,
-    clearFromCursor: noop, clearScreen: noop, setTitle: noop, setProgress: noop, setProgramStatus: noop,
+    columns: 100,
+    rows: 24,
+    kittyProtocolActive: false,
+    start: noop,
+    stop: noop,
+    drainInput: async () => {},
+    write: data => {
+      writes.push(data);
+    },
+    moveBy: noop,
+    hideCursor: noop,
+    showCursor: noop,
+    clearLine: noop,
+    clearFromCursor: noop,
+    clearScreen: noop,
+    setTitle: noop,
+    setProgress: noop,
+    setProgramStatus: noop,
   };
   const tui = new TuiMainScreen(terminal);
   const { store, renderer, draw } = setup();

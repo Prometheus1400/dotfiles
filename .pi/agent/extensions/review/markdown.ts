@@ -160,11 +160,7 @@ const sanitize = (html: string) =>
           frame.tag === "img" && !/^data:image\//.test(frame.attribs.src ?? ""),
   });
 
-export function renderBlocks(
-  source: string,
-  images: ImageSources = new Map(),
-  tokens = marked.lexer(source, markdownOptions),
-): Block[] {
+export function renderBlocks(source: string, images: ImageSources = new Map(), tokens = marked.lexer(source, markdownOptions)): Block[] {
   const options = { ...markdownOptions, renderer: markdownRenderer(images) };
   const blocks: Block[] = [];
   let offset = 0,

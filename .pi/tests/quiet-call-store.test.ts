@@ -120,7 +120,11 @@ test("thinking right after a grouped call folds back into that call", () => {
 
 test("stream updates regroup on thinking visibility and boundary changes, not text growth", () => {
   let visible = false;
-  const store = createCallStore(() => "minimal", Date.now, () => visible);
+  const store = createCallStore(
+    () => "minimal",
+    Date.now,
+    () => visible,
+  );
   store.restoreBranch([message(assistant(tool("history")))]);
   store.startRun();
   store.startMessage(assistant(thought("Plan"), tool("draft")), true);

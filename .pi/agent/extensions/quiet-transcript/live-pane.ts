@@ -21,13 +21,7 @@ const textTail = (th: Theme, call: Call, width: number, count: number): string[]
 };
 
 /** Transient detail belongs next to the composer, not in the transcript being read back. */
-export const livePaneRows = (
-  ctx: SummaryContext,
-  th: Theme,
-  active: readonly Call[],
-  thought: string,
-  width: number,
-): string[] => {
+export const livePaneRows = (ctx: SummaryContext, th: Theme, active: readonly Call[], thought: string, width: number): string[] => {
   const thinking = ctx.thinkingVisible() ? thought : "";
   const room = Math.max(1, width - 2);
   const call = active[0];
@@ -38,7 +32,9 @@ export const livePaneRows = (
     const kind = kindOf(call.name);
     lines = nested.length
       ? nested.map(c => th.fg(c.failed ? "error" : "muted", `${c.failed ? "✗" : "·"} ${c.name}`))
-      : kind === "bash" || kind === "web_search" ? textTail(th, call, room, cap) : [];
+      : kind === "bash" || kind === "web_search"
+        ? textTail(th, call, room, cap)
+        : [];
   } else if (thinking) {
     const title = headline(thinking);
     const text = stripTerminalSequences(thinking).trim();
@@ -47,10 +43,10 @@ export const livePaneRows = (
     const repeatsTitle = first.replace(/\*\*/g, "").replace(/\s+/g, " ").trim() === title;
     const useTitle = !!title && (!repeatsTitle || visibleWidth(title) <= room || /^\*\*[^*]+\*\*$/.test(first.trim()));
     const body = repeatsTitle && useTitle ? text.slice(first.length).trimStart() : text;
-    const tail = body ? body.split("\n")
-      .flatMap(line => wrapTextWithAnsi(th.italic(th.fg("thinkingText", line.replaceAll("\t", "  "))), room)) : [];
+    const tail = body
+      ? body.split("\n").flatMap(line => wrapTextWithAnsi(th.italic(th.fg("thinkingText", line.replaceAll("\t", "  "))), room))
+      : [];
     lines = [...(useTitle ? [th.fg("thinkingMedium", title)] : []), ...tail.slice(-3)];
   }
-  return (cap > 0 ? lines.slice(-cap) : []).map((line, i, all) =>
-    outputRail(th, i === all.length - 1) + truncateToWidth(line, room, "…"));
+  return (cap > 0 ? lines.slice(-cap) : []).map((line, i, all) => outputRail(th, i === all.length - 1) + truncateToWidth(line, room, "…"));
 };

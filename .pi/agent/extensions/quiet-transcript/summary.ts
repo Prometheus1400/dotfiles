@@ -202,15 +202,19 @@ export const nestedCalls = (ctx: SummaryContext, c: Call) => {
 
 const nestedLabel = (ctx: SummaryContext, calls: readonly Call[]): string => {
   const counts = new Map<string, number>();
-  for (const c of calls) for (const nested of nestedCalls(ctx, c)) {
-    const name = cleanNotificationField(nested.name);
-    if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
-  }
+  for (const c of calls)
+    for (const nested of nestedCalls(ctx, c)) {
+      const name = cleanNotificationField(nested.name);
+      if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
   const kinds = [...counts];
-  return kinds.length ? " → " + [
-    ...kinds.slice(0, 3).map(([name, count]) => name + (count > 1 ? ` ${count}` : "")),
-    ...(kinds.length > 3 ? [`+${kinds.length - 3}`] : []),
-  ].join(", ") : "";
+  return kinds.length
+    ? " → " +
+        [
+          ...kinds.slice(0, 3).map(([name, count]) => name + (count > 1 ? ` ${count}` : "")),
+          ...(kinds.length > 3 ? [`+${kinds.length - 3}`] : []),
+        ].join(", ")
+    : "";
 };
 
 const toolChips = (ctx: SummaryContext, th: Draw["th"], group: readonly Call[]): string[] => {
@@ -228,8 +232,17 @@ const toolChips = (ctx: SummaryContext, th: Draw["th"], group: readonly Call[]):
     const [icon] = callStyle(ctx, call);
     const skill = k === "skill" && n === 1 ? skillName(ctx, call) : undefined;
     const label = toolLabel(ctx, call, skill ? `skill: ${skill}` : k === "ask_user_question" ? "ask" : k);
-    return summaryTitle(th, icon, label) + (n > 1 ? summaryCount(th, n) : "") +
-      th.fg("dim", nestedLabel(ctx, group.filter(c => groupKey(ctx, c) === groupKey(ctx, call))));
+    return (
+      summaryTitle(th, icon, label) +
+      (n > 1 ? summaryCount(th, n) : "") +
+      th.fg(
+        "dim",
+        nestedLabel(
+          ctx,
+          group.filter(c => groupKey(ctx, c) === groupKey(ctx, call)),
+        ),
+      )
+    );
   });
 };
 
@@ -282,8 +295,11 @@ const thoughtChip = (ctx: SummaryContext, th: Draw["th"], group: readonly Call[]
   if (!ctx.thinkingVisible()) return undefined;
   const title = segmentThought(ctx, group);
   const count = thoughtCount(ctx.transcript, group);
-  return title ? `${summaryTitle(th, THINK_ICON)} ${th.italic(th.fg("muted", title))}` :
-    count ? summaryTitle(th, THINK_ICON) + summaryCount(th, count) : undefined;
+  return title
+    ? `${summaryTitle(th, THINK_ICON)} ${th.italic(th.fg("muted", title))}`
+    : count
+      ? summaryTitle(th, THINK_ICON) + summaryCount(th, count)
+      : undefined;
 };
 
 const summaryLine = (ctx: SummaryContext, d: Draw, entries: readonly Call[]): string => {
@@ -350,8 +366,10 @@ const groupedSummary = (ctx: SummaryContext, d: Draw, group: readonly Call[]): s
     const failures = calls.filter(c => c.status === "fail").length;
     const nestedFails = calls.flatMap(c => nestedCalls(ctx, c)).filter(c => c.failed).length;
     const tally = singleSkill ? "" : summaryCount(th, calls.length);
-    const failure = [failures ? `${failures} failed` : "", nestedFails ? `${nestedFails} nested failed` : ""].filter(Boolean)
-      .map(label => sep(th) + th.fg("error", label)).join("");
+    const failure = [failures ? `${failures} failed` : "", nestedFails ? `${nestedFails} nested failed` : ""]
+      .filter(Boolean)
+      .map(label => sep(th) + th.fg("error", label))
+      .join("");
     const lead = index === 0 && !thought ? th.fg("accent", "▸ ") : "  ";
     const fixedWidth = visibleWidth(d.pad + lead + tally + failure);
     const titleWidth = visibleWidth(title);
@@ -377,7 +395,8 @@ const groupedSummary = (ctx: SummaryContext, d: Draw, group: readonly Call[]): s
 export const collapsedSummary = (ctx: SummaryContext, d: Draw, group: readonly Call[]): string[] => {
   const compact = summaryLine(ctx, d, group);
   const key = `${group[0]?.id}:${d.width}`;
-  const grouped = useGroupedView(ctx.config.collapsedView, visibleWidth(d.pad + compact), d.width) ||
+  const grouped =
+    useGroupedView(ctx.config.collapsedView, visibleWidth(d.pad + compact), d.width) ||
     (ctx.config.collapsedView === "auto" && ctx.grouped?.has(key));
   if (grouped) ctx.grouped?.add(key);
   return grouped ? groupedSummary(ctx, d, group) : [fit(d, compact)];

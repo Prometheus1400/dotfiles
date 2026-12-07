@@ -28,9 +28,7 @@ export type CallView = {
   // Whether the call is among the `count` most recent inline-until-done calls.
   readonly isRecent: (id: string, count: number) => boolean;
   /** `tight`: the segment directly follows another drawn segment, with only a thought between them. */
-  readonly getSegment: (
-    id: string,
-  ) => { readonly ids: readonly string[]; readonly live: boolean; readonly tight: boolean } | undefined;
+  readonly getSegment: (id: string) => { readonly ids: readonly string[]; readonly live: boolean; readonly tight: boolean } | undefined;
 };
 
 type RenderObservation = {
@@ -54,10 +52,7 @@ const textOf = (content: unknown): string =>
 type MessageLike = { role?: string; content?: unknown; timestamp?: number };
 type BranchEntry = { type: string; message?: MessageLike };
 type Block = { type?: string; text?: string; thinking?: string; id?: string; name?: string };
-type Item =
-  | { readonly t: "break" }
-  | { readonly t: "thought" }
-  | { readonly t: "call"; readonly id: string; readonly name: string };
+type Item = { readonly t: "break" } | { readonly t: "thought" } | { readonly t: "call"; readonly id: string; readonly name: string };
 type Segment = { readonly ids: readonly string[]; readonly index: number; readonly tight: boolean };
 
 const BREAK: Item = { t: "break" };
@@ -115,8 +110,11 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
   const clearPreviewOnAssistantOutput = (message: MessageLike): void => {
     if (!lastCompletedMinimalCall || !Array.isArray(message.content)) return;
     const showThinking = levelOf("thinking") !== "hidden" && thinkingVisible();
-    if ((message.content as Block[]).some(b =>
-      b.type === "text" && b.text?.trim() || showThinking && b.type === "thinking" && b.thinking?.trim())) {
+    if (
+      (message.content as Block[]).some(
+        b => (b.type === "text" && b.text?.trim()) || (showThinking && b.type === "thinking" && b.thinking?.trim()),
+      )
+    ) {
       lastCompletedMinimalCall = undefined;
     }
   };
@@ -365,7 +363,8 @@ export const createCallStore = (levelOf: (name: string) => Level, now = Date.now
           const before = previous[i];
           return item === before || (item.t === "call" && before?.t === "call" && item.id === before.id && item.name === before.name);
         })
-      ) return;
+      )
+        return;
       if (rebuild()) version++;
     },
     finishAssistant(message: MessageLike, liveThinking: boolean) {

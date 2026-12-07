@@ -6,13 +6,7 @@ import { type Draw, drawInlineThinking, fit, highlight, type Layout, outputRail,
 import { diffStats } from "./diff-blocks.ts";
 import { livePaneRows } from "./live-pane.ts";
 import { standaloneBlock, thoughtRow } from "./output.ts";
-import {
-  collapsedSummary,
-  drawWorkingRow,
-  showsLiveBlock,
-  splitGroups,
-  type SummaryContext,
-} from "./summary.ts";
+import { collapsedSummary, drawWorkingRow, showsLiveBlock, splitGroups, type SummaryContext } from "./summary.ts";
 
 export { drawInlineThinking };
 
@@ -48,16 +42,19 @@ export const createCallRenderer = (
   const levelOf = (name: string) => toolLevel(config, name);
   const liveBlock = (c: Call): boolean => showsLiveBlock(config, transcript, c);
 
-  const expandedGroup = (d: Draw, group: readonly Call[]): string[] => spaceBlocks(group.flatMap(c => {
-    if (levelOf(c.name) === "hidden" || levelOf(c.name) === "native") return [];
-    const before = thinkingVisible() ? transcript.getThought(c.id) : undefined;
-    const after = thinkingVisible() ? transcript.getThoughtAfter(c.id) : undefined;
-    return [
-      before ? [thoughtRow(ctx, d, before, "")] : [],
-      standaloneBlock(ctx, rows, d, c, true),
-      after ? [thoughtRow(ctx, d, after, "")] : [],
-    ];
-  }));
+  const expandedGroup = (d: Draw, group: readonly Call[]): string[] =>
+    spaceBlocks(
+      group.flatMap(c => {
+        if (levelOf(c.name) === "hidden" || levelOf(c.name) === "native") return [];
+        const before = thinkingVisible() ? transcript.getThought(c.id) : undefined;
+        const after = thinkingVisible() ? transcript.getThoughtAfter(c.id) : undefined;
+        return [
+          before ? [thoughtRow(ctx, d, before, "")] : [],
+          standaloneBlock(ctx, rows, d, c, true),
+          after ? [thoughtRow(ctx, d, after, "")] : [],
+        ];
+      }),
+    );
 
   // Only completed calls enter the compact history; live detail belongs in the pane.
   const runLines = (d: Draw, run: readonly Call[], view: ToolView): string[] => {
@@ -77,7 +74,7 @@ export const createCallRenderer = (
     if (stable && transcript.canPublish?.(id) === false) return [];
     const standalone = () => standaloneBlock(ctx, rows, d, self, expanded);
     if (level === "persistent") {
-      const thought = (text: string | undefined): string[] => thinkingVisible() && text ? [thoughtRow(ctx, d, text, "")] : [];
+      const thought = (text: string | undefined): string[] => (thinkingVisible() && text ? [thoughtRow(ctx, d, text, "")] : []);
       return spaceBlocks([thought(transcript.getThought(id)), standalone(), thought(transcript.getThoughtAfter(id))]);
     }
     const seg = transcript.getSegment(id);
@@ -101,7 +98,8 @@ export const createCallRenderer = (
 
   return {
     drawCall,
-    drawLiveRows: (th: Draw["th"], active: readonly Call[], thinking: string, width: number) => livePaneRows(ctx, th, active, thinking, width),
+    drawLiveRows: (th: Draw["th"], active: readonly Call[], thinking: string, width: number) =>
+      livePaneRows(ctx, th, active, thinking, width),
     drawWorkingRow: (
       th: Draw["th"],
       stats: { elapsedMs: number; tokens: number; estimated: boolean },

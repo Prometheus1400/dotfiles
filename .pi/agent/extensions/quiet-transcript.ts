@@ -48,7 +48,7 @@ export default function (pi: ExtensionAPI) {
   let config = readConfig(undefined);
   const levelOf = (name: string) => toolLevel(config, name);
   let shutdownThinkingVisible: boolean | undefined;
-  const thinkingVisible = () => shutdownThinkingVisible ?? (pi.getSettings().hideThinkingBlock !== true);
+  const thinkingVisible = () => shutdownThinkingVisible ?? pi.getSettings().hideThinkingBlock !== true;
   let thinkingUI: ThinkingMount | undefined;
   let presentations: ReadonlyMap<string, ToolPresentation> = new Map();
   // One set of rows for the main transcript: on /reload Pi rebuilds the chat before session_start, so rows it builds
@@ -67,8 +67,8 @@ export default function (pi: ExtensionAPI) {
   const working = createWorkingIndicator({
     drawWorkingRow: (theme, stats, active, width) => rows.renderer.drawWorkingRow(theme, stats, active, width),
     // Expanded draws calls in the transcript, so the pane keeps only run stats and thinking.
-    activeCalls: () => ui?.getToolsExpanded() ? [] : rows.calls.activeMinimalCalls(),
-    completedPreview: () => ui?.getToolsExpanded() ? undefined : rows.calls.completedPreview(),
+    activeCalls: () => (ui?.getToolsExpanded() ? [] : rows.calls.activeMinimalCalls()),
+    completedPreview: () => (ui?.getToolsExpanded() ? undefined : rows.calls.completedPreview()),
     drawLiveRows: (theme, calls, thinking, width) => rows.renderer.drawLiveRows(theme, calls, thinking, width),
     showsThinking: () => levelOf("thinking") === "minimal",
     hasActiveCalls: () => rows.calls.hasActiveCalls(),
@@ -204,7 +204,15 @@ export default function (pi: ExtensionAPI) {
     const thinkingLevel = levelOf("thinking");
     thinkingUI =
       ctx.mode === "tui" && thinkingLevel !== "native"
-        ? mountInlineThinking(thinkingLevel, levelOf, () => ui?.theme, showsThinking, foldsBack, config.previewRows.thinking, thinkingVisible)
+        ? mountInlineThinking(
+            thinkingLevel,
+            levelOf,
+            () => ui?.theme,
+            showsThinking,
+            foldsBack,
+            config.previewRows.thinking,
+            thinkingVisible,
+          )
         : undefined;
     ui?.setHiddenThinkingLabel("");
     disposeUserShell?.();

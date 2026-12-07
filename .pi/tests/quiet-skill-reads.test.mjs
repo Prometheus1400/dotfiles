@@ -52,7 +52,9 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { l
     setWorkingVisible: value => {
       workingVisible = value;
     },
-    setHiddenThinkingLabel(value) { hiddenThinkingLabel = value; },
+    setHiddenThinkingLabel(value) {
+      hiddenThinkingLabel = value;
+    },
     getToolsExpanded: () => toolsExpanded,
     setToolsExpanded: value => {
       toolsExpanded = value;
@@ -122,9 +124,11 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { l
     finishLiveMessage: () => handlers.get("message_end")({ type: "message_end", message: assistantMessage }),
     finishRun: () => handlers.get("agent_settled")({ type: "agent_settled" }),
     toolEvent: (type, toolCallId = content[0].id) => handlers.get(type)({ type, toolCallId, isError: false }),
-    messageEvent: (type, role, content) => handlers.get(type)({
-      type, message: { role, content, usage: { output: 0, totalTokens: 0 } },
-    }),
+    messageEvent: (type, role, content) =>
+      handlers.get(type)({
+        type,
+        message: { role, content, usage: { output: 0, totalTokens: 0 } },
+      }),
     setFocused: value => {
       focused = value;
     },
@@ -169,9 +173,13 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { l
 
 for (const nextOutput of ["tool", "thinking", "reply", "settle"]) {
   test(`minimal bash command and output stay in the dock until ${nextOutput}`, t => {
-    const h = setup({ levels: { thinking: "minimal", bash: "minimal" } }, [
-      { name: "bash", arguments: { command: "make check" }, output: "checks passed" },
-    ], undefined, undefined, { live: true });
+    const h = setup(
+      { levels: { thinking: "minimal", bash: "minimal" } },
+      [{ name: "bash", arguments: { command: "make check" }, output: "checks passed" }],
+      undefined,
+      undefined,
+      { live: true },
+    );
     h.startTui();
     t.after(h.stopTui);
     const dock = () => h.widgets.get("quiet-transcript-live")?.render(80).join("\n") ?? "";
@@ -193,21 +201,32 @@ for (const nextOutput of ["tool", "thinking", "reply", "settle"]) {
 
     if (nextOutput === "tool") h.toolEvent("tool_execution_start", "next-tool");
     else if (nextOutput === "settle") h.finishRun();
-    else h.messageEvent("message_update", "assistant", nextOutput === "thinking"
-      ? [{ type: "thinking", thinking: "**Reviewing results**" }]
-      : [{ type: "text", text: "Done" }]);
+    else
+      h.messageEvent(
+        "message_update",
+        "assistant",
+        nextOutput === "thinking" ? [{ type: "thinking", thinking: "**Reviewing results**" }] : [{ type: "text", text: "Done" }],
+      );
     assert.doesNotMatch(dock(), /make check|checks passed/);
     if (nextOutput === "thinking") assert.match(dock(), /Reviewing results/);
   });
 }
 
 test("minimal web search holds a bounded live preview and shows a result excerpt in Expanded", t => {
-  const h = setup({ levels: { thinking: "minimal", web_search: "minimal" } }, [{
-    name: "web_search",
-    arguments: { query: "release notes" },
-    output: "Answer starts here\nSecond result row\nThird result row\nFourth result row\n## Sources\nSource link",
-    isPartial: true,
-  }], undefined, undefined, { live: true });
+  const h = setup(
+    { levels: { thinking: "minimal", web_search: "minimal" } },
+    [
+      {
+        name: "web_search",
+        arguments: { query: "release notes" },
+        output: "Answer starts here\nSecond result row\nThird result row\nFourth result row\n## Sources\nSource link",
+        isPartial: true,
+      },
+    ],
+    undefined,
+    undefined,
+    { live: true },
+  );
   h.startTui();
   t.after(h.stopTui);
   const dock = () => h.widgets.get("quiet-transcript-live")?.render(80).join("\n") ?? "";
@@ -415,7 +434,12 @@ test("thinking visibility follows Pi's setting independently of tool view and ca
 });
 
 test("mounted tool rows keep thinking hidden when rendered during reload", () => {
-  const h = setup({ levels: { thinking: "minimal" } }, [fixture("bash", { command: "check-all" }, "BASH-BODY")], undefined, "THOUGHT-HEADLINE");
+  const h = setup(
+    { levels: { thinking: "minimal" } },
+    [fixture("bash", { command: "check-all" }, "BASH-BODY")],
+    undefined,
+    "THOUGHT-HEADLINE",
+  );
   h.startTui();
   assert.match(h.render(true), /THOUGHT-HEADLINE/);
   h.setThinkingHidden(true);
@@ -431,9 +455,13 @@ test("native thinking keeps its content while hidden thinking has no placeholder
   h.startTui();
   try {
     assert.equal(h.hiddenThinkingLabel, "");
-    const message = { role: "assistant", content: [
-      { type: "thinking", thinking: "NATIVE-THOUGHT" }, { type: "text", text: "REPLY" },
-    ] };
+    const message = {
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: "NATIVE-THOUGHT" },
+        { type: "text", text: "REPLY" },
+      ],
+    };
     const component = new AssistantMessageComponent(message, true, getMarkdownTheme(), h.hiddenThinkingLabel);
     const hidden = component.render(80).map(stripTerminalSequences).join("\n");
     assert.match(hidden, /REPLY/);
@@ -449,14 +477,26 @@ test("another transcript follows the shared thinking visibility setting", () => 
   const h = setup({ levels: { thinking: "minimal" } }, ["README.md"]);
   const quiet = requestQuietTranscript(h.events);
   const args = { path: "CHILD.md" };
-  quiet.restore([{ role: "assistant", content: [
-    { type: "thinking", thinking: "CHILD-THOUGHT. Detail" },
-    { type: "toolCall", id: "child-1", name: "read", arguments: args },
-  ] }]);
+  quiet.restore([
+    {
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: "CHILD-THOUGHT. Detail" },
+        { type: "toolCall", id: "child-1", name: "read", arguments: args },
+      ],
+    },
+  ]);
   const renderer = quiet.renderersFor("read");
   const context = {
-    toolCallId: "child-1", args, cwd: "/project", expanded: false, outputPad: 1,
-    isPartial: false, isError: false, invalidate() {}, keyText: () => "",
+    toolCallId: "child-1",
+    args,
+    cwd: "/project",
+    expanded: false,
+    outputPad: 1,
+    isPartial: false,
+    isError: false,
+    invalidate() {},
+    keyText: () => "",
   };
   renderer.renderResult({ content: [{ type: "text", text: "contents" }] }, {}, theme, context);
   const row = renderer.renderCall(args, theme, context);
