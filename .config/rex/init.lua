@@ -502,6 +502,20 @@ local function choose_git_review_cwd(ctx, cwd)
   if type(answer) == "string" then return paths[tonumber(answer)] end
 end
 
+-- Rex's PATH is minimal, so look in the usual install locations (Nix profile,
+-- Homebrew, /usr/local) and fall back to a bare name for PATH to resolve.
+local function find_executable(name)
+  local home = os.getenv("HOME") or ""
+  for _, dir in ipairs({ home .. "/.nix-profile/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin" }) do
+    local file = io.open(dir .. "/" .. name, "r")
+    if file then
+      file:close()
+      return dir .. "/" .. name
+    end
+  end
+  return name
+end
+
 -- Let the client send the popup's geometry before Neovim reads the PTY.
 -- Use a bounded wait because the actual grid could also be 80 × 24.
 local git_review_start = [[
@@ -562,7 +576,7 @@ rex.action{
         options = {
           command = {
             "/bin/sh", "-c", git_review_start, "git-review",
-            os.getenv("HOME") .. "/.nix-profile/bin/nvim",
+            find_executable("nvim"),
             "--cmd", "let g:git_review = v:true",
             "-c", "DiffviewOpen",
             "-c", "nnoremap q <Cmd>qa<CR>",
