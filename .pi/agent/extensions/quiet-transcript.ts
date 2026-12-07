@@ -66,8 +66,9 @@ export default function (pi: ExtensionAPI) {
   });
   const working = createWorkingIndicator({
     drawWorkingRow: (theme, stats, active, width) => rows.renderer.drawWorkingRow(theme, stats, active, width),
-    activeCalls: () => rows.calls.activeMinimalCalls(),
-    completedPreview: () => rows.calls.completedPreview(),
+    // Expanded draws calls in the transcript, so the pane keeps only run stats and thinking.
+    activeCalls: () => ui?.getToolsExpanded() ? [] : rows.calls.activeMinimalCalls(),
+    completedPreview: () => ui?.getToolsExpanded() ? undefined : rows.calls.completedPreview(),
     drawLiveRows: (theme, calls, thinking, width) => rows.renderer.drawLiveRows(theme, calls, thinking, width),
     showsThinking: () => levelOf("thinking") === "minimal",
     hasActiveCalls: () => rows.calls.hasActiveCalls(),
