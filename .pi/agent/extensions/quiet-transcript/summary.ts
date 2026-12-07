@@ -1,6 +1,6 @@
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { basename, dirname, resolve } from "node:path";
-import { compactCount, duration } from "../lib/format.ts";
+import { compactCount, duration, elapsed as elapsedSince } from "../lib/format.ts";
 import { padEnd } from "../lib/layout.ts";
 import type { ToolPresentation } from "./api.ts";
 import { type Call, type CallView, isActive } from "./call-store.ts";
@@ -15,7 +15,7 @@ import {
   highlight,
   kindOf,
   oneLine,
-  RUN_ICON,
+  runFrame,
   sep,
   shortPath,
   str,
@@ -446,7 +446,9 @@ export type RunStats = { readonly elapsedMs: number; readonly tokens: number; re
 export const drawWorkingRow = (ctx: SummaryContext, th: Draw["th"], stats: RunStats, active: readonly Call[], width: number): string => {
   const count = compactCount(stats.tokens).toLowerCase();
   const prefix =
-    th.fg("accent", `${RUN_ICON} ${duration(stats.elapsedMs)}`) + sep(th) + th.fg("muted", `${stats.estimated ? "~" : ""}${count} tok`);
+    th.fg("accent", `${runFrame(stats.elapsedMs)} ${elapsedSince(stats.elapsedMs)}`) +
+    sep(th) +
+    th.fg("muted", `${stats.estimated ? "~" : ""}${count} tok`);
   if (!active.length) return prefix;
   const lead = prefix + sep(th);
   return lead + workingLine(ctx, th, active, width - visibleWidth(lead));

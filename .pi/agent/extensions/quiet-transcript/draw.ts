@@ -41,7 +41,9 @@ const TOOL_STYLES: ReadonlyMap<string, ToolStyle> = new Map([
 const FALLBACK_STYLE: ToolStyle = ["\uf013", "borderAccent"];
 
 export const THINK_ICON = "\u{f09d1}";
-export const RUN_ICON = "\u{f051b}"; // md-timer_outline
+// Pi's loader frames at its 80ms interval, picked from elapsed time so the row needs no animation state.
+const RUN_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+export const runFrame = (elapsedMs: number): string => RUN_FRAMES[Math.floor(elapsedMs / 80) % RUN_FRAMES.length]!;
 export const FAIL_ICON = "\u{f0156}";
 
 export const kindOf = (name: string): string => (name.startsWith("mcp__") ? "mcp" : name);
