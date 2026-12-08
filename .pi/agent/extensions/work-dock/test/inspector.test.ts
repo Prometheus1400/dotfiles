@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { KeybindingsManager, setKeybindings, TUI_KEYBINDINGS, visibleWidth } from "@earendil-works/pi-tui";
 import { createInspector, openInspector, type InspectorSnapshot } from "../inspector.ts";
 
 const theme = { fg: (_tone: string, text: string) => text } as Theme;
@@ -41,7 +41,11 @@ const setup = () => {
   };
 };
 
+const installExpandKey = (key: "ctrl+o" | "ctrl+y") =>
+  setKeybindings(new KeybindingsManager({ ...TUI_KEYBINDINGS, "app.tools.expand": { defaultKeys: key } }));
+
 test("a live view renders above the output blocks and Ctrl+O toggles its expansion", () => {
+  installExpandKey("ctrl+o");
   const { inspector, frame, update } = setup();
   let expanded = false;
   const view = {
@@ -55,10 +59,10 @@ test("a live view renders above the output blocks and Ctrl+O toggles its expansi
   };
   update({ output: [{ label: "Supervisor question", text: "Which branch?" }], view });
   assert.match(frame(), /transcript collapsed at 81[\s\S]*Supervisor question[\s\S]*Which branch\?/);
-  assert.match(frame(120), /Ctrl\+O expand/);
+  assert.match(frame(120), /ctrl\+o expand/);
   inspector.handleInput("\x0f"); // Ctrl+O
   assert.match(frame(), /transcript expanded/);
-  assert.match(frame(120), /Ctrl\+O collapse/);
+  assert.match(frame(120), /ctrl\+o collapse/);
   inspector.handleInput("\t");
   inspector.handleInput("\x0f");
   assert.equal(expanded, true);
@@ -184,4 +188,35 @@ test("the header shows elapsed time, counting while live and frozen once ended",
   assert.equal(renders, 0);
   now = 999_000;
   assert.match(inspector.render(85)[1]!, /done · 3s/);
+});
+
+test("the view toggle follows the remapped tools-expand key", () => {
+  installExpandKey("ctrl+y");
+  const { inspector, frame, update } = setup();
+  let expanded = false;
+  update({ view: { render: () => ["transcript"], toggleLabel: "expand", toggle: () => void (expanded = true) } });
+  assert.match(frame(120), /ctrl\+y expand/);
+  inspector.handleInput("\x0f");
+  assert.equal(expanded, false);
+  inspector.handleInput("\x19"); // Ctrl+Y
+  assert.equal(expanded, true);
+  installExpandKey("ctrl+o");
+});
+
+test("pausing freezes the rendered view rows too", () => {
+  installExpandKey("ctrl+o");
+  const { inspector, frame, update } = setup();
+  let text = "first";
+  update({ view: { render: () => [`transcript ${text}`] } });
+  frame();
+  inspector.handleInput("\x1b[5~"); // Page Up
+  text = "second";
+  inspector.handleInput("\x1b[H"); // Home
+  assert.match(frame(), /Paused/);
+  assert.match(frame(), /transcript first/);
+  assert.doesNotMatch(frame(), /transcript second/);
+  inspector.handleInput("\x1b[F"); // End
+  frame();
+  inspector.handleInput("\x1b[H"); // Home
+  assert.match(frame(), /transcript second/);
 });

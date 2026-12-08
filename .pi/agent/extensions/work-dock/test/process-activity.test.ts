@@ -44,3 +44,13 @@ test("overflow collapses and narrow widths shed output before the name", () => {
     assert.ok(visibleWidth(row) <= 20, row);
   }
 });
+
+test("the rail stays within the given height", () => {
+  const many = ["a", "b", "c", "d"].map(id => ({ id, name: id, status: "running", startTime: now - 1000 }) as ActivityProcess);
+  const rail = (height: number) => renderProcessActivity(many, () => undefined, 80, now, theme, 4, height);
+  assert.equal(rail(3).length, 3);
+  assert.equal(rail(4).length, 4);
+  assert.equal(rail(6).length, 5);
+  assert.equal(rail(Number.POSITIVE_INFINITY).length, 5);
+  assert.deepEqual(rail(0), []);
+});

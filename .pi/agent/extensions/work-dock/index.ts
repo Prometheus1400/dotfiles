@@ -3,7 +3,6 @@ import { isKeyRelease, isKeyRepeat, matchesKey, truncateToWidth, visibleWidth, t
 import { inline } from "../lib/text.ts";
 import { CHANGED, COLLECT, type CollectProviders, type DockProvider, type DockRow } from "./api.ts";
 import { getComposer, getFocus, type Composer } from "../composer/focus.ts";
-import { showToast } from "../toast/api.ts";
 import { moveSelection, windowStart } from "../lib/list.ts";
 import { readWorkDock } from "./config.ts";
 import { renderProcessNotification, type ProcessNotification } from "./process-notice.ts";
@@ -117,7 +116,7 @@ const mount = (pi: ExtensionAPI, ctx: ExtensionContext, maxRows: number) => {
           killing.add(key);
           const label = clean(row.label) || clean(provider.singular);
           const notify = (message: string, tone: "warning" | "error") => {
-            if (mounted) showToast(pi.events, { title: "Work Dock", key: "work-dock:kill", message, tone });
+            if (mounted) ctx.ui.notify(message, tone);
           };
           try {
             if (!provider.kill || (await provider.kill(row.id, ctx)) === false) notify(`Kill is not available for ${label}.`, "warning");

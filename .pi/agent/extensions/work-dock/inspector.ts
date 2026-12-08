@@ -1,5 +1,6 @@
-import type { ExtensionContext, Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext, KeybindingsManager, Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import {
+  getKeybindings,
   isKeyRelease,
   matchesKey,
   truncateToWidth,
@@ -12,12 +13,14 @@ import { elapsed } from "../lib/format.ts";
 import { inline, multiline } from "../lib/text.ts";
 import { startTicker } from "../lib/tui.ts";
 
+const appKeybindings = (): KeybindingsManager => getKeybindings() as unknown as KeybindingsManager;
+
 export type InspectorBlock = { label?: string; text: string; tone?: ThemeColor; separate?: boolean };
 /** Live output that renders itself, such as a session transcript, shown above the snapshot's output blocks. */
 export type InspectorView = {
   render(width: number): string[];
   invalidate?(): void;
-  /** What Ctrl+O switches the view to, shown in the hint, e.g. "expand". */
+  /** What the tools-expand key switches the view to, shown in the hint, e.g. "expand". */
   readonly toggleLabel?: string;
   toggle?(): void;
 };
@@ -74,7 +77,8 @@ export const createInspector = ({
   let tab: "output" | "details" = "output";
   let snapshot: InspectorSnapshot | undefined;
   let dirty = true;
-  let paused: readonly InspectorBlock[] | undefined;
+  let paused: { blocks: readonly InspectorBlock[]; viewRows: readonly string[] } | undefined;
+  let viewRows: readonly string[] = [];
   let outputTop = 0;
   let detailsTop = 0;
   let limit = 1;
@@ -94,7 +98,7 @@ export const createInspector = ({
     if (tab === "details") detailsTop = next;
     else if (next !== top || delta === -Infinity || (delta > 0 && paused)) {
       if (delta === Infinity) paused = undefined;
-      else paused ??= snapshot?.output;
+      else if (!paused && snapshot) paused = { blocks: snapshot.output, viewRows };
       outputTop = next;
     }
     render();
@@ -127,7 +131,7 @@ export const createInspector = ({
       else if (matchesKey(data, "ctrl+d")) scroll(Math.max(1, Math.floor(limit / 2)));
       else if (matchesKey(data, "home")) scroll(-Infinity);
       else if (matchesKey(data, "end")) scroll(Infinity);
-      else if (matchesKey(data, "ctrl+o") && tab === "output" && snapshot?.view?.toggle) {
+      else if (appKeybindings().matches(data, "app.tools.expand") && tab === "output" && snapshot?.view?.toggle) {
         snapshot.view.toggle();
         render();
       }
@@ -171,18 +175,22 @@ export const createInspector = ({
       detailsColumn = tabColumn + visibleWidth(outputTab) + 2;
       const controls = tab === "output" ? "Esc back · Tab details" : "Esc back · Tab output";
       const shortHint = controls + (tab === "output" ? " · End latest" : " · ↑↓ scroll");
-      const toggle = tab === "output" && view?.toggle && view.toggleLabel ? ` · Ctrl+O ${view.toggleLabel}` : "";
+      const toggle =
+        tab === "output" && view?.toggle && view.toggleLabel
+          ? ` · ${appKeybindings().getKeys("app.tools.expand").join("/")} ${view.toggleLabel}`
+          : "";
       const fullHint =
         controls + " · ↑↓/PgUp/PgDn/^U/^D scroll" + (tab === "output" ? " · Home first · End latest" : " · Home/End") + toggle;
       const hint = dim(
         [fullHint, shortHint + toggle, shortHint, controls, "Esc back"].find(item => visibleWidth(item) <= bodyWidth) ?? "Esc",
       );
-      const blocks = tab === "output" ? (paused ?? output) : details;
+      const blocks = tab === "output" ? (paused?.blocks ?? output) : details;
       if (cache?.blocks !== blocks || cache.width !== bodyWidth) {
         cache = { blocks, width: bodyWidth, rows: blockRows(blocks, bodyWidth, theme) };
       }
-      const viewRows = tab === "output" && view ? view.render(bodyWidth) : [];
-      const lines = viewRows.length ? [...viewRows, ...(cache.rows.length ? ["", ...cache.rows] : [])] : cache.rows;
+      if (tab === "output" && view && !paused) viewRows = view.render(bodyWidth);
+      const shownViewRows = tab === "output" ? (paused?.viewRows ?? viewRows) : [];
+      const lines = shownViewRows.length ? [...shownViewRows, ...(cache.rows.length ? ["", ...cache.rows] : [])] : cache.rows;
       limit = Math.max(1, rows - (framed ? 7 : 3));
       total = lines.length;
       const max = Math.max(0, total - limit);
