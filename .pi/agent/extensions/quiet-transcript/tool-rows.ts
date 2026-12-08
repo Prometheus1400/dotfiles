@@ -25,34 +25,6 @@ const transcriptTypes: ReadonlySet<string> = new Set<TranscriptEvent["type"]>([
 /** Session events of other types pass through a transcript untouched. */
 const isTranscriptEvent = (event: { readonly type: string }): event is TranscriptEvent => transcriptTypes.has(event.type);
 
-// Collapsed segment rows that sit right under another segment row.
-const tightRows = new WeakSet<Component>();
-
-/** Drop the blank row Pi puts above each tool row when a segment row follows another, so the rows stack. */
-export const mountTightRows = (): (() => void) => {
-  const proto = ToolExecutionComponent.prototype;
-  const original = proto.render;
-  const originalMouse = proto.handleMouse;
-  const tight = (component: ToolExecutionComponent): boolean => {
-    const row = (component as unknown as { callRendererComponent?: Component }).callRendererComponent;
-    return !!row && tightRows.has(row);
-  };
-  const render: typeof original = function (this: ToolExecutionComponent, width) {
-    const lines = original.call(this, width);
-    return lines[0] === "" && tight(this) ? lines.slice(1) : lines;
-  };
-  // Pi's hit-testing skips the blank row, so clicks land one row lower.
-  const handleMouse: typeof originalMouse = function (this: ToolExecutionComponent, event) {
-    return originalMouse.call(this, tight(this) ? { ...event, y: event.y + 1 } : event);
-  };
-  proto.render = render;
-  proto.handleMouse = handleMouse;
-  return () => {
-    if (proto.render === render) proto.render = original;
-    if (proto.handleMouse === handleMouse) proto.handleMouse = originalMouse;
-  };
-};
-
 /**
  * Quiet tool rows for one transcript: the call store fed by that transcript's events, and the renderers whose rows
  * read it. Each transcript (the main session, a subagent's) needs its own so calls and segments never mix.
@@ -111,12 +83,19 @@ export const createToolRows = (options: {
     render(width: number): string[] {
       if (!this.theme) return [];
       const view = toolView(this.expanded);
-      const segment = calls.view.getSegment(this.id);
-      if (view === "collapsed" && segment?.tight && segment.ids[0] === this.id) tightRows.add(this);
-      else tightRows.delete(this);
       const call = calls.view.getCall(this.id);
       const revision = call && presentations.get(call.name)?.revision?.(call.args);
-      const key = [calls.version(), thinkingVisible(), renderer, this.theme, keyText, width, this.pad, revision];
+      const key = [
+        calls.structureVersion(),
+        calls.callVersion(this.id),
+        thinkingVisible(),
+        renderer,
+        this.theme,
+        keyText,
+        width,
+        this.pad,
+        revision,
+      ];
       const frame = this.frames.get(view);
       if (frame && sameKey(frame.key, key)) return frame.lines;
       const lines = renderer.drawCall(this.id, { th: this.theme, width, pad: " ".repeat(this.pad), keyText }, view);

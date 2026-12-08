@@ -81,6 +81,8 @@ export default function (pi: ExtensionAPI) {
       }
 
       await ctx.ui.custom<undefined>((tui, theme, keybindings, done) => {
+        // Hints show the keys the user configured, the same ones handleInput matches.
+        const keyOf = (id: Parameters<typeof keybindings.getKeys>[0]) => keybindings.getKeys(id).join("/");
         let query = "";
         let selected = 0;
         let detail: Row | undefined;
@@ -118,7 +120,13 @@ export default function (pi: ExtensionAPI) {
               lines.push(theme.fg("dim", `${selected + 1}/${matches.length}`));
             }
           }
-          lines.push("", theme.fg("dim", "type to filter · ↑/↓ move · enter details · esc clear or close"));
+          lines.push(
+            "",
+            theme.fg(
+              "dim",
+              `type to filter · ${keyOf("tui.select.up")}/${keyOf("tui.select.down")} move · ${keyOf("tui.select.confirm")} details · ${keyOf("tui.select.cancel")} clear or close`,
+            ),
+          );
           return lines.map(line => truncateToWidth(line, width));
         };
 
@@ -133,7 +141,7 @@ export default function (pi: ExtensionAPI) {
             "",
             ...wrapTextWithAnsi(row.description || "No description", width),
             "",
-            theme.fg("dim", "esc back"),
+            theme.fg("dim", `${keyOf("tui.select.cancel")} back`),
           ];
           return lines.map(line => truncateToWidth(line, width));
         };

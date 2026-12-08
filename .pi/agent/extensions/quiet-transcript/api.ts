@@ -15,12 +15,29 @@ export type ToolBodyCall = {
 export type ToolBodyView = "live" | "expanded";
 export type ToolBodyOptions = { readonly th: Theme; readonly maxRows: number; readonly view: ToolBodyView };
 
+export type NestedStatus = "ok" | "error" | "cancelled" | "pending";
+export type NestedCall = {
+  readonly name: string;
+  readonly status: NestedStatus;
+  readonly error?: string;
+};
+
+/** The glyph and tone for a nested call's status, shared by every view that lists nested calls. */
+export const nestedIcon = (th: Theme, status: NestedStatus): string =>
+  status === "ok"
+    ? th.fg("success", "✓")
+    : status === "error"
+      ? th.fg("error", "✗")
+      : status === "cancelled"
+        ? th.fg("muted", "⊘")
+        : th.fg("warning", "…");
+
 export type ToolPresentation = {
   readonly label?: string;
   readonly icon?: string;
   readonly color?: ThemeColor;
   /** Actual nested calls, used for collapsed tool and failure tallies. */
-  readonly nested?: (details: unknown) => readonly { readonly name: string; readonly failed: boolean; readonly error?: string }[];
+  readonly nested?: (details: unknown) => readonly NestedCall[];
   /** Lines drawn under the call's header. Styled, unclipped; respect maxRows in Expanded. */
   readonly body?: (call: ToolBodyCall, options: ToolBodyOptions) => readonly string[] | undefined;
   /**
@@ -56,6 +73,8 @@ export type QuietTranscript = {
   restore(messages: readonly { role?: string; content?: unknown }[]): void;
   /** Feed the transcript's session events; ones that do not shape tool rows are ignored. */
   observe(event: AgentSessionEvent): void;
+  /** Status and detail rows for calls still running, which collapsed history omits; empty when none are running. */
+  liveRows(theme: Theme, width: number): string[];
   /** Ctrl+O's next view and its tools-expanded state. */
   cycleView(expanded: boolean): { expanded: boolean; label: string };
   /** The view Ctrl+O would switch to. */

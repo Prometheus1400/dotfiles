@@ -4,7 +4,7 @@ import { type Call, type CallView, isActive } from "./call-store.ts";
 import { type Config, toolLevel, type ToolView } from "./config.ts";
 import { type Draw, drawInlineThinking, fit, highlight, type Layout, outputRail, styleOf } from "./draw.ts";
 import { diffStats } from "./diff-blocks.ts";
-import { livePaneRows } from "./live-pane.ts";
+import { liveDetail } from "./live-pane.ts";
 import { standaloneBlock, thoughtRow } from "./output.ts";
 import { collapsedSummary, drawWorkingRow, showsLiveBlock, splitGroups, type SummaryContext } from "./summary.ts";
 
@@ -73,10 +73,10 @@ export const createCallRenderer = (
     const stable = !expanded && levelOf("thinking") === "minimal" && (level === "minimal" || level === "persistent");
     if (stable && transcript.canPublish?.(id) === false) return [];
     const standalone = () => standaloneBlock(ctx, rows, d, self, expanded);
-    if (level === "persistent") {
-      const thought = (text: string | undefined): string[] => (thinkingVisible() && text ? [thoughtRow(ctx, d, text, "")] : []);
-      return spaceBlocks([thought(transcript.getThought(id)), standalone(), thought(transcript.getThoughtAfter(id))]);
-    }
+    const thought = (text: string | undefined): string[] => (thinkingVisible() && text ? [thoughtRow(ctx, d, text, "")] : []);
+    // A call drawn on its own carries the thoughts folded into it, live or settled.
+    const withThoughts = () => spaceBlocks([thought(transcript.getThought(id)), standalone(), thought(transcript.getThoughtAfter(id))]);
+    if (level === "persistent") return withThoughts();
     const seg = transcript.getSegment(id);
     const ids = seg?.ids ?? [id];
     const live = seg?.live ?? true;
@@ -90,7 +90,7 @@ export const createCallRenderer = (
       return collapsedSummary(ctx, d, group);
     }
 
-    if (liveBlock(self)) return standalone();
+    if (liveBlock(self)) return withThoughts();
     const run = splitGroups(transcript, ids, liveBlock).find(g => g.includes(id)) ?? [id];
     if (run[0] !== id) return [];
     return runLines(d, getCalls(run), view);
@@ -98,13 +98,12 @@ export const createCallRenderer = (
 
   return {
     drawCall,
-    drawLiveRows: (th: Draw["th"], active: readonly Call[], thinking: string, width: number) =>
-      livePaneRows(ctx, th, active, thinking, width),
     drawWorkingRow: (
       th: Draw["th"],
       stats: { elapsedMs: number; tokens: number; estimated: boolean },
       active: readonly Call[],
       width: number,
-    ) => drawWorkingRow(ctx, th, stats, active, width),
+      thinking: string,
+    ) => drawWorkingRow(ctx, th, stats, active, width, thinking, liveDetail(ctx, th, active[0], thinking)),
   };
 };

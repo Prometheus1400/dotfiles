@@ -4,9 +4,10 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import codemodeView from "../agent/extensions/codemode-view/index.ts";
 import { collectToolPresentations } from "../agent/extensions/quiet-transcript/api.ts";
-import { createCallRenderer } from "../agent/extensions/quiet-transcript/call-renderer.ts";
+import { createCallRenderer, drawInlineThinking } from "../agent/extensions/quiet-transcript/call-renderer.ts";
 import { createCallStore } from "../agent/extensions/quiet-transcript/call-store.ts";
 import { readConfig, toolLevel, type ToolView } from "../agent/extensions/quiet-transcript/config.ts";
+import { withRight } from "../agent/extensions/quiet-transcript/draw.ts";
 import { fakePi } from "./fake-pi.ts";
 
 const th = {
@@ -186,4 +187,77 @@ test("persistent write previews keep their own bounded block in both views", () 
   assert.match(plain(expanded), /first[\s\S]*\+2 more lines/);
   assert.doesNotMatch(plain(expanded), /second|third|Ctrl\+O/);
   assert.ok(expanded.every(row => visibleWidth(row) <= 45));
+});
+
+test("an open inline call carries its folded thought while it runs, as it does once settled", () => {
+  const config = readConfig({ levels: { thinking: "inline-until-done", example: "inline" } });
+  const store = createCallStore(
+    name => toolLevel(config, name),
+    () => 0,
+  );
+  const { drawCall } = createCallRenderer(config, store.view, new Map(), () => 0);
+  const draw = (view: ToolView) => plain(drawCall("example", layout, view));
+  const message = {
+    role: "assistant",
+    timestamp: 1,
+    content: [{ type: "thinking", thinking: "**PLAN-HEADLINE**\ndetail" }, tool("example", "example")],
+  };
+  store.startRun();
+  store.finishAssistant(message, false);
+  const running = { ...observation("example", { summary: "Example call" }), executionStarted: true };
+  store.observeRender("example", { ...running, isPartial: true }, result("PARTIAL BODY"));
+  for (const view of ["collapsed", "expanded"] as const) {
+    assert.match(draw(view), /PLAN-HEADLINE[\s\S]*Example call/);
+  }
+  store.observeRender("example", running, result("FINAL BODY"));
+  store.settleRun();
+  for (const view of ["collapsed", "expanded"] as const) assert.match(draw(view), /PLAN-HEADLINE/);
+});
+
+test("a zero preview cap draws no preview rows", () => {
+  const lines = ["  one", "  two", "  three"];
+  assert.deepEqual(plain(drawInlineThinking(layout, lines, true, 0)).match(/one|two|three/g), null);
+  assert.equal(drawInlineThinking(layout, lines, true, 2).filter(line => /two|three/.test(line)).length, 2);
+
+  const pi = fakePi({ settings: { codemodeView: { format: false } } });
+  codemodeView(pi);
+  const body = collectToolPresentations(pi.events).get("codemode")!.body!;
+  const call = { args: { code: "// a\n// b\n// c" }, status: "pending", details: undefined, output: "" } as const;
+  for (const view of ["live", "expanded"] as const) {
+    assert.deepEqual(body(call, { th, maxRows: 0, view }), []);
+    assert.equal(body(call, { th, maxRows: 2, view })?.length, 2);
+  }
+});
+
+test("narrow headers drop the right-hand metadata instead of overflowing", () => {
+  const right = "12 lines  3.4s";
+  for (const width of [9, 20, 25]) {
+    const line = withRight({ ...layout, width }, "read  some/long/path.ts", right);
+    assert.ok(visibleWidth(line) <= width, `${width}: ${line}`);
+    assert.doesNotMatch(line, /3\.4s/);
+  }
+  assert.match(withRight({ ...layout, width: 60 }, "read  a.ts", right), /a\.ts\s+12 lines {2}3\.4s$/);
+});
+
+test("the working row keeps the newest nested call's status", () => {
+  const config = readConfig({});
+  for (const [glyph, status] of [
+    ["✓", "ok"],
+    ["✗", "error"],
+    ["⊘", "cancelled"],
+    ["…", "pending"],
+  ] as const) {
+    const store = createCallStore(name => toolLevel(config, name));
+    const nested = () => [
+      { name: "first", status: "ok" as const },
+      { name: `call-${status}`, status },
+    ];
+    const renderer = createCallRenderer(config, store.view, new Map([["codemode", { nested }]]));
+    store.startRun();
+    store.startMessage({ role: "assistant", content: [tool("code", "codemode")] }, false);
+    store.observeRender("codemode", { ...observation("code", { code: "1" }), executionStarted: true, isPartial: true }, result(""));
+    const row = plain([renderer.drawWorkingRow(th, { elapsedMs: 0, tokens: 0, estimated: false }, store.activeMinimalCalls(), 120, "")]);
+    assert.match(row, new RegExp(`› ${glyph} call-${status}`));
+    assert.doesNotMatch(row, /first/);
+  }
 });

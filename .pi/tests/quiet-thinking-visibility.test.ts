@@ -134,9 +134,11 @@ test("thinking visibility hides live thoughts but leaves tool previews, stats an
     () => 0,
     () => visible,
   );
-  assert.match(renderer.drawLiveRows(th, [], thought.thinking, 80).join("\n"), /THOUGHT-HEADLINE/);
+  const idle = { elapsedMs: 0, tokens: 0, estimated: false };
+  assert.match(stripTerminalSequences(renderer.drawWorkingRow(th, idle, [], 80, thought.thinking)), /THOUGHT-HEADLINE/);
+  assert.match(stripTerminalSequences(renderer.drawWorkingRow(th, idle, [], 80, thought.thinking)), /THOUGHT-HEADLINE › THOUGHT-DETAIL/);
   visible = false;
-  assert.deepEqual(renderer.drawLiveRows(th, [], thought.thinking, 80), []);
+  assert.doesNotMatch(stripTerminalSequences(renderer.drawWorkingRow(th, idle, [], 80, thought.thinking)), /THOUGHT/);
 
   const message = response([thought, { type: "toolCall", id: "shell", name: "bash", arguments: { command: "check-all" } }]);
   store.startRun();
@@ -157,14 +159,12 @@ test("thinking visibility hides live thoughts but leaves tool previews, stats an
   const active = store.activeMinimalCalls();
   const stats = { elapsedMs: 1000, tokens: 23, estimated: false };
   const segment = store.view.getSegment("shell");
-  const version = store.version();
-  const hiddenPreview = renderer.drawLiveRows(th, active, thought.thinking, 80);
-  const hiddenStats = renderer.drawWorkingRow(th, stats, active, 80);
+  const version = store.structureVersion();
+  const hiddenStats = renderer.drawWorkingRow(th, stats, active, 80, thought.thinking);
   visible = true;
-  assert.deepEqual(renderer.drawLiveRows(th, active, thought.thinking, 80), hiddenPreview);
-  assert.match(hiddenPreview.join("\n"), /TOOL-PREVIEW/);
-  assert.equal(renderer.drawWorkingRow(th, stats, active, 80), hiddenStats);
-  assert.equal(store.version(), version);
+  assert.match(stripTerminalSequences(hiddenStats), /TOOL-PREVIEW/);
+  assert.equal(renderer.drawWorkingRow(th, stats, active, 80, thought.thinking), hiddenStats);
+  assert.equal(store.structureVersion(), version);
   assert.deepEqual(store.view.getSegment("shell"), segment);
   assert.equal(store.view.getThought("shell"), thought.thinking);
 });

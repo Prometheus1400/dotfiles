@@ -10,6 +10,7 @@ export type PreviewRows = {
   readonly read: number;
   readonly short: number;
   readonly thinking: number;
+  readonly live: number;
   readonly command: number;
   readonly body: number;
 };

@@ -7,7 +7,7 @@ import { type Call, type CallView, isActive } from "./call-store.ts";
 import { fitSummaryDetails, useGroupedView } from "./collapsed-view.ts";
 import { type Config, toolLevel } from "./config.ts";
 import { cleanNotificationField } from "./notification-heading.ts";
-import { headline } from "./headline.ts";
+import { headline, splitThought } from "./headline.ts";
 import {
   type Draw,
   FAIL_ICON,
@@ -284,8 +284,8 @@ const thoughtCount = (transcript: CallView, group: readonly Call[]): number =>
   group.reduce((n, c) => n + (transcript.getThought(c.id) ? 1 : 0) + (transcript.getThoughtAfter(c.id) ? 1 : 0), 0);
 
 const segmentThought = (ctx: SummaryContext, group: readonly Call[]): string | undefined => {
-  for (const c of group) {
-    const text = ctx.transcript.getThought(c.id) ?? ctx.transcript.getThoughtAfter(c.id);
+  for (const c of [...group].reverse()) {
+    const text = ctx.transcript.getThoughtAfter(c.id) ?? ctx.transcript.getThought(c.id);
     if (text) return headline(text);
   }
   return undefined;
@@ -308,7 +308,7 @@ const summaryLine = (ctx: SummaryContext, d: Draw, entries: readonly Call[]): st
   const fails = group.filter(c => c.status === "fail").length;
   const ms = group.reduce((t, c) => t + (c.durationMs ?? 0), 0);
   const thought = thoughtChip(ctx, th, group);
-  const nestedFails = group.flatMap(c => nestedCalls(ctx, c)).filter(c => c.failed).length;
+  const nestedFails = group.flatMap(c => nestedCalls(ctx, c)).filter(c => c.status === "error").length;
   const parts = [
     ...(thought ? [thought] : []),
     ...fileChips(
@@ -364,7 +364,7 @@ const groupedSummary = (ctx: SummaryContext, d: Draw, group: readonly Call[]): s
     const label = toolLabel(ctx, first, singleSkill ? `skill: ${singleSkill}` : kind === "ask_user_question" ? "ask" : kind);
     const title = summaryTitle(th, icon, label) + th.fg("dim", nestedLabel(ctx, calls));
     const failures = calls.filter(c => c.status === "fail").length;
-    const nestedFails = calls.flatMap(c => nestedCalls(ctx, c)).filter(c => c.failed).length;
+    const nestedFails = calls.flatMap(c => nestedCalls(ctx, c)).filter(c => c.status === "error").length;
     const tally = singleSkill ? "" : summaryCount(th, calls.length);
     const failure = [failures ? `${failures} failed` : "", nestedFails ? `${nestedFails} nested failed` : ""]
       .filter(Boolean)
@@ -402,8 +402,17 @@ export const collapsedSummary = (ctx: SummaryContext, d: Draw, group: readonly C
   return grouped ? groupedSummary(ctx, d, group) : [fit(d, compact)];
 };
 
+// The detail gets what the label leaves, but never pushes the label below half the row.
+const withDetail = (th: Draw["th"], main: string, detail: string, room: number): string => {
+  const arrow = ` ${th.fg("dim", "›")} `;
+  const mainRoom = Math.min(visibleWidth(main), Math.max(8, Math.floor(room / 2)));
+  const rest = room - mainRoom - visibleWidth(arrow);
+  if (!detail || rest < 6) return truncateToWidth(main, Math.max(0, room), "…");
+  return truncateToWidth(main, mainRoom, "…") + arrow + truncateToWidth(detail, rest, "…");
+};
+
 // The preview's tool summary gives way when the row is full, so its own time always shows.
-const workingLine = (ctx: SummaryContext, th: Draw["th"], active: readonly Call[], room: number): string => {
+const workingLine = (ctx: SummaryContext, th: Draw["th"], active: readonly Call[], room: number, detail: string): string => {
   const c = active[0]!;
   const time = isActive(c) || c.durationMs !== undefined ? elapsed(ctx, c) : undefined;
   const tail = time ? `${sep(th)}${th.fg("dim", time)}` : "";
@@ -413,7 +422,7 @@ const workingLine = (ctx: SummaryContext, th: Draw["th"], active: readonly Call[
     `${th.fg(color, icon)} ${prefix}${styledSummary(ctx, th, c, "toolOutput") || th.fg(color, toolLabel(ctx, c))}`,
     ...(active.length > 1 ? [th.fg("muted", `+${active.length - 1}`)] : []),
   ].join(sep(th));
-  return truncateToWidth(main, Math.max(8, room - visibleWidth(tail)), "…") + tail;
+  return withDetail(th, main, detail, Math.max(8, room - visibleWidth(tail))) + tail;
 };
 
 export const styledSummary = (
@@ -443,13 +452,26 @@ export const styledSummary = (
 
 export type RunStats = { readonly elapsedMs: number; readonly tokens: number; readonly estimated: boolean };
 
-export const drawWorkingRow = (ctx: SummaryContext, th: Draw["th"], stats: RunStats, active: readonly Call[], width: number): string => {
+export const drawWorkingRow = (
+  ctx: SummaryContext,
+  th: Draw["th"],
+  stats: RunStats,
+  active: readonly Call[],
+  width: number,
+  thinking = "",
+  detail = "",
+): string => {
   const count = compactCount(stats.tokens).toLowerCase();
   const prefix =
     th.fg("accent", `${runFrame(stats.elapsedMs)} ${elapsedSince(stats.elapsedMs)}`) +
     sep(th) +
     th.fg("muted", `${stats.estimated ? "~" : ""}${count} tok`);
-  if (!active.length) return prefix;
   const lead = prefix + sep(th);
-  return lead + workingLine(ctx, th, active, width - visibleWidth(lead));
+  if (!active.length) {
+    const { title } = ctx.thinkingVisible() ? splitThought(thinking) : { title: "" };
+    if (!title && !detail) return prefix;
+    const main = th.fg("thinkingMedium", title ? `${THINK_ICON} ${title}` : THINK_ICON);
+    return lead + withDetail(th, main, detail, Math.max(8, width - visibleWidth(lead)));
+  }
+  return lead + workingLine(ctx, th, active, width - visibleWidth(lead), detail);
 };

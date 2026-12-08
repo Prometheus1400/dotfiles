@@ -61,9 +61,9 @@ test("nested metadata includes actual names and error status details", () => {
       ],
     }),
     [
-      { name: "read_file", failed: false },
-      { name: "write_file", failed: true, error: "permission denied" },
-      { name: "cancelled_tool", failed: false },
+      { name: "read_file", status: "ok" },
+      { name: "write_file", status: "error", error: "permission denied" },
+      { name: "cancelled_tool", status: "cancelled" },
     ],
   );
 });

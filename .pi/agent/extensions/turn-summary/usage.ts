@@ -1,5 +1,5 @@
 // Token and time accounting for one run, and the summary row it becomes.
-import { compactCount } from "../lib/format.ts";
+import { compactCount, elapsed } from "../lib/format.ts";
 
 export type Turn = { readonly startedAt: number; readonly input: number; readonly output: number; readonly cacheRead: number };
 export type Usage = { readonly input: number; readonly output: number; readonly cacheRead: number; readonly cacheWrite: number };
@@ -20,6 +20,6 @@ export const summaryVariants = (turn: Turn, now: number): string[] => {
   const cache = turn.input > 0 ? ` · cache ${Math.round((100 * turn.cacheRead) / turn.input)}%` : "";
   const counts = `${compactCount(turn.input)} in · ${compactCount(turn.output)} out`;
   const summary = counts + cache;
-  const elapsed = ((now - turn.startedAt) / 1000).toFixed(1);
-  return [`${summary} · ${elapsed}s`, summary, counts];
+  // The same notation the live working row used for this run, so the time keeps its format at settle.
+  return [`${summary} · ${elapsed(now - turn.startedAt)}`, summary, counts];
 };

@@ -74,13 +74,20 @@ const mountMinimalThinking = (
     });
     updateContent.call(this, { ...message, content: message.content.filter(b => b.type !== "thinking") }, streaming);
   };
+  // Pi returns the same lines until the message changes, so the labelled copy is reused until an input changes.
+  const drawn = new WeakMap<AssistantMessageComponent, { inputs: readonly unknown[]; out: string[] }>();
   const draw: typeof render = function (this: AssistantMessageComponent, width) {
     const lines = render.call(this, width);
     const state = states.get(this);
     const th = getTheme();
     if (!thinkingVisible() || !state?.label || !th) return lines;
+    const inputs = [lines, width, state.label, state.pad, th];
+    const last = drawn.get(this);
+    if (last && last.inputs.every((v, i) => v === inputs[i])) return last.out;
     const label = th.fg("thinkingMedium", THINK_ICON) + " " + th.italic(th.fg("muted", state.label));
-    return ["", " ".repeat(state.pad) + truncateToWidth(label, Math.max(1, width - 2 * state.pad), "…"), ...lines];
+    const out = ["", " ".repeat(state.pad) + truncateToWidth(label, Math.max(1, width - 2 * state.pad), "…"), ...lines];
+    drawn.set(this, { inputs, out });
+    return out;
   };
   proto.updateContent = update;
   proto.render = draw;
