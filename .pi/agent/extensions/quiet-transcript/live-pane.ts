@@ -1,6 +1,6 @@
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { nestedIcon } from "./api.ts";
+import { nestedIcon, nestedName } from "./api.ts";
 import type { Call } from "./call-store.ts";
 import { kindOf } from "./draw.ts";
 import { splitThought } from "./headline.ts";
@@ -17,7 +17,7 @@ const lastLine = (text: string): string =>
 export const liveDetail = (ctx: SummaryContext, th: Theme, call: Call | undefined, thought: string): string => {
   if (call) {
     const nested = nestedCalls(ctx, call).at(-1);
-    if (nested) return `${nestedIcon(th, nested.status)} ${th.fg(nested.status === "error" ? "error" : "muted", nested.name)}`;
+    if (nested) return `${nestedIcon(th, nested.status)} ${th.fg(nested.status === "error" ? "error" : "muted", nestedName(nested.name))}`;
     const kind = kindOf(call.name);
     const line = kind === "bash" || kind === "web_search" ? lastLine(call.output) : "";
     return line ? th.fg(call.status === "fail" ? "error" : "muted", line) : "";

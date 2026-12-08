@@ -2,7 +2,7 @@ import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil
 import { basename, dirname, resolve } from "node:path";
 import { compactCount, duration, elapsed as elapsedSince } from "../lib/format.ts";
 import { padEnd } from "../lib/layout.ts";
-import type { ToolPresentation } from "./api.ts";
+import { nestedName, type ToolPresentation } from "./api.ts";
 import { type Call, type CallView, isActive } from "./call-store.ts";
 import { fitSummaryDetails, useGroupedView } from "./collapsed-view.ts";
 import { type Config, toolLevel } from "./config.ts";
@@ -204,7 +204,7 @@ const nestedLabel = (ctx: SummaryContext, calls: readonly Call[]): string => {
   const counts = new Map<string, number>();
   for (const c of calls)
     for (const nested of nestedCalls(ctx, c)) {
-      const name = cleanNotificationField(nested.name);
+      const name = cleanNotificationField(nestedName(nested.name));
       if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
     }
   const kinds = [...counts];

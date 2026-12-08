@@ -4,6 +4,7 @@
 import { highlightCode, type ExtensionAPI, type Theme } from "@earendil-works/pi-coding-agent";
 import {
   nestedIcon,
+  nestedName,
   publishToolPresentation,
   type NestedCall,
   type NestedStatus,
@@ -74,7 +75,7 @@ const nestedRow = (th: Theme, call: Nested): string => {
   const ms = call.durationMs;
   const time = ms === undefined ? "" : ` ${th.fg("dim", ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`)}`;
   const args = call.args ? ` ${th.fg("muted", argsText(call.args))}` : "";
-  return `${icon} ${th.fg("toolTitle", call.name ?? "?")}${args}${time}`;
+  return `${icon} ${th.fg("toolTitle", nestedName(call.name ?? "?"))}${args}${time}`;
 };
 
 const body = (

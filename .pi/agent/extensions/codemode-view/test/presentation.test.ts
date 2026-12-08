@@ -67,3 +67,16 @@ test("nested metadata includes actual names and error status details", () => {
     ],
   );
 });
+
+test("nested MCP calls read mcp::server::tool", () => {
+  const rows = setup().body?.(
+    {
+      args: { code: "x" },
+      details: { calls: [{ name: "mcp__files__read_file", status: "ok" }] },
+      status: "ok",
+      output: "",
+    },
+    { th: theme, maxRows: 4, view: "expanded" },
+  );
+  assert.ok(rows?.some(row => row.includes("mcp::files::read_file")));
+});

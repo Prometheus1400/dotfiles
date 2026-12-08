@@ -22,6 +22,9 @@ export type NestedCall = {
   readonly error?: string;
 };
 
+/** A nested call's name for display: MCP tools read `mcp::server::tool` rather than `mcp__server__tool`. */
+export const nestedName = (name: string): string => (name.startsWith("mcp__") ? name.replaceAll("__", "::") : name);
+
 /** The glyph and tone for a nested call's status, shared by every view that lists nested calls. */
 export const nestedIcon = (th: Theme, status: NestedStatus): string =>
   status === "ok"
