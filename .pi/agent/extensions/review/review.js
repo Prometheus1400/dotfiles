@@ -158,7 +158,7 @@ async function api(path, body, signal) {
     });
   } catch (error) {
     if (signal?.aborted || !(error instanceof TypeError)) throw error;
-    throw new Error("The Pi dashboard is unavailable. Run /review in Pi and reopen its URL.");
+    throw new Error("The Pi dashboard is unavailable. Run /dashboard in Pi and reopen its URL.");
   }
   const value = await response.json();
   if (!response.ok) throw Object.assign(new Error(value.error || "The review request failed."), { status: response.status });
