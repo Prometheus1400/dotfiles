@@ -14,8 +14,8 @@ export function createSessionFetch(capability, { timeoutMs = requestTimeoutMs, e
   const deadlineMs = () => (typeof timeoutMs === "function" ? timeoutMs() : timeoutMs);
   let epoch = initial ? Promise.resolve(initial) : undefined,
     reloading = false;
-  const timed = async (url, { signal, retry, ...options }) => {
-    const limit = deadlineMs();
+  const timed = async (url, { signal, retry, minTimeoutMs = 0, ...options }) => {
+    const limit = Math.max(minTimeoutMs, deadlineMs() ?? requestTimeoutMs);
     const deadline = AbortSignal.timeout(limit);
     try {
       const response = await fetch(url, { ...options, signal: signal ? AbortSignal.any([signal, deadline]) : deadline });

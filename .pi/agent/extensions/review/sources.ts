@@ -1,17 +1,23 @@
-import { codeChanges, finishCode } from "./git-source.ts";
+import { codeChanges, finishCode, type CodeSnapshot } from "./git-source.ts";
 import { renderBlocks, readDocument, documents, imagePath, type Block, type ImageSources } from "./markdown.ts";
 import { isCodeTarget, type Target } from "./model.ts";
 import { digest, discover, type Workspace } from "./workspace.ts";
-import type { Change } from "../lib/git-diff.ts";
 
 export { documents, imagePath, renderBlocks };
 export { discover };
 export type { Block, ImageSources, Workspace };
 export type { Target } from "./model.ts";
 
-export type Snapshot = { id: string; title: string; description: string; revision: string } & (
-  { mode: "code"; files: Change[]; warning?: string } | { mode: "markdown"; path: string; source: string; blocks: Block[] }
-);
+export type MarkdownSnapshot = {
+  mode: "markdown";
+  path: string;
+  source: string;
+  blocks: Block[];
+  title: string;
+  description: string;
+  revision: string;
+};
+export type Snapshot = { id: string } & (({ mode: "code" } & CodeSnapshot) | MarkdownSnapshot);
 
 // `reuse` returns an already-built snapshot with the same ID, skipping highlighting and rendering.
 export async function snapshot(
@@ -37,7 +43,7 @@ export async function snapshot(
     mode: "markdown",
     path: target.path,
     source: document.source,
-    blocks: renderBlocks(document.source, document.images, document.tokens),
+    blocks: renderBlocks(document.source, document.images, document.tokens, target.path),
     title: "Review rendered Markdown",
     description: "Select a passage or comment on a whole block.",
     revision: "working tree",

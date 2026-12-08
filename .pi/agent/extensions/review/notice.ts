@@ -44,7 +44,7 @@ function targetLabel(target: unknown): string {
     case "unstaged":
       return "unstaged changes";
     case "pr":
-      return ref ? `PR #${ref}` : "pull request";
+      return "pull request";
     case "commit":
       return ref ? `commit ${ref.slice(0, 8)}` : "commit";
     default:

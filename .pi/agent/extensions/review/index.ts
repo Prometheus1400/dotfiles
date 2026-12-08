@@ -79,7 +79,7 @@ export default async function (pi: ExtensionAPI) {
         onChange: () => paint(ctx),
       },
       browserDefaults(readReview(pi, ctx)),
-      context.routes(ctx),
+      context.routes(ctx, () => pi.getSettings()),
     ];
   }
 

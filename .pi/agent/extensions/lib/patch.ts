@@ -11,6 +11,22 @@ type Chain = { readonly original: Method; readonly layers: Map<string, (next: Me
 const CHAINS = Symbol.for("kaleb.pi.lib.patch");
 type Host = { [CHAINS]?: Map<PropertyKey, Chain> } & Record<PropertyKey, unknown>;
 
+const SELF = Symbol("kaleb.pi.lib.patch.self");
+
+// Pi hands extensions its TUI behind a proxy that re-binds methods to whichever renderer is current. Patching
+// through it would store those re-binding closures, which call themselves once Pi swaps renderers, so layers
+// go on the object the proxy forwards to.
+const unwrapped = (target: object): Host => {
+  const probe = target as Record<symbol, unknown>;
+  probe[SELF] = function (this: unknown) {
+    return this;
+  };
+  const self = (probe[SELF] as () => unknown)();
+  const host = (typeof self === "object" && self ? self : target) as Host;
+  Reflect.deleteProperty(host, SELF);
+  return host;
+};
+
 /**
  * Wrap `target[method]` as layer `owner`. Registering the same owner again replaces its layer in place.
  * Returns a disposer that removes the layer, restoring the original once no layers remain.
@@ -21,7 +37,7 @@ export function wrapMethod<T extends object, K extends MethodKeys<T>>(
   owner: string,
   wrap: (next: T[K]) => T[K],
 ): () => void {
-  const host = target as unknown as Host;
+  const host = unwrapped(target);
   const chains = Object.hasOwn(host, CHAINS) && host[CHAINS] ? host[CHAINS] : (host[CHAINS] = new Map());
   let chain = chains.get(method);
   if (!chain) {

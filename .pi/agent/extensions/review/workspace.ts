@@ -9,7 +9,7 @@ const ignored = new Set(["node_modules", "vendor", "dist", "build"]);
 const mdPath = /\.(?:md|markdown|mdx)$/i;
 
 // `listing` says where Markdown comes from: a worktree's Git files, or every file under a plain or nested folder.
-export type Workspace = { id: string; root: string; name: string; branch: string; git: boolean; listing: "git" | "files" };
+export type Workspace = { id: string; root: string; name: string; branch: string; detached: boolean; git: boolean; listing: "git" | "files" };
 
 export async function walk(
   root: string,
@@ -38,13 +38,13 @@ async function describe(root: string, name: string, signal: AbortSignal): Promis
     .then(out => realpath(gitPath(out)))
     .catch(() => undefined);
   const inside = top !== undefined;
+  const symbolicBranch = inside
+    ? await git(root, ["symbolic-ref", "--short", "-q", "HEAD"], signal).then(gitPath).catch(() => undefined)
+    : undefined;
   const branch = !inside
     ? ""
-    : await git(root, ["symbolic-ref", "--short", "-q", "HEAD"], signal)
-        .then(gitPath)
-        .catch(() => git(root, ["rev-parse", "--short", "HEAD"], signal).then(out => `detached ${gitPath(out)}`))
-        .catch(() => "worktree");
-  return { id: digest(root), root, branch, name, git: inside, listing: top === root ? "git" : "files" };
+    : symbolicBranch ?? (await git(root, ["rev-parse", "--short", "HEAD"], signal).then(out => `detached ${gitPath(out)}`).catch(() => "worktree"));
+  return { id: digest(root), root, branch, detached: inside && !symbolicBranch, name, git: inside, listing: top === root ? "git" : "files" };
 }
 
 // The launch folder first, then each top-level entry (symlinked or not) that is a Git worktree root.

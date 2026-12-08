@@ -1,6 +1,7 @@
 import type { Side } from "../lib/git-diff.ts";
 
-export type CodeTarget = { mode: "code"; source: "unstaged" | "commit" | "pr"; ref: string };
+// `pr` is the open pull request for the selected worktree's branch.
+export type CodeTarget = { mode: "code"; source: "unstaged" | "commit"; ref: string } | { mode: "code"; source: "pr" };
 export type MarkdownTarget = { mode: "markdown"; path: string };
 export type Target = CodeTarget | MarkdownTarget;
 

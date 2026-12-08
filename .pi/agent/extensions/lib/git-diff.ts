@@ -1,7 +1,7 @@
 export type Side = "old" | "new";
 export type Row = { kind: "context" | "add" | "del"; old: number | null; new: number | null; text: string; html?: string };
 export type Hunk = { header: string; rows: Row[] };
-export type Change = { path: string; oldPath?: string; status: string; hunks: Hunk[]; notice?: string };
+export type Change = { path: string; oldPath?: string; status: string; hunks: Hunk[]; notice?: string; fingerprint?: string; deferred?: boolean };
 
 export function parseHunks(patch: string): Hunk[] {
   const hunks: Hunk[] = [];

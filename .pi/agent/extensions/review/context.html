@@ -15,27 +15,32 @@
 <header class="top">
   <div class="brand"><span class="mark" aria-hidden="true">π</span> Pi Dashboard</div>
   <div class="top-actions">
-    <div class="status"><span class="dot" id="signal" aria-hidden="true"></span><span id="connection" role="status">Connecting to Pi…</span></div>
+    <span id="inspecting" class="context-chip" hidden>Inspecting</span>
+    <div class="status"><span class="dot" id="signal" aria-hidden="true"></span><span id="connection">Connecting to Pi…</span></div>
     <button class="icon-btn" id="appearance" type="button" aria-label="Appearance" title="Appearance" aria-haspopup="dialog"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1v2m0 10v2M1 8h2m10 0h2M3 3l1.5 1.5m7 7L13 13M3 13l1.5-1.5m7-7L13 3"/></svg></button>
   </div>
 </header>
 <nav class="dashboard-nav" aria-label="Dashboard pages"><a href="/context" aria-current="page">Context</a><a id="code-link" href="/">Code</a><a id="markdown-link" href="/">Markdown</a></nav>
 <main class="context-main">
   <section class="context-intro"><p class="context-workspace" id="workspace"></p><h1>Context</h1><p>What’s in context now, and what each request actually processed.</p></section>
+  <div class="context-actions context-refresh"><p id="updated" class="context-meta">Waiting for the first update…</p><button class="btn" id="refresh" type="button">Refresh</button></div>
   <p class="context-error" id="error" role="alert" hidden></p>
+  <section class="context-card" aria-labelledby="totals-title" id="usage-totals"><h2 id="totals-title">Active branch totals</h2><div id="totals"><p>Loading…</p></div></section>
   <div class="context-grid">
     <section class="context-card" aria-labelledby="occupancy-title"><h2 id="occupancy-title">Current occupancy</h2><div id="occupancy"><p>Loading…</p></div></section>
     <section class="context-card" aria-labelledby="composition-title"><h2 id="composition-title">Context composition</h2><div id="composition"><p>Loading…</p></div></section>
   </div>
+  <section class="context-card" aria-labelledby="cache-title" id="cache-diagnostics"><h2 id="cache-title">Cache diagnostics</h2><div id="cache"><p>Loading…</p></div></section>
+  <section class="context-card" aria-labelledby="inspection-title">
+    <div class="context-actions"><h2 id="inspection-title">Message previews</h2><button class="btn" id="inspect" type="button" aria-controls="previews" aria-describedby="inspection-help">Inspect content</button></div>
+    <p class="context-muted" id="inspection-help">Off by default. Inspection can send secrets from prompts or tool output to this tab: up to 60 recent messages, 2,400 characters each. Images, tool arguments, and reasoning blocks are not sent. Stop or leave this page to clear the previews.</p>
+    <p class="context-meta" id="inspection-status" role="status" hidden></p>
+    <div id="previews"></div>
+  </section>
   <section class="context-card" aria-labelledby="timeline-title">
-    <div class="context-section-head"><div><h2 id="timeline-title">Turn timeline</h2><p class="context-muted">Tokens processed by each recorded request, including tool follow-ups. Select a bar for details.</p></div><span class="context-eyebrow">TOKENS / REQUEST</span></div>
+    <div class="context-section-head"><div><h2 id="timeline-title">Turn timeline</h2><p class="context-muted">Recorded requests, including tool follow-ups. Select a mark for details.</p></div><label class="context-meta" for="timeline-unit">Measure <select class="ref" id="timeline-unit"><option value="tokens">Tokens</option><option value="cost">Cost (USD)</option></select></label></div>
     <div id="timeline-chart"></div>
     <div id="timeline"><p>Loading…</p></div>
-  </section>
-  <section class="context-card" aria-labelledby="inspection-title">
-    <div class="context-actions"><h2 id="inspection-title">Message previews</h2><button class="btn" id="inspect" type="button" aria-pressed="false">Inspect content</button></div>
-    <p class="context-muted">Off by default. Enabling inspection sends bounded text previews to this browser tab. Images, tool arguments, and reasoning blocks are not included.</p>
-    <div id="previews"></div>
   </section>
 </main>
 <dialog id="appearance-dialog" aria-labelledby="appearance-title">

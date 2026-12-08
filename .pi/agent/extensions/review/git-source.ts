@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { extname } from "node:path";
 import hljs from "highlight.js/lib/common";
 import { run as runQuiet } from "../lib/exec.ts";
@@ -14,10 +15,13 @@ export async function run(cmd: "git" | "gh", args: string[], cwd: string, signal
     return await runQuiet(cmd, args, { cwd, maxBuffer, timeoutMs: cmd === "gh" ? 45_000 : 10_000, signal, input });
   } catch (error) {
     const e = error as { code?: string; killed?: boolean; stderr?: string };
-    if (e.code === "ENOENT") throw new Error(`${cmd} is not installed.`);
+    if (e.code === "ENOENT") throw new Error(cmd === "gh" ? "GitHub CLI (gh) is not installed. Install it to review pull requests." : "git is not installed.");
     if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw new Error(`${cmd} output is too large for review. Try a smaller change.`);
     if (e.killed || signal?.aborted) throw new Error(`${cmd} did not finish in time or was cancelled.`);
-    throw new Error(e.stderr?.trim().slice(0, 1500) || `${cmd} could not load this review target.`);
+    const detail = e.stderr?.trim().slice(0, 1500);
+    if (cmd === "gh" && detail && /not logged in|authentication required|http 401|credentials?[^\n]*(?:missing|invalid)|run gh auth login/i.test(detail))
+      throw new Error("GitHub CLI is not authenticated. Run `gh auth login` and retry the review.");
+    throw new Error(detail || `${cmd} could not load this review target.`);
   }
 }
 export const git = (root: string, args: string[], signal?: AbortSignal, input?: "") =>
@@ -72,7 +76,57 @@ async function highlightDiffs(files: Change[], signal: AbortSignal) {
     }
 }
 
-export type CodeSnapshot = { title: string; description: string; revision: string; files: Change[]; warning?: string };
+export type CodeTruncation = { files: number; hunks: number; rows: number };
+export type PullRequestIdentity = {
+  number: number;
+  title: string;
+  url: string;
+  repository: string;
+  base: { ref: string; sha: string };
+  head: { ref: string; sha: string };
+};
+export type CodeSnapshot = {
+  title: string;
+  description: string;
+  revision: string;
+  files: Change[];
+  pullRequest?: PullRequestIdentity;
+  truncation: CodeTruncation;
+  warning?: string;
+};
+const noTruncation = (): CodeTruncation => ({ files: 0, hunks: 0, rows: 0 });
+// Keep the bounded source patch, not a second set of parsed/highlighted rows, for the lifetime of the snapshot.
+const deferredPatches = new WeakMap<Change, string>();
+const snapshotRowLimit = 24_000;
+const initialFileRowLimit = 8_000;
+const loadedFileTextLimit = 2 * 1024 * 1024;
+
+function deferPatch(file: Change, hunks: Change["hunks"]) {
+  let rows = 0;
+  let bytes = 0;
+  for (const hunk of hunks) {
+    rows += hunk.rows.length;
+    bytes += Buffer.byteLength(hunk.header) + 1;
+    if (rows > snapshotRowLimit) return false;
+    for (const row of hunk.rows) bytes += Buffer.byteLength(row.text) + 2;
+    if (bytes > loadedFileTextLimit) return false;
+  }
+  const prefix = { add: "+", del: "-", context: " " };
+  const patch = hunks.map(h => `${h.header}\n${h.rows.map(row => prefix[row.kind] + row.text).join("\n")}`).join("\n");
+  deferredPatches.set(file, patch);
+  return true;
+}
+
+export function fullDiff(file: Change): Change {
+  const patch = deferredPatches.get(file);
+  return patch === undefined ? file : { ...file, hunks: parseHunks(patch), notice: undefined, deferred: false };
+}
+
+export async function loadFileDiff(file: Change, signal: AbortSignal) {
+  const full = fullDiff(file);
+  await highlightDiffs([full], signal);
+  return full;
+}
 
 export async function codeChanges(workspace: Workspace, target: CodeTarget, signal: AbortSignal): Promise<CodeSnapshot> {
   const { root, branch } = workspace;
@@ -101,6 +155,7 @@ export async function codeChanges(workspace: Workspace, target: CodeTarget, sign
     if (files.length > fileCountLimit) throw new Error("Too many changed files to review at once.");
     const untracked = nulList(others);
     let remaining = 2 * 1024 * 1024;
+    let oversizedUntracked = 0;
     const untrackedSlots = fileCountLimit - files.length;
     for (const path of untracked.slice(0, untrackedSlots)) {
       if (signal.aborted) break;
@@ -118,7 +173,9 @@ export async function codeChanges(workspace: Workspace, target: CodeTarget, sign
           : [];
         files.push({ path, status: "?", hunks, notice: hunks.length ? undefined : "Empty untracked file." });
       } catch (err) {
-        files.push({ path, status: "?", hunks: [], notice: (err as Error).message });
+        const notice = (err as Error).message;
+        if (notice === "File exceeds the review size limit.") oversizedUntracked++;
+        files.push({ path, status: "?", hunks: [], notice });
       }
     }
     return {
@@ -126,7 +183,8 @@ export async function codeChanges(workspace: Workspace, target: CodeTarget, sign
       description: "Working tree against the index, including untracked files. Staged changes aren’t included.",
       revision: "index → working tree",
       files,
-      warning: untracked.length > untrackedSlots ? "The file list was capped." : undefined,
+      truncation: { ...noTruncation(), files: Math.max(0, untracked.length - untrackedSlots) + oversizedUntracked },
+      warning: untracked.length > untrackedSlots ? `The file list was capped; ${untracked.length - untrackedSlots} untracked files were omitted.` : undefined,
     };
   }
   if (target.source === "commit") {
@@ -141,21 +199,42 @@ export async function codeChanges(workspace: Workspace, target: CodeTarget, sign
       description: `${branch} · Compared with the ${parents[1] ? "first parent" : "empty tree"}.`,
       revision: `${base} → ${oid}`,
       files,
+      truncation: noTruncation(),
     };
   }
 
-  // Resolve the repository in this worktree using the same selection rules as gh pr view.
-  const repo = JSON.parse(await gh(root, ["repo", "view", "--json", "nameWithOwner,url"], signal)) as {
-    nameWithOwner: string;
-    url: string;
-  };
-  const host = new URL(repo.url).hostname;
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo.nameWithOwner)) throw new Error("Could not determine the GitHub repository.");
-  const number = target.ref;
-  if (!/^[1-9]\d{0,9}$/.test(number)) throw new Error("Enter a pull request number.");
-  const endpoint = `repos/${repo.nameWithOwner}/pulls/${number}`;
-  const get = (...args: string[]) => gh(root, ["api", "--hostname", host, ...args], signal);
-  type Pull = { title: string; head: { sha: string }; base: { sha: string }; changed_files: number };
+  const currentBranch = gitPath(await git(root, ["rev-parse", "--abbrev-ref", "HEAD"], signal));
+  if (currentBranch === "HEAD") throw new Error("Pull request review is unavailable while HEAD is detached. Switch to the pull request branch and refresh.");
+
+  type PullView = { number: number; state: string; url: string };
+  let view: PullView;
+  try {
+    view = JSON.parse(
+      await gh(root, ["pr", "view", "--json", "number,state,url"], signal),
+    ) as PullView;
+  } catch (error) {
+    const detail = (error as Error).message;
+    if (/no pull requests? found|no pull request found|could not find.*pull request/i.test(detail))
+      throw new Error(`No pull request is associated with branch ${currentBranch}. Create one with \`gh pr create\`, then refresh.`);
+    throw error;
+  }
+  if (view.state !== "OPEN") throw new Error(`Pull request #${view.number} is ${view.state.toLowerCase()}; only open pull requests can be reviewed.`);
+  let prUrl: URL;
+  try {
+    prUrl = new URL(view.url);
+  } catch {
+    throw new Error("GitHub returned an invalid pull request URL.");
+  }
+  const match = /^\/([^/]+)\/([^/]+)\/pull\/([1-9]\d*)\/?$/.exec(prUrl.pathname);
+  if (prUrl.protocol !== "https:" || !match)
+    throw new Error("Could not determine the canonical repository from the pull request URL.");
+  const repository = `${decodeURIComponent(match[1]!)}/${decodeURIComponent(match[2]!)}`;
+  const number = Number(match[3]);
+  if (number !== view.number || !/^[\w.-]+\/[\w.-]+$/.test(repository))
+    throw new Error("GitHub returned inconsistent pull request identity.");
+  const endpoint = `repos/${repository}/pulls/${number}`;
+  const get = (...args: string[]) => gh(root, ["api", "--hostname", prUrl.hostname, ...args], signal);
+  type Pull = { title: string; head: { ref: string; sha: string }; base: { ref: string; sha: string }; changed_files: number };
   const pr = JSON.parse(await get(endpoint)) as Pull;
   if (pr.changed_files > fileCountLimit) throw new Error("Too many changed files to review at once.");
   type PullFile = { filename: string; previous_filename?: string; status: string; patch?: string };
@@ -184,27 +263,56 @@ export async function codeChanges(workspace: Workspace, target: CodeTarget, sign
   });
   return {
     title: `PR #${number} · ${pr.title}`,
-    description: `Pull request changes from ${repo.nameWithOwner}${prefix ? ` under ${prefix}` : ""}.`,
+    description: `Pull request changes from ${repository}${prefix ? ` under ${prefix}` : ""}.`,
     revision: `${pr.base.sha} → ${pr.head.sha}`,
     files,
-    warning: all.length !== pr.changed_files ? "GitHub did not return all changed files." : undefined,
+    pullRequest: {
+      number,
+      title: pr.title,
+      url: view.url,
+      repository,
+      base: { ref: pr.base.ref, sha: pr.base.sha },
+      head: { ref: pr.head.ref, sha: pr.head.sha },
+    },
+    truncation: { ...noTruncation(), files: Math.max(all.length - files.length, pr.changed_files - files.length) },
+    warning:
+      all.length !== pr.changed_files
+        ? `GitHub returned ${all.length} of ${pr.changed_files} changed files.`
+        : files.length !== all.length
+          ? `${all.length - files.length} changed files are outside this workspace folder.`
+          : undefined,
   };
 }
 
 export async function finishCode(data: CodeSnapshot, signal: AbortSignal): Promise<CodeSnapshot> {
-  let remaining = 24_000;
+  for (const file of data.files) {
+    file.fingerprint = createHash("sha256")
+      .update(JSON.stringify({ path: file.path, oldPath: file.oldPath, status: file.status, hunks: file.hunks }))
+      .digest("hex");
+  }
+
+  let remaining = snapshotRowLimit;
+  const omittedFiles = new Set<Change>();
   for (const file of data.files) {
     let rows = 0;
-    file.hunks = file.hunks.filter(hunk => {
-      if (hunk.rows.length > remaining || rows + hunk.rows.length > 8_000) {
-        file.notice = "Some hunks exceed the review size limit and aren’t shown.";
+    const hunks = file.hunks;
+    file.hunks = hunks.filter(hunk => {
+      if (hunk.rows.length > remaining || rows + hunk.rows.length > initialFileRowLimit) {
+        data.truncation.hunks++;
+        data.truncation.rows += hunk.rows.length;
+        omittedFiles.add(file);
         return false;
       }
       remaining -= hunk.rows.length;
       rows += hunk.rows.length;
       return true;
     });
+    if (omittedFiles.has(file)) {
+      if (deferPatch(file, hunks)) file.deferred = true;
+      file.notice = file.deferred ? "Some hunks weren’t loaded with the initial preview." : "Some hunks exceed the file review limit and aren’t shown.";
+    }
   }
+  data.truncation.files += omittedFiles.size;
   await highlightDiffs(data.files, signal);
   return data;
 }
