@@ -2,16 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { layoutDock } from "../agent/extensions/composer-layout/dock-spacing.ts";
 import { expandFill, HEADER_FILL } from "../agent/extensions/composer-layout/header-fill.ts";
-import {
-  dockActivity,
-  dockFill,
-  dockQueue,
-  dockTurnSummary,
-  dockWorking,
-  type DockWidget,
-} from "../agent/extensions/composer-layout/roles.ts";
+import { dockActivity, dockQueue, dockTurnSummary, dockWorking, type DockWidget } from "../agent/extensions/composer-layout/roles.ts";
 
-const fill = { [dockFill]: true } as const;
 const activity = { [dockActivity]: true } as const;
 const summary = { [dockTurnSummary]: true } as const;
 const queue = { [dockQueue]: true } as const;
@@ -76,10 +68,8 @@ test("one separator on top, reusing a blank row the status area ends with", () =
   assert.deepEqual(rows([spacer, {}, {}], [[""], ["PR #1", ""], ["", "Stock"]]), ["", "PR #1", "Stock"]);
 });
 
-test("fill and blank-only widgets keep their rows and sit first without gaps", () => {
-  const preview = ["", "", "Preview"];
+test("blank-only widgets keep their rows and sit first without gaps", () => {
   const hold = ["", ""];
-  assert.deepEqual(rows([spacer, {}, fill, summary], [[""], ["Stock"], preview, ["Usage"]]), ["", ...preview, "Stock", "", "Usage"]);
   assert.deepEqual(rows([spacer, {}, {}], [[""], ["Stock"], hold]), ["", ...hold, "Stock"]);
 });
 

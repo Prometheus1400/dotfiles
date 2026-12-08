@@ -65,10 +65,7 @@ test("discovers linked worktrees and sibling repositories; distinguishes staged 
   execFileSync("git", ["-C", other, "init", "-q"]);
   const workspaces = await discover(dir, signal);
   assert.deepEqual(new Set(workspaces.filter(w => w.git).map(w => w.name)), new Set(["repo", "feature", "other"]));
-  assert.deepEqual(
-    [(await discover(linked, signal))[0]?.branch, (await discover(linked, signal))[0]?.detached],
-    ["feature", false],
-  );
+  assert.deepEqual([(await discover(linked, signal))[0]?.branch, (await discover(linked, signal))[0]?.detached], ["feature", false]);
   const main = workspaces.find(w => w.root === root)!;
   const path = join(root, "retry file.ts");
   await writeFile(path, Array.from({ length: 40 }, (_, i) => (i === 1 ? "staged" : `line ${i + 1}`)).join("\n") + "\n");
@@ -483,7 +480,7 @@ test("accepts forwarded loopback authorities while enforcing origin and authoriz
   assert.equal(await forwarded("/", { Host: "localhost:65536" }), 403);
 });
 
-test("dashboard and review share a listener, keep review delivery, and revoke the URL on stop", async t => {
+test("dashboard starts a listener, keep review delivery, and revoke the URL on stop", async t => {
   const { root } = await fixture(t);
   const handlers = new Map<string, (...args: any[]) => any>();
   const sends: string[] = [];
@@ -519,7 +516,7 @@ test("dashboard and review share a listener, keep review delivery, and revoke th
       sends.push(text);
     },
   } as unknown as Parameters<typeof review>[0]);
-  const run = handlers.get("review")!,
+  const run = handlers.get("dashboard")!,
     dashboard = handlers.get("dashboard")!;
   t.after(() => dashboard("stop", ctx));
   await dashboard("", ctx);
@@ -577,7 +574,12 @@ test("dashboard and review share a listener, keep review delivery, and revoke th
   end({ message: { role: "user", content: sends[0] } }, ctx);
   end({ message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "This is a guide." }] } }, ctx);
   handlers.get("agent_settled")!({ aborted: false }, ctx);
-  assert.deepEqual((await api("messages"))[0], { ...message, state: "answered", reply: "This is a guide.", replyHtml: "<p>This is a guide.</p>\n" });
+  assert.deepEqual((await api("messages"))[0], {
+    ...message,
+    state: "answered",
+    reply: "This is a guide.",
+    replyHtml: "<p>This is a guide.</p>\n",
+  });
   assert.match(status ?? "", /Question sent/);
   await dashboard("stop", ctx);
   assert.equal(status, undefined);
@@ -624,7 +626,7 @@ test("fresh sessions keep the URL but isolate drafts, inspection grants, and del
       shutdown,
       settle,
       sends,
-      run: () => handlers.get("review")!("", ctx),
+      run: () => handlers.get("dashboard")!("", ctx),
       url: () => status && getOsc8LinkAtColumn(status, visibleWidth(status) - 1),
     };
   }

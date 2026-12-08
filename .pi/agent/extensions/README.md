@@ -215,7 +215,7 @@ Several of these attach through the shared decorator host in `composer/api.ts`; 
 
 ### composer-layout
 
-`composer-layout.ts` + `composer-layout/` (`roles.ts`, `dock-spacing.ts`, `header-fill.ts`). Lays out widgets above the composer in shared slots (`dockFill`, `dockActivity`, `dockTurnSummary`, `dockQueue`) and moves Pi's live working line into that dock. A `HEADER_FILL` row (the dashboard header ends with one) expands to the screen's spare rows, so a short conversation keeps the composer at the bottom. TUI only. Patches sibling render functions; a zero-row widget under the editor is how it finds them. Used by md-viewer, subagents, work-dock processes, turn-summary, and the composer queue.
+`composer-layout.ts` + `composer-layout/` (`roles.ts`, `dock-spacing.ts`, `header-fill.ts`). Lays out widgets above the composer in shared slots (`dockActivity`, `dockTurnSummary`, `dockQueue`) and moves Pi's live working line into that dock. A `HEADER_FILL` row (the dashboard header ends with one) expands to the screen's spare rows, so a short conversation keeps the composer at the bottom. TUI only. Patches sibling render functions; a zero-row widget under the editor is how it finds them. Used by subagents, work-dock processes, turn-summary, and the composer queue.
 
 - Disable: delete `composer-layout.ts` (widgets then stack in Pi's default order). Delete `composer-layout/` only if you also remove everything that imports `roles.ts`.
 
@@ -441,7 +441,7 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 `review/index.ts` + modules (server, web UI, tests). Starts a loopback web dashboard for the current session: context-window usage and composition, and code (unstaged, commit ref, GitHub PR) and Markdown review with draft comments sent back to Pi. Footer status `dashboard · <state> · Open ↗` links to Markdown (`review.page` = `context`, `code` or `markdown` picks the page). Full usage in [review/README.md](review/README.md).
 
-- Commands: `/dashboard` and `/review` start (or show) the server; `url` prints the full URL (keep it private; it grants access); `stop` closes it.
+- Commands: `/dashboard` starts (or shows) the server; `url` prints the full URL (keep it private; it grants access); `stop` closes it.
 - Settings: `settings.json` → `review`. Diff and text choices made in the browser win over these defaults:
 
 <!-- settings:review -->

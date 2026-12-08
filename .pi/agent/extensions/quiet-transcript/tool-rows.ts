@@ -1,4 +1,4 @@
-import { type KeybindingHints, type Theme, ToolExecutionComponent, type ToolRenderers } from "@earendil-works/pi-coding-agent";
+import { type KeybindingHints, type Theme, type ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { type Component, Container } from "@earendil-works/pi-tui";
 import type { ToolPresentation } from "./api.ts";
 import { createCallRenderer } from "./call-renderer.ts";

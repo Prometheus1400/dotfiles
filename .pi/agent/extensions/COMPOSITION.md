@@ -99,7 +99,6 @@ needs one of the shared positions, put a marker from
 [`composer-layout/roles.ts`](composer-layout/roles.ts) on the component returned
 by the widget factory:
 
-- `dockFill`: an expanding panel, such as the Markdown viewer.
 - `dockActivity`: a small live activity group, such as running subagents.
 - `dockTurnSummary`: the final summary above the editor.
 - `dockWorking`: the live working pane below other widgets, followed only by queued input.

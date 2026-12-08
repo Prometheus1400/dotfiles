@@ -32,8 +32,8 @@ test("/stock suggests supported options", async () => {
   assert.deepEqual(await values("/stock AAPL"), []);
 });
 
-test("/stash, /dashboard, and /review complete after extra spaces", async () => {
+test("/stash and /dashboard complete after extra spaces", async () => {
   assert.equal(await complete("/stash  p"), "/stash pop");
   assert.equal(await complete("/dashboard  u"), "/dashboard url");
-  assert.equal(await complete("/review  st"), "/review stop");
+  assert.equal(await complete("/dashboard  st"), "/dashboard stop");
 });
