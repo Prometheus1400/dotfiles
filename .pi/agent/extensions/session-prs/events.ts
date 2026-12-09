@@ -1,5 +1,5 @@
 import { parsePr, prLabel as refLabel } from "../lib/gh.ts";
-import { approvedButBlocked, ciOutcome, clean, type Metadata } from "./view.ts";
+import { approvedButBlocked, ciOutcome, clean, type CiOutcome, type Metadata } from "./view.ts";
 
 export type PrEvent = "merged" | "closed";
 
@@ -31,4 +31,17 @@ export const summarize = (url: string, meta?: Metadata): string => {
   const decision = clean(meta.reviewDecision).toLowerCase().replace(/_/g, " ");
   const review = approvedButBlocked(meta) ? `${decision}, merge blocked` : decision;
   return [prLabel(url), state, ci && `CI ${ci}`, review && `review: ${review}`, clean(meta.title)].filter(Boolean).join(" · ");
+};
+
+export type PrRow = { url: string; label: string; summary: string; state?: string; ci?: CiOutcome; review?: string; title?: string };
+
+/** Machine-readable form of {@link summarize}: absent fields are left out. */
+export const prRow = (url: string, meta?: Metadata): PrRow => {
+  const row: PrRow = { url, label: prLabel(url), summary: summarize(url, meta) };
+  if (!meta) return row;
+  const state = meta.isDraft && meta.state === "OPEN" ? "draft" : clean(meta.state).toLowerCase();
+  const ci = ciOutcome(meta.statusCheckRollup);
+  const review = clean(meta.reviewDecision).toLowerCase().replace(/_/g, " ");
+  const title = clean(meta.title);
+  return { ...row, ...(state && { state }), ...(ci && { ci }), ...(review && { review }), ...(title && { title }) };
 };

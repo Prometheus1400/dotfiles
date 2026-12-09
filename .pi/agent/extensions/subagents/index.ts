@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import { effectiveSettings } from "../lib/settings.ts";
 import { publishToolPresentation, requestQuietTranscript } from "../quiet-transcript/api.ts";
 import { publishDockProvider } from "../work-dock/api.ts";
 import { mountActivity } from "./activity-widget.ts";
@@ -35,7 +36,12 @@ export default function subagents(pi: ExtensionAPI) {
     if (!current) throw new Error("Subagents are not available for this session");
     return current.runtime;
   };
-  registerSubagentTools(pi, { runtime, definitions: () => definitions, canLaunch: true });
+  registerSubagentTools(pi, {
+    runtime,
+    definitions: () => definitions,
+    canLaunch: true,
+    maxLiveRuns: parseSubagentSettings(effectiveSettings(pi)).value.maxLiveRuns,
+  });
   pi.registerMessageRenderer(QUESTION_MESSAGE, renderSupervisorQuestion);
   pi.registerMessageRenderer("subagents-complete", renderSubagentCompletion);
   pi.registerEntryRenderer(ANSWER_ENTRY, renderSupervisorAnswer);
@@ -114,6 +120,7 @@ export default function subagents(pi: ExtensionAPI) {
                   parentId: request.run.id,
                   deny,
                   canLaunch: request.run.depth < settings.maxDepth,
+                  maxLiveRuns: settings.maxLiveRuns,
                   ask: request.ask,
                 });
               },

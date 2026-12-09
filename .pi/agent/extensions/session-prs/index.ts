@@ -4,7 +4,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "typebox";
 import { parsePr, samePr } from "../lib/gh.ts";
 import { readSessionPrs } from "./config.ts";
-import { detectEvent, eventMessage, prLabel, summarize, type PrEvent } from "./events.ts";
+import { detectEvent, eventMessage, prLabel, prRow, summarize, type PrEvent, type PrRow } from "./events.ts";
 import { readPr, type GhMetadata } from "./github.ts";
 import { PR_SNAPSHOT, type PrSnapshot } from "./snapshot.ts";
 import { renderPrStatus, type PrStatusDetails } from "./status-notice.ts";
@@ -142,7 +142,11 @@ export default function sessionPrs(pi: ExtensionAPI) {
     draw();
   };
 
-  const text = (value: string, details: Record<string, unknown> = {}) => ({ content: [{ type: "text" as const, text: value }], details });
+  const text = (value: string, details: Record<string, unknown> = {}, prs: PrRow[] = []) => ({
+    content: [{ type: "text" as const, text: value }],
+    details,
+    structuredContent: { prs },
+  });
   const resolveTarget = (input: string | undefined) => {
     const url = input && parsePr(input)?.url;
     if (!url) throw new Error("Expected a PR URL (https://host/owner/repo/pull/N) or owner/repo#N");
@@ -158,6 +162,19 @@ export default function sessionPrs(pi: ExtensionAPI) {
       "Actions: track (url) starts tracking an existing PR; untrack (url) stops; refresh (url optional) fetches current state, CI and review status for one tracked PR or all of them.",
       "Call track right after creating or being handed any PR you own or are shepherding, and untrack once it is merged or closed.",
     ].join(" "),
+    outputSchema: Type.Object({
+      prs: Type.Array(
+        Type.Object({
+          url: Type.String(),
+          label: Type.String(),
+          summary: Type.String(),
+          state: Type.Optional(Type.String()),
+          ci: Type.Optional(StringEnum(["failed", "passed", "pending"] as const)),
+          review: Type.Optional(Type.String()),
+          title: Type.Optional(Type.String()),
+        }),
+      ),
+    }),
     promptSnippet: "Track PRs created or shepherded in this session (track, untrack, refresh)",
     promptGuidelines: [
       'Use pr with action "track" immediately after creating a pull request (for example after gh pr create) or when the user hands you a PR to shepherd.',
@@ -180,20 +197,26 @@ export default function sessionPrs(pi: ExtensionAPI) {
         const lines = targets.map((url, i) =>
           results[i] ? summarize(url, meta.get(url)) : `${summarize(url, meta.get(url))} (could not refresh)`,
         );
-        return text(lines.join("\n"), { urls: targets });
+        return text(
+          lines.join("\n"),
+          { urls: targets },
+          targets.map(url => prRow(url, meta.get(url))),
+        );
       }
       const url = resolveTarget(params.url);
       if (params.action === "untrack") {
-        if (!urls.includes(url)) return text(`${prLabel(url)} was not tracked`, { url });
+        if (!urls.includes(url)) return text(`${prLabel(url)} was not tracked`, { url }, [prRow(url)]);
         removeTracked(url);
-        return text(`Stopped tracking ${prLabel(url)}`, { url });
+        return text(`Stopped tracking ${prLabel(url)}`, { url }, [prRow(url)]);
       }
       const data = await fetchMeta(url);
       if (!data) throw new Error(`Could not read ${prLabel(url)} with gh; check the URL, gh authentication and connectivity`);
       if (!urls.includes(url)) addTracked(url);
       apply(url, data, false);
       const terminal = data.state === "MERGED" || data.state === "CLOSED";
-      return text(`Tracking ${summarize(url, data)}${terminal ? "\nAlready finished; call untrack when done with it." : ""}`, { url });
+      return text(`Tracking ${summarize(url, data)}${terminal ? "\nAlready finished; call untrack when done with it." : ""}`, { url }, [
+        prRow(url, data),
+      ]);
     },
   });
 

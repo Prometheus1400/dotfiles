@@ -142,6 +142,11 @@ test("a running child receives steering and shuts down quietly", async () => {
   assert.doesNotMatch(runtime.status(launch.id).text, /Check the tests/);
   assert.match(runtime.status(launch.id, true).text, /Recent output[\s\S]*Check the tests/);
   assert.throws(() => runtime.status(launch.id!, true, "another-owner"), /No child subagent run/);
+  assert.equal(runtime.list().text, `${launch.id} · test run · running`);
+  assert.equal(runtime.list("another-owner").text, "No live subagent runs");
+  assert.deepEqual(launch.data, { id: launch.id, label: "test run" });
+  assert.deepEqual(runtime.list().data, { runs: [{ id: launch.id, label: "test run", state: "running" }] });
+  assert.equal(runtime.status(launch.id).data?.state, "running");
   await runtime.message(launch.id, "Focus on a single test");
   assert.deepEqual(steers, ["Focus on a single test"]);
   await runtime.shutdown();
@@ -155,6 +160,7 @@ test("results close with a stats line, and failures keep the latest reply", asyn
   });
   const done = await runtime.launch({ ...input, background: false }, { context: null });
   assert.match(done.text, /^All green\n\n\[Mock · \d+s\]$/);
+  assert.deepEqual(done.data, { id: done.id, label: "test run", result: done.text });
   assert.equal(runtime.registry.get(done.id ?? "")?.state, "done");
   const failed = await runtime.launch({ ...input, task: "fail", background: false }, { context: null });
   assert.equal(failed.error, true);

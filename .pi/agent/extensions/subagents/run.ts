@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
+import type { JsonObject } from "@earendil-works/pi-ai";
 import type { SubagentSettings } from "./config.ts";
 import type { Definition, Denials, Thinking } from "./definitions.ts";
 import { createRunRegistry, isLive, type Activity, type Attempt, type Outcome, type RunInfo } from "./registry.ts";
 import { describeRunStatus, resultStats, withPartial } from "./status.ts";
+import { singleLine } from "./text.ts";
 import type { TranscriptSource } from "./transcript-view.ts";
 import type { SupervisorAnswer, SupervisorQuestion } from "./supervisor-notice.ts";
 
@@ -42,7 +44,7 @@ export type Notice =
   | { type: "question"; details: SupervisorQuestion }
   | { type: "answered"; details: SupervisorAnswer }
   | { type: "complete"; content: string; details: CompletionDetails };
-export type ToolResponse = { text: string; id?: string; error?: boolean };
+export type ToolResponse = { text: string; id?: string; error?: boolean; data?: JsonObject };
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const required = (value: string, field: string) => {
@@ -149,7 +151,7 @@ export const createSubagentRuntime = <Context>(options: {
           details: { model },
         });
       }
-      return { text, id: run.id, error: outcome.state === "failed" };
+      return { text, id: run.id, error: outcome.state === "failed", data: { id: run.id, label: run.label, result: text } };
     })().finally(() => {
       if (blockingRoot) rootForeground--;
       if (!run.background) signal?.removeEventListener("abort", stop);
@@ -190,29 +192,38 @@ export const createSubagentRuntime = <Context>(options: {
         task,
         signal,
       );
-      return background ? { text: `Started ${definition.name}: ${label}\nRun ID: ${run.id}`, id: run.id } : work;
+      return background
+        ? { text: `Started ${definition.name}: ${label}\nRun ID: ${run.id}`, id: run.id, data: { id: run.id, label } }
+        : work;
     },
     async message(id: string, message: string, parentId?: string, signal?: AbortSignal): Promise<ToolResponse> {
       required(message, "message");
       const previous = registry.own(id, parentId);
       if (previous.state === "running") {
         await previous.session.steer(message);
-        return { text: `Steered ${previous.label}`, id };
+        return { text: `Steered ${previous.label}`, id, data: { id, label: previous.label } };
       }
       if (previous.state === "waiting") throw new Error("Subagent is waiting for subagent_reply");
       const run = registry.resume(id, parentId);
       const work = execute(run, async () => run.session, message, signal);
-      return run.background ? { text: `Resumed ${run.label}\nRun ID: ${id}`, id } : work;
+      return run.background ? { text: `Resumed ${run.label}\nRun ID: ${id}`, id, data: { id, label: run.label } } : work;
     },
     status(id: string, includeOutput = false, parentId?: string, includeActions = false): ToolResponse {
       const run = registry.own(id, parentId);
       const actions = includeActions ? ("session" in run ? run.session.transcript.messages() : []) : undefined;
-      return { id, text: describeRunStatus(run, registry.now(), includeOutput, actions) };
+      const text = describeRunStatus(run, registry.now(), includeOutput, actions);
+      return { id, text, data: { id, label: run.label, state: run.state, text } };
+    },
+    list(parentId?: string): ToolResponse {
+      const owned = registry.snapshot().filter(run => isLive(run) && run.parentId === parentId);
+      const runs = owned.map(({ id, label, state }) => ({ id, label, state }));
+      if (!runs.length) return { text: "No live subagent runs", data: { runs } };
+      return { text: owned.map(run => `${run.id} · ${singleLine(run.label)} · ${run.state}`).join("\n"), data: { runs } };
     },
     stop(id: string, parentId?: string): ToolResponse {
       const run = registry.own(id, parentId);
       if (!isLive(run) || !registry.stop(id, parentId)) throw new Error("Subagent is not active");
-      return { text: `Stopped ${run.label}`, id };
+      return { text: `Stopped ${run.label}`, id, data: { id, label: run.label } };
     },
     reply(questionId: string, answer: string): ToolResponse {
       if (!registry.reply(questionId, required(answer, "answer"))) throw new Error("No pending question with that ID");
