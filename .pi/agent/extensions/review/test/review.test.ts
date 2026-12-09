@@ -90,6 +90,10 @@ test("discovers linked worktrees and sibling repositories; distinguishes staged 
   assert.match(commit.description, /empty tree/);
   assert.ok(commit.files.some(f => f.status === "A" && f.path === "README.md"));
   assert.ok(commit.files.every(f => f.status === "A"));
+  // Unstaged: "staged"→"working" and "line 38"→"second hunk" in the tracked file, plus the untracked one-line file.
+  assert.deepEqual(current.stats, { additions: 3, deletions: 2 });
+  assert.equal(commit.stats.deletions, 0);
+  assert.ok(commit.stats.additions > 0);
 });
 
 test("scopes the launch folder inside a parent repository and lists top-level worktrees, symlinked or not", async t => {
@@ -258,7 +262,7 @@ test("lexes Markdown once per snapshot and skips rendering on reuse", async t =>
   assert.equal(parser.mock.callCount(), parseCount);
 });
 
-test("loads a paginated PR snapshot through gh and rejects a moving head", async t => {
+test("loads a paginated PR snapshot with its description and checks through gh and rejects a moving head", async t => {
   const { root, dir } = await fixture(t);
   const bin = join(dir, "bin");
   await mkdir(bin);
@@ -279,10 +283,27 @@ if (args[0] === 'pr') {
   const number = branch === 'feature' ? 44 : Number(fs.readFileSync(${JSON.stringify(join(dir, "gh-number"))}, 'utf8'));
   console.log(JSON.stringify({number,state:'OPEN',url:'https://github.com/upstream/relay/pull/'+number}));
 }
+else if (args.at(-1).includes('/check-runs')) {
+  if (fs.existsSync(${JSON.stringify(join(dir, "gh-checks-failure"))})) { console.error('gh: Resource not accessible by integration (HTTP 403)'); process.exit(1); }
+  const app = {name:'GitHub Actions'};
+  console.log(JSON.stringify([
+    {total_count:5,check_runs:[{name:'build',status:'completed',conclusion:'success',html_url:'https://github.com/upstream/relay/runs/1',app},{name:'lint',status:'in_progress',conclusion:null,html_url:'javascript:alert(1)',app}]},
+    {total_count:5,check_runs:[{name:'deploy-preview',status:'completed',conclusion:'cancelled',app},{name:'docs',status:'completed',conclusion:'skipped',app},{name:'e2e',status:'queued',conclusion:null,app}]},
+  ]));
+}
+else if (args.at(-1).includes('/status')) {
+  const statuses = fs.existsSync(${JSON.stringify(join(dir, "gh-checks-failure"))}) ? [] : [
+    {context:'ci/jenkins',state:'failure',description:'Build #12 failed',target_url:'https://ci.example/12'},
+    {context:'build',state:'success',description:null,target_url:null},
+    {context:'lint',state:'failure',description:'Lint failed',target_url:'https://ci.example/lint'},
+  ];
+  console.log(JSON.stringify({state:'failure',statuses}));
+}
 else if (args.includes('--paginate')) console.log(JSON.stringify([[{filename:'new name.ts',previous_filename:'old name.ts',status:'renamed',patch:'@@ -8 +8 @@\\n-old\\n+new'}],[{filename:'asset',status:'added'}]]));
 else { const file = ${JSON.stringify(join(dir, "gh-called"))};
 const endpoint = args.at(-1); const moving = endpoint.endsWith('/pulls/43'); const moved = moving && fs.existsSync(file); if (moving) fs.writeFileSync(file,'');
-console.log(JSON.stringify({title:'Update',base:{ref:'main',sha:'base'},head:{ref:'feature',sha:moved?'changed':'head'},changed_files:2})); }
+const body = endpoint.endsWith('/pulls/44') ? null : '## Summary\\n\\n- [x] Ship it <script>alert(1)</script>\\n\\n<!-- template -->';
+console.log(JSON.stringify({title:'Update',body,base:{ref:'main',sha:'base'},head:{ref:'feature',sha:moved?'changed':'head'},changed_files:2})); }
 `,
     { mode: 0o755 },
   );
@@ -291,7 +312,8 @@ console.log(JSON.stringify({title:'Update',base:{ref:'main',sha:'base'},head:{re
   const result = await snapshot(w, { mode: "code", source: "pr" }, signal);
   if (result.mode !== "code") assert.fail();
   assert.equal(result.title, "PR #42 · Update");
-  assert.deepEqual(result.pullRequest, {
+  const { description, checks, ...identity } = result.pullRequest!;
+  assert.deepEqual(identity, {
     number: 42,
     title: "Update",
     url: "https://github.com/upstream/relay/pull/42",
@@ -299,6 +321,22 @@ console.log(JSON.stringify({title:'Update',base:{ref:'main',sha:'base'},head:{re
     base: { ref: "main", sha: "base" },
     head: { ref: "feature", sha: "head" },
   });
+  assert.match(description, /<h2>Summary<\/h2>/);
+  assert.match(description, /<input type="checkbox" disabled checked/);
+  assert.doesNotMatch(description, /<script|alert|template/);
+  // Check runs and commit statuses merge by name, keep the worst state, and list failures first.
+  assert.deepEqual(checks, {
+    checks: [
+      { name: "ci/jenkins", state: "failing", source: "Commit status", note: "Build #12 failed", url: "https://ci.example/12" },
+      { name: "deploy-preview", state: "failing", source: "GitHub Actions", note: "cancelled", url: undefined },
+      { name: "lint", state: "failing", source: "Commit status", note: "Lint failed", url: "https://ci.example/lint" },
+      { name: "e2e", state: "pending", source: "GitHub Actions", note: "queued", url: undefined },
+      { name: "build", state: "passing", source: "GitHub Actions", note: "", url: "https://github.com/upstream/relay/runs/1" },
+      { name: "docs", state: "skipped", source: "GitHub Actions", note: "", url: undefined },
+    ],
+  });
+  const unstaged = await snapshot(w, { mode: "code", source: "unstaged", ref: "" }, signal);
+  assert.equal(unstaged.mode === "code" && unstaged.pullRequest, undefined);
   assert.equal(result.truncation.files, 0);
   assert.equal(result.files[0]?.oldPath, "old name.ts");
   assert.match(result.files[0]?.fingerprint ?? "", /^[a-f0-9]{64}$/);
@@ -313,8 +351,14 @@ console.log(JSON.stringify({title:'Update',base:{ref:'main',sha:'base'},head:{re
   await assert.rejects(snapshot(w, { mode: "code", source: "pr" }, signal), /GitHub CLI is not authenticated.*gh auth login/);
   await rm(failure);
   execFileSync("git", ["-C", root, "switch", "-qc", "feature"]);
+  await writeFile(join(dir, "gh-checks-failure"), "");
   const switched = await snapshot(w, { mode: "code", source: "pr" }, signal);
   assert.equal(switched.title, "PR #44 · Update");
+  if (switched.mode !== "code") assert.fail();
+  // No description and unreadable checks leave the review itself intact.
+  assert.equal(switched.pullRequest?.description, "");
+  assert.deepEqual(switched.pullRequest?.checks, { checks: [], unavailable: "gh: Resource not accessible by integration (HTTP 403)" });
+  assert.equal(switched.files.length, 2);
   execFileSync("git", ["-C", root, "checkout", "--detach", "-q", "HEAD"]);
   assert.equal((await discover(root, signal))[0]?.detached, true);
   await assert.rejects(snapshot(w, { mode: "code", source: "pr" }, signal), /HEAD is detached/);

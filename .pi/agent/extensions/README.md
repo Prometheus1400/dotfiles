@@ -439,7 +439,7 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 ### review
 
-`review/index.ts` + modules (server, web UI, tests). Starts a loopback web dashboard for the current session: context-window usage and composition, and code (unstaged, commit ref, GitHub PR) and Markdown review with draft comments sent back to Pi. Footer status `dashboard · <state> · Open ↗` links to Markdown (`review.page` = `context`, `code` or `markdown` picks the page). Full usage in [review/README.md](review/README.md).
+`review/index.ts` + modules (server, web UI, tests). Starts a loopback web dashboard for the current session: context-window usage and composition, and code (unstaged, commit ref, GitHub PR) and Markdown review with draft comments sent back to Pi. In code diffs, hovering an identifier previews its definition and `⌘`/`Ctrl`+click jumps to it (search-based, at the reviewed revision). Footer status `dashboard · <state> · Open ↗` links to Markdown (`review.page` = `context`, `code` or `markdown` picks the page). Full usage in [review/README.md](review/README.md).
 
 - Commands: `/dashboard` starts (or shows) the server; `url` prints the full URL (keep it private; it grants access); `stop` closes it.
 - Settings: `settings.json` → `review`. Diff and text choices made in the browser win over these defaults:

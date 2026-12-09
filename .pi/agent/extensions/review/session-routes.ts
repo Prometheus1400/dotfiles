@@ -2,8 +2,10 @@ import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createReviewDelivery, type DeliveryPort, type ReviewDelivery } from "./delivery.ts";
 import { diffQuote, type Change } from "../lib/git-diff.ts";
+import { validSymbol } from "./definitions.ts";
 import { fullDiff, loadFileDiff } from "./git-source.ts";
 import { HttpError, readJson, sendJson } from "./http.ts";
+import { findDefinitions, readFileText, safeRelativePath } from "./lookup.ts";
 import { markdownSpan, relocateMarkdownSpan } from "./markdown-anchors.ts";
 import { DocumentUnavailable, documentListing, readDocumentSource, renderBlocks, renderReply } from "./markdown.ts";
 import type { Anchor, FileAnchor, MarkdownAnchor } from "./model.ts";
@@ -503,6 +505,26 @@ export function createReviewSession(...[cwd, port, defaults, context]: SessionBi
       res.once("close", () => cancelled.abort());
       const signal = AbortSignal.any([abort.signal, cancelled.signal]);
       return reply(res, 200, await bounded(() => loadFileDiff(file, signal)));
+    }
+    if (req.url === "/api/definitions" || req.url === "/api/file-text") {
+      const cached = snapshots.get(id(body.snapshot));
+      if (!cached) throw new HttpError(409, "This snapshot expired. Refresh the review and retry.");
+      const { data, workspace } = cached;
+      if (data.mode !== "code") throw new HttpError(400, "Symbol lookup is only available in code reviews.");
+      const path = string(body.path, 4096);
+      if (!safeRelativePath(path)) throw new HttpError(400, "Invalid file path.");
+      const cancelled = new AbortController();
+      res.once("close", () => cancelled.abort());
+      const signal = AbortSignal.any([abort.signal, cancelled.signal]);
+      if (req.url === "/api/definitions") {
+        if (!validSymbol(body.symbol)) throw new HttpError(400, "Invalid symbol.");
+        const symbol = body.symbol,
+          changed = new Set(data.files.map(file => file.path));
+        return reply(res, 200, await bounded(() => findDefinitions(workspace.root, data.lookup, symbol, path, changed, signal)));
+      }
+      const line = body.line;
+      if (typeof line !== "number" || !Number.isSafeInteger(line) || line < 1) throw new HttpError(400, "Invalid line.");
+      return reply(res, 200, await bounded(() => readFileText(workspace.root, data.lookup, path, line, signal)));
     }
     if (req.url !== "/api/drafts" && req.url !== "/api/send") throw new HttpError(404, "Not found.");
     const cached = snapshots.get(id(body.snapshot));

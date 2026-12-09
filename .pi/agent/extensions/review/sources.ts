@@ -1,5 +1,5 @@
-import { codeChanges, finishCode, type CodeSnapshot } from "./git-source.ts";
-import { renderBlocks, readDocument, documents, imagePath, type Block, type ImageSources } from "./markdown.ts";
+import { codeChanges, finishCode, type CodeSnapshot, type PullRequestIdentity } from "./git-source.ts";
+import { renderBlocks, renderReply, readDocument, documents, imagePath, type Block, type ImageSources } from "./markdown.ts";
 import { isCodeTarget, type Target } from "./model.ts";
 import { digest, discover, type Workspace } from "./workspace.ts";
 
@@ -17,7 +17,19 @@ export type MarkdownSnapshot = {
   description: string;
   revision: string;
 };
-export type Snapshot = { id: string } & (({ mode: "code" } & CodeSnapshot) | MarkdownSnapshot);
+/** `description` is the sanitized HTML of the pull request body, empty when there is none. */
+export type PullRequest = Omit<PullRequestIdentity, "body"> & { description: string };
+export type CodeReview = Omit<CodeSnapshot, "pullRequest"> & { pullRequest?: PullRequest };
+export type Snapshot = { id: string } & (({ mode: "code" } & CodeReview) | MarkdownSnapshot);
+
+// GitHub descriptions get the same sanitizer as Pi's replies; one that fails to render is left out.
+const describe = (body: string) => {
+  try {
+    return body ? renderReply(body).trim() : "";
+  } catch {
+    return "";
+  }
+};
 
 // `reuse` returns an already-built snapshot with the same ID, skipping highlighting and rendering.
 export async function snapshot(
@@ -32,7 +44,10 @@ export async function snapshot(
     const id = digest([workspace.id, target, data]);
     const built = reuse(id);
     if (built) return built;
-    return { id, mode: "code", ...(await finishCode(data, signal)) };
+    const { pullRequest, ...code } = await finishCode(data, signal);
+    if (!pullRequest) return { id, mode: "code", ...code };
+    const { body, ...pr } = pullRequest;
+    return { id, mode: "code", ...code, pullRequest: { ...pr, description: describe(body) } };
   }
   const document = await readDocument(workspace, target.path, signal);
   const id = digest([workspace.id, target, document.source, [...document.images.values()].map(digest)]);

@@ -22,6 +22,7 @@ const assets = {
   "/render.js": ["render.js", "text/javascript; charset=utf-8"],
   "/annotate.js": ["annotate.js", "text/javascript; charset=utf-8"],
   "/snapshot.js": ["snapshot.js", "text/javascript; charset=utf-8"],
+  "/symbols.js": ["symbols.js", "text/javascript; charset=utf-8"],
   "/context": ["context.html", "text/html; charset=utf-8"],
   "/context.js": ["context.js", "text/javascript; charset=utf-8"],
   "/appearance.js": ["appearance.js", "text/javascript; charset=utf-8"],

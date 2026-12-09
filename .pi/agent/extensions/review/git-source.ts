@@ -15,11 +15,16 @@ export async function run(cmd: "git" | "gh", args: string[], cwd: string, signal
     return await runQuiet(cmd, args, { cwd, maxBuffer, timeoutMs: cmd === "gh" ? 45_000 : 10_000, signal, input });
   } catch (error) {
     const e = error as { code?: string; killed?: boolean; stderr?: string };
-    if (e.code === "ENOENT") throw new Error(cmd === "gh" ? "GitHub CLI (gh) is not installed. Install it to review pull requests." : "git is not installed.");
+    if (e.code === "ENOENT")
+      throw new Error(cmd === "gh" ? "GitHub CLI (gh) is not installed. Install it to review pull requests." : "git is not installed.");
     if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw new Error(`${cmd} output is too large for review. Try a smaller change.`);
     if (e.killed || signal?.aborted) throw new Error(`${cmd} did not finish in time or was cancelled.`);
     const detail = e.stderr?.trim().slice(0, 1500);
-    if (cmd === "gh" && detail && /not logged in|authentication required|http 401|credentials?[^\n]*(?:missing|invalid)|run gh auth login/i.test(detail))
+    if (
+      cmd === "gh" &&
+      detail &&
+      /not logged in|authentication required|http 401|credentials?[^\n]*(?:missing|invalid)|run gh auth login/i.test(detail)
+    )
       throw new Error("GitHub CLI is not authenticated. Run `gh auth login` and retry the review.");
     throw new Error(detail || `${cmd} could not load this review target.`);
   }
@@ -43,6 +48,12 @@ function highlightedLines(source: string, language: string): string[] {
       return token;
     })
     .split("\n");
+}
+
+/** Highlighted HTML per line for a file whose extension highlight.js knows, else undefined. */
+export function highlightFile(path: string, source: string): string[] | undefined {
+  const language = extname(path).slice(1).toLowerCase();
+  return hljs.getLanguage(language) ? highlightedLines(source, language) : undefined;
 }
 
 // Highlighting is the costliest step of a snapshot; yield between chunks so the server keeps answering other requests.
@@ -77,6 +88,11 @@ async function highlightDiffs(files: Change[], signal: AbortSignal) {
 }
 
 export type CodeTruncation = { files: number; hunks: number; rows: number };
+// Buckets follow `gh pr checks`: cancelled, timed-out, and action-required runs count as failing.
+export type CheckState = "failing" | "pending" | "passing" | "skipped";
+export type Check = { name: string; state: CheckState; source: string; note: string; url?: string };
+/** `unavailable` explains why some or all of the checks couldn't be loaded. */
+export type PullRequestChecks = { checks: Check[]; unavailable?: string };
 export type PullRequestIdentity = {
   number: number;
   title: string;
@@ -84,12 +100,20 @@ export type PullRequestIdentity = {
   repository: string;
   base: { ref: string; sha: string };
   head: { ref: string; sha: string };
+  /** Markdown source; empty when the pull request has no description. */
+  body: string;
+  checks: PullRequestChecks;
 };
+export type DiffStats = { additions: number; deletions: number };
+/** Where symbol lookups read files: the reviewed commit's tree, or the working tree for unstaged changes. */
+export type LookupRevision = { kind: "tree"; oid: string } | { kind: "worktree" };
 export type CodeSnapshot = {
   title: string;
   description: string;
   revision: string;
+  lookup: LookupRevision;
   files: Change[];
+  stats: DiffStats;
   pullRequest?: PullRequestIdentity;
   truncation: CodeTruncation;
   warning?: string;
@@ -128,7 +152,54 @@ export async function loadFileDiff(file: Change, signal: AbortSignal) {
   return full;
 }
 
-export async function codeChanges(workspace: Workspace, target: CodeTarget, signal: AbortSignal): Promise<CodeSnapshot> {
+const checkOrder: Record<CheckState, number> = { failing: 0, pending: 1, passing: 2, skipped: 3 };
+const webUrl = (value: string | null | undefined) => {
+  try {
+    return value && /^https?:$/.test(new URL(value).protocol) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+};
+const words = (value: string) => value.replace(/_/g, " ");
+type CheckRun = { name: string; status: string; conclusion: string | null; html_url?: string | null; app?: { name?: string } | null };
+type CommitStatus = { context: string; state: string; description?: string | null; target_url?: string | null };
+const runCheck = (run: CheckRun): Check => {
+  const state: CheckState =
+    run.status !== "completed"
+      ? "pending"
+      : run.conclusion === "success"
+        ? "passing"
+        : run.conclusion === "skipped" || run.conclusion === "neutral"
+          ? "skipped"
+          : "failing";
+  // The state already says success, failure, or skipped; keep the conclusions and progress it folds together.
+  const note =
+    run.status !== "completed"
+      ? words(run.status)
+      : ["success", "failure", "skipped"].includes(run.conclusion ?? "")
+        ? ""
+        : words(run.conclusion ?? "");
+  return { name: run.name, state, source: run.app?.name || "Check run", note, url: webUrl(run.html_url) };
+};
+const statusCheck = (status: CommitStatus): Check => ({
+  name: status.context,
+  state: status.state === "success" ? "passing" : status.state === "pending" ? "pending" : "failing",
+  source: "Commit status",
+  note: status.description?.trim() || (status.state === "error" ? "error" : ""),
+  url: webUrl(status.target_url),
+});
+
+/** Merge check runs and legacy commit statuses into one list: one entry per name, keeping the worst state, failures first. */
+export function mergeChecks(runs: CheckRun[], statuses: CommitStatus[]): Check[] {
+  const byName = new Map<string, Check>();
+  for (const check of [...runs.map(runCheck), ...statuses.map(statusCheck)]) {
+    const seen = byName.get(check.name);
+    if (!seen || checkOrder[check.state] < checkOrder[seen.state]) byName.set(check.name, check);
+  }
+  return [...byName.values()].sort((a, b) => checkOrder[a.state] - checkOrder[b.state] || a.name.localeCompare(b.name));
+}
+
+export async function codeChanges(workspace: Workspace, target: CodeTarget, signal: AbortSignal): Promise<Omit<CodeSnapshot, "stats">> {
   const { root, branch } = workspace;
   const diffFlags = [
     "diff",
@@ -182,9 +253,13 @@ export async function codeChanges(workspace: Workspace, target: CodeTarget, sign
       title: "Review unstaged changes",
       description: "Working tree against the index, including untracked files. Staged changes aren’t included.",
       revision: "index → working tree",
+      lookup: { kind: "worktree" },
       files,
       truncation: { ...noTruncation(), files: Math.max(0, untracked.length - untrackedSlots) + oversizedUntracked },
-      warning: untracked.length > untrackedSlots ? `The file list was capped; ${untracked.length - untrackedSlots} untracked files were omitted.` : undefined,
+      warning:
+        untracked.length > untrackedSlots
+          ? `The file list was capped; ${untracked.length - untrackedSlots} untracked files were omitted.`
+          : undefined,
     };
   }
   if (target.source === "commit") {
@@ -198,27 +273,28 @@ export async function codeChanges(workspace: Workspace, target: CodeTarget, sign
       title: `Review commit ${oid.slice(0, 8)}`,
       description: `${branch} · Compared with the ${parents[1] ? "first parent" : "empty tree"}.`,
       revision: `${base} → ${oid}`,
+      lookup: { kind: "tree", oid },
       files,
       truncation: noTruncation(),
     };
   }
 
   const currentBranch = gitPath(await git(root, ["rev-parse", "--abbrev-ref", "HEAD"], signal));
-  if (currentBranch === "HEAD") throw new Error("Pull request review is unavailable while HEAD is detached. Switch to the pull request branch and refresh.");
+  if (currentBranch === "HEAD")
+    throw new Error("Pull request review is unavailable while HEAD is detached. Switch to the pull request branch and refresh.");
 
   type PullView = { number: number; state: string; url: string };
   let view: PullView;
   try {
-    view = JSON.parse(
-      await gh(root, ["pr", "view", "--json", "number,state,url"], signal),
-    ) as PullView;
+    view = JSON.parse(await gh(root, ["pr", "view", "--json", "number,state,url"], signal)) as PullView;
   } catch (error) {
     const detail = (error as Error).message;
     if (/no pull requests? found|no pull request found|could not find.*pull request/i.test(detail))
       throw new Error(`No pull request is associated with branch ${currentBranch}. Create one with \`gh pr create\`, then refresh.`);
     throw error;
   }
-  if (view.state !== "OPEN") throw new Error(`Pull request #${view.number} is ${view.state.toLowerCase()}; only open pull requests can be reviewed.`);
+  if (view.state !== "OPEN")
+    throw new Error(`Pull request #${view.number} is ${view.state.toLowerCase()}; only open pull requests can be reviewed.`);
   let prUrl: URL;
   try {
     prUrl = new URL(view.url);
@@ -226,19 +302,43 @@ export async function codeChanges(workspace: Workspace, target: CodeTarget, sign
     throw new Error("GitHub returned an invalid pull request URL.");
   }
   const match = /^\/([^/]+)\/([^/]+)\/pull\/([1-9]\d*)\/?$/.exec(prUrl.pathname);
-  if (prUrl.protocol !== "https:" || !match)
-    throw new Error("Could not determine the canonical repository from the pull request URL.");
+  if (prUrl.protocol !== "https:" || !match) throw new Error("Could not determine the canonical repository from the pull request URL.");
   const repository = `${decodeURIComponent(match[1]!)}/${decodeURIComponent(match[2]!)}`;
   const number = Number(match[3]);
   if (number !== view.number || !/^[\w.-]+\/[\w.-]+$/.test(repository))
     throw new Error("GitHub returned inconsistent pull request identity.");
   const endpoint = `repos/${repository}/pulls/${number}`;
   const get = (...args: string[]) => gh(root, ["api", "--hostname", prUrl.hostname, ...args], signal);
-  type Pull = { title: string; head: { ref: string; sha: string }; base: { ref: string; sha: string }; changed_files: number };
+  type Pull = {
+    title: string;
+    body: string | null;
+    head: { ref: string; sha: string };
+    base: { ref: string; sha: string };
+    changed_files: number;
+  };
   const pr = JSON.parse(await get(endpoint)) as Pull;
   if (pr.changed_files > fileCountLimit) throw new Error("Too many changed files to review at once.");
   type PullFile = { filename: string; previous_filename?: string; status: string; patch?: string };
-  const pages = JSON.parse(await get("--paginate", "--slurp", `${endpoint}/files?per_page=100`)) as PullFile[][];
+  // CI and the description are context: a failure to load them degrades the header instead of the review.
+  const reason = (error: unknown) => {
+    signal.throwIfAborted();
+    return (error as Error).message.split("\n", 1)[0]!.slice(0, 200);
+  };
+  const commit = `repos/${repository}/commits/${pr.head.sha}`;
+  const [pages, runs, statuses] = await Promise.all([
+    get("--paginate", "--slurp", `${endpoint}/files?per_page=100`).then(text => JSON.parse(text) as PullFile[][]),
+    get("--paginate", "--slurp", `${commit}/check-runs?per_page=100`)
+      .then(text => ({ ok: (JSON.parse(text) as { check_runs?: CheckRun[] }[]).flatMap(page => page.check_runs ?? []) }))
+      .catch(error => ({ error: reason(error) })),
+    get(`${commit}/status?per_page=100`)
+      .then(text => ({ ok: (JSON.parse(text) as { statuses?: CommitStatus[] }).statuses ?? [] }))
+      .catch(error => ({ error: reason(error) })),
+  ]);
+  const unavailable = "error" in runs ? runs.error : "error" in statuses ? statuses.error : undefined;
+  const checks: PullRequestChecks = {
+    checks: mergeChecks("ok" in runs ? runs.ok : [], "ok" in statuses ? statuses.ok : []),
+    ...(unavailable && { unavailable }),
+  };
   const after = JSON.parse(await get(endpoint)) as Pull;
   if (pr.base.sha !== after.base.sha || pr.head.sha !== after.head.sha)
     throw new Error("The pull request changed while loading. Refresh to retry.");
@@ -265,6 +365,7 @@ export async function codeChanges(workspace: Workspace, target: CodeTarget, sign
     title: `PR #${number} · ${pr.title}`,
     description: `Pull request changes from ${repository}${prefix ? ` under ${prefix}` : ""}.`,
     revision: `${pr.base.sha} → ${pr.head.sha}`,
+    lookup: { kind: "tree", oid: pr.head.sha },
     files,
     pullRequest: {
       number,
@@ -273,6 +374,8 @@ export async function codeChanges(workspace: Workspace, target: CodeTarget, sign
       repository,
       base: { ref: pr.base.ref, sha: pr.base.sha },
       head: { ref: pr.head.ref, sha: pr.head.sha },
+      body: pr.body?.trim() ?? "",
+      checks,
     },
     truncation: { ...noTruncation(), files: Math.max(all.length - files.length, pr.changed_files - files.length) },
     warning:
@@ -284,7 +387,17 @@ export async function codeChanges(workspace: Workspace, target: CodeTarget, sign
   };
 }
 
-export async function finishCode(data: CodeSnapshot, signal: AbortSignal): Promise<CodeSnapshot> {
+// Counted before the preview is trimmed, so totals cover every row Git or GitHub reported.
+const diffStats = (files: Change[]): DiffStats => {
+  const rows = files.flatMap(file => file.hunks.flatMap(hunk => hunk.rows));
+  return {
+    additions: rows.filter(row => row.kind === "add").length,
+    deletions: rows.filter(row => row.kind === "del").length,
+  };
+};
+
+export async function finishCode(data: Omit<CodeSnapshot, "stats">, signal: AbortSignal): Promise<CodeSnapshot> {
+  const stats = diffStats(data.files);
   for (const file of data.files) {
     file.fingerprint = createHash("sha256")
       .update(JSON.stringify({ path: file.path, oldPath: file.oldPath, status: file.status, hunks: file.hunks }))
@@ -309,10 +422,12 @@ export async function finishCode(data: CodeSnapshot, signal: AbortSignal): Promi
     });
     if (omittedFiles.has(file)) {
       if (deferPatch(file, hunks)) file.deferred = true;
-      file.notice = file.deferred ? "Some hunks weren’t loaded with the initial preview." : "Some hunks exceed the file review limit and aren’t shown.";
+      file.notice = file.deferred
+        ? "Some hunks weren’t loaded with the initial preview."
+        : "Some hunks exceed the file review limit and aren’t shown.";
     }
   }
   data.truncation.files += omittedFiles.size;
   await highlightDiffs(data.files, signal);
-  return data;
+  return { ...data, stats };
 }

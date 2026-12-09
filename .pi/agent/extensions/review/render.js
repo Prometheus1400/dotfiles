@@ -2,10 +2,67 @@ import { markdownPassage } from "./annotate.js";
 import { fileInfo, fileTree } from "./navigation.js";
 import { $, button, esc, icon, opt, tabs, tag, where } from "./dom.js";
 
+const checkStates = [
+  ["failing", "✗", "failing", "Failing"],
+  ["pending", "●", "pending", "Pending"],
+  ["passing", "✓", "passing", "Passed"],
+  ["skipped", "–", "skipped", "Skipped"],
+];
+const checkLabel = Object.fromEntries(
+  checkStates.map(([state, mark, , label]) => [state, `<span aria-hidden="true">${mark}</span> ${label}`]),
+);
+const plainText = html => {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  return template.content.textContent.replace(/\s+/g, " ").trim();
+};
+// Description and checks start folded to one line each so the first file stays in view; counts show without expanding.
+function prContext(pr, isOpen) {
+  const section = (name, title, summary, content) =>
+    `<details class="pr-section" data-pr-section="${name}" ${isOpen(name) ? "open" : ""}><summary>${icon("chevron")}<span class="label pr-section-title">${title}</span>${summary}</summary>${content}</details>`;
+  const row = (title, text) =>
+    `<div class="pr-section pr-row"><span class="label pr-section-title">${title}</span><span class="hint">${esc(text)}</span></div>`;
+  const description = pr.description
+    ? section(
+        "description",
+        "Description",
+        `<span class="pr-preview">${esc(plainText(pr.description).slice(0, 300))}</span>`,
+        `<div class="pr-body rendered-reply">${pr.description}</div>`,
+      )
+    : "";
+  const { checks, unavailable } = pr.checks;
+  const counts = checkStates
+    .map(([state, mark, word]) => [state, mark, word, checks.filter(check => check.state === state).length])
+    .filter(([, , , count]) => count)
+    .map(
+      ([state, mark, word, count]) =>
+        `<span class="ci-count" data-state="${state}"><span aria-hidden="true">${mark}</span> ${count} ${word}</span>`,
+    )
+    .join("");
+  const list = checks
+    .map(check => {
+      const name = check.url
+        ? `<a href="${esc(check.url)}" target="_blank" rel="noopener noreferrer">${esc(check.name)} ↗</a>`
+        : `<span>${esc(check.name)}</span>`;
+      return `<li data-state="${check.state}"><span class="check-state">${checkLabel[check.state]}</span><span class="check-name">${name}</span><span class="check-meta">${esc(check.source)}${check.note ? ` · ${esc(check.note)}` : ""}</span></li>`;
+    })
+    .join("");
+  const ci = checks.length
+    ? section(
+        "checks",
+        "Checks",
+        `<span class="ci-summary">${counts}${unavailable ? '<span class="hint">· Some unavailable</span>' : ""}</span>`,
+        `<ul class="check-list">${list}</ul>${unavailable ? `<p class="hint check-note">Some checks couldn’t be loaded: ${esc(unavailable)}</p>` : ""}`,
+      )
+    : row("Checks", unavailable ? `CI unavailable: ${unavailable}` : "No checks");
+  return `<section class="card pr-context" aria-label="Pull request description and checks">${description}${ci}</section>`;
+}
+
 // Draws the toolbar, file panel, diff or document, and the review rail from the page's current state.
 export function createRenderer(view) {
   const state = view.state;
   const folderStates = new Map();
+  const prSections = new Set();
   const folderKey = path => JSON.stringify([state.workspace?.id, state.mode, path]);
   let fillFolder = () => {};
   let lastTree = { paths: null, tree: null };
@@ -351,8 +408,8 @@ export function createRenderer(view) {
       folded = view.folded().has(path);
     const bodyId = `file-body-${view.filePaths().indexOf(path)}`;
     const headerName = file.oldPath ? `${file.oldPath} → ${path}` : path;
-    return `<section class="card file-card" data-path="${esc(path)}" aria-label="${esc(path)}" ${folded ? "data-folded" : ""} ${cardAttrs()}><div class="card-bar"><div class="file-meta">${button("toggle-file", `<strong>${esc(headerName)}</strong>`, "chevron", "ghost fold", `data-value="${esc(path)}" aria-expanded="${!folded}" aria-controls="${bodyId}" aria-label="${folded ? "Expand" : "Collapse"} ${esc(path)}"`)}<span class="plus">+${rows.filter(r => r.kind === "add").length}</span><span class="minus">−${rows.filter(r => r.kind === "del").length}</span>${folded && comments.length ? tag(`${comments.length} ${comments.length === 1 ? "draft" : "drafts"}`, "amber") : ""}${state.changedSinceViewed.has(path) ? tag("Changed since viewed", "amber") : ""}</div>
-      <div class="controls">${button("viewed", "Viewed", "check", "ghost viewed-control", `data-value="${esc(path)}" aria-label="Viewed: ${esc(path)}" aria-pressed="${seen}" title="${seen ? "Unmark viewed" : "Mark viewed"} (V)"`)}${button("file-comment", "File comment", "comment", "ghost", `data-value="${esc(path)}" aria-label="Comment on ${esc(path)}"`)}${button("ask", "Ask Pi", null, "ghost", `data-value="${esc(path)}" aria-label="Ask Pi about ${esc(path)}" ${view.pendingMessage() ? "disabled" : ""}`)}</div></div>
+    return `<section class="card file-card" data-path="${esc(path)}" aria-label="${esc(path)}" ${folded ? "data-folded" : ""} ${seen ? "data-viewed" : ""} ${cardAttrs()}><div class="card-bar"><div class="file-meta">${button("toggle-file", `<strong>${esc(headerName)}</strong>`, "chevron", "ghost fold", `data-value="${esc(path)}" aria-expanded="${!folded}" aria-controls="${bodyId}" aria-label="${folded ? "Expand" : "Collapse"} ${esc(path)}"`)}<span class="plus">+${rows.filter(r => r.kind === "add").length}</span><span class="minus">−${rows.filter(r => r.kind === "del").length}</span>${folded && comments.length ? tag(`${comments.length} ${comments.length === 1 ? "draft" : "drafts"}`, "amber") : ""}${state.changedSinceViewed.has(path) ? tag("Changed since viewed", "amber") : ""}</div>
+      <div class="controls">${button("viewed", `<span class="viewed-box">${icon("check")}</span>Viewed`, null, "ghost viewed-control", `data-value="${esc(path)}" aria-label="Viewed: ${esc(path)}" aria-pressed="${seen}" title="${seen ? "Unmark viewed" : "Mark viewed"} (V)"`)}${button("file-comment", "File comment", "comment", "ghost", `data-value="${esc(path)}" aria-label="Comment on ${esc(path)}"`)}${button("ask", "Ask Pi", null, "ghost", `data-value="${esc(path)}" aria-label="Ask Pi about ${esc(path)}" ${view.pendingMessage() ? "disabled" : ""}`)}</div></div>
       <div class="file-body" id="${bodyId}" ${folded ? "hidden" : ""}>${folded ? "" : `${inline(comments.filter(d => d.stale || d.anchor.kind === "file"))}${renderDiff(file, comments)}`}</div></section>`;
   }
   const card = path => [...$("main").querySelectorAll(".file-card")].find(el => el.dataset.path === path);
@@ -465,14 +522,21 @@ export function createRenderer(view) {
       ${renderDocument(snap, comments)}${inline(comments.filter(d => d.stale || d.anchor.kind === "file"))}</section>`
           : `<div class="card empty-state" role="${state.error ? "alert" : "status"}">${esc(empty)}</div>`;
     $("main").innerHTML =
-      `<div class="main-inner"><div class="crumb">${icon("folder")}<strong>${esc(w?.name)}</strong>${w?.branch ? ` / ${esc(w.branch)}` : ""}${tag(code ? "Code review" : "Markdown review")}</div>
-    <div class="hero"><div><h1 tabindex="-1">${esc(title)}</h1><p>${esc(snap?.description)}</p>${prLink}${snap ? `<div class="revisions"><code title="${esc(snap.revision)}">${esc(snap.revision.replace(/[\da-f]{40,64}/gi, x => x.slice(0, 8)))}</code></div>` : ""}</div>
+      `<div class="main-inner" data-diff-mode="${code ? view.diffMode() : ""}"><div class="crumb">${icon("folder")}<strong>${esc(w?.name)}</strong>${w?.branch ? ` / ${esc(w.branch)}` : ""}${tag(code ? "Code review" : "Markdown review")}</div>
+    <div class="hero"><div><h1 tabindex="-1">${esc(title)}</h1><p>${esc(snap?.description)}</p>${code && snap?.stats ? `<p class="diffstat"><span class="plus">+${snap.stats.additions}</span> <span class="minus">−${snap.stats.deletions}</span></p>` : ""}${prLink}${snap ? `<div class="revisions"><code title="${esc(snap.revision)}">${esc(snap.revision.replace(/[\da-f]{40,64}/gi, x => x.slice(0, 8)))}</code></div>` : ""}</div>
     <div class="controls">${pinned && snap ? tag("Pinned snapshot") : ""}${button("refresh", "Refresh", "refresh", "btn", state.loading || state.pending ? "disabled" : "")}</div></div>
+    ${code && pr ? prContext(pr, name => prSections.has(JSON.stringify([pr.url, name]))) : ""}
     ${state.stale ? `<div class="snap-alert" role="status">Couldn’t refresh. Showing the last loaded version${state.updatedAt ? ` from ${esc(new Date(state.updatedAt).toLocaleTimeString())}` : ""}. ${esc(state.stale)}</div>` : ""}
     ${snap?.warning ? `<div class="snap-alert">${esc(snap.warning)}</div>` : ""}${snap?.truncation?.hunks ? `<div class="snap-alert">The initial preview skipped ${snap.truncation.rows} lines in ${snap.truncation.hunks} hunks across ${snap.truncation.files} files.${snap.files.some(file => file.deferred) ? " Use Load diff on individual files." : ""}${prLink ? " The full diff is on GitHub." : " Use Git for patches above the file limit."}</div>` : ""}${reattachHint}
     ${body}
     <footer>Local to this Pi session · Read-only review browser</footer></div>`;
     if (snap) markPassages();
+    for (const details of $("main").querySelectorAll("details[data-pr-section]"))
+      details.addEventListener("toggle", () => {
+        const key = JSON.stringify([pr.url, details.dataset.prSection]);
+        if (details.open) prSections.add(key);
+        else prSections.delete(key);
+      });
     const controls = $("main").querySelector(".code-controls, .document-card > .card-bar");
     stickyObserver.disconnect();
     const size = () => document.documentElement.style.setProperty("--review-controls-height", `${controls?.offsetHeight ?? 0}px`);

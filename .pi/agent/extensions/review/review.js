@@ -4,6 +4,7 @@ import { $, button, esc, icon } from "./dom.js";
 import { createRenderer } from "./render.js";
 import { createAnnotator } from "./annotate.js";
 import { createSnapshot } from "./snapshot.js";
+import { createSymbols } from "./symbols.js";
 
 const capability = location.hash.slice(1);
 const sessionFetch = createSessionFetch(capability, {
@@ -144,7 +145,7 @@ function connected(text, live) {
   $("signal").dataset.connected = String(live);
 }
 // Requests that only read can be retried safely when a connection stalls.
-const readOnly = new Set(["documents", "snapshot", "rescan", "document-drafts", "file-diff"]);
+const readOnly = new Set(["documents", "snapshot", "rescan", "document-drafts", "file-diff", "definitions", "file-text"]);
 async function api(path, body, signal) {
   let response;
   try {
@@ -263,6 +264,7 @@ Object.assign(view, {
   folderKey: page.folderKey,
   openFile: snap.openFile,
 });
+createSymbols(view, notes);
 
 $("navigation-controls").innerHTML =
   `${button("toggle-files", "Files", "panel", "btn", 'aria-controls="files-panel"')}${button("find-file", "Find file", "search", "btn", 'title="Find file (Ctrl/⌘+K or /)" aria-keyshortcuts="Control+K Meta+K /"')}${button("toggle-rail", "Review", "rail", "btn", 'aria-controls="rail-panel"')}`;
