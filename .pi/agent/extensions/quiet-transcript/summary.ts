@@ -2,7 +2,7 @@ import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil
 import { basename, dirname, resolve } from "node:path";
 import { compactCount, duration, elapsed as elapsedSince } from "../lib/format.ts";
 import { padEnd } from "../lib/layout.ts";
-import { nestedName, type ToolPresentation } from "./api.ts";
+import { type NestedCall, nestedName, type ToolPresentation } from "./api.ts";
 import { type Call, type CallView, isActive } from "./call-store.ts";
 import { fitSummaryDetails, useGroupedView } from "./collapsed-view.ts";
 import { type Config, toolLevel } from "./config.ts";
@@ -200,22 +200,17 @@ export const nestedCalls = (ctx: SummaryContext, c: Call) => {
   }
 };
 
-const nestedLabel = (ctx: SummaryContext, calls: readonly Call[]): string => {
+const nestedCounts = (calls: readonly NestedCall[]) => {
   const counts = new Map<string, number>();
-  for (const c of calls)
-    for (const nested of nestedCalls(ctx, c)) {
-      const name = cleanNotificationField(nestedName(nested.name));
-      if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
-    }
-  const kinds = [...counts];
-  return kinds.length
-    ? " → " +
-        [
-          ...kinds.slice(0, 3).map(([name, count]) => name + (count > 1 ? ` ${count}` : "")),
-          ...(kinds.length > 3 ? [`+${kinds.length - 3}`] : []),
-        ].join(", ")
-    : "";
+  for (const call of calls) {
+    const name = cleanNotificationField(nestedName(call.name));
+    if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return [...counts];
 };
+
+const nestedLabel = (counts: ReturnType<typeof nestedCounts>): string =>
+  counts.length ? " → " + counts.map(([name, count]) => name + (count > 1 ? ` ${count}` : "")).join(", ") : "";
 
 const toolChips = (ctx: SummaryContext, th: Draw["th"], group: readonly Call[]): string[] => {
   const counts = new Map<string, { call: Call; count: number }>();
@@ -232,17 +227,8 @@ const toolChips = (ctx: SummaryContext, th: Draw["th"], group: readonly Call[]):
     const [icon] = callStyle(ctx, call);
     const skill = k === "skill" && n === 1 ? skillName(ctx, call) : undefined;
     const label = toolLabel(ctx, call, skill ? `skill: ${skill}` : k === "ask_user_question" ? "ask" : k);
-    return (
-      summaryTitle(th, icon, label) +
-      (n > 1 ? summaryCount(th, n) : "") +
-      th.fg(
-        "dim",
-        nestedLabel(
-          ctx,
-          group.filter(c => groupKey(ctx, c) === groupKey(ctx, call)),
-        ),
-      )
-    );
+    const nested = group.filter(c => groupKey(ctx, c) === groupKey(ctx, call)).flatMap(c => nestedCalls(ctx, c));
+    return summaryTitle(th, icon, label) + (n > 1 ? summaryCount(th, n) : "") + th.fg("dim", nestedLabel(nestedCounts(nested)));
   });
 };
 
@@ -356,15 +342,18 @@ const groupedSummary = (ctx: SummaryContext, d: Draw, group: readonly Call[]): s
   }
   const thought = thoughtChip(ctx, th, group);
   const thinking = thought ? [fit(d, th.fg("accent", "▸ ") + thought)] : [];
-  const rows = [...byKind.values()].map((calls, index) => {
+  const rows = [...byKind.values()].flatMap((calls, index) => {
     const first = calls[0]!;
     const kind = displayKind(ctx, first);
     const [icon] = callStyle(ctx, first);
     const singleSkill = kind === "skill" && calls.length === 1 ? skillName(ctx, first) : undefined;
     const label = toolLabel(ctx, first, singleSkill ? `skill: ${singleSkill}` : kind === "ask_user_question" ? "ask" : kind);
-    const title = summaryTitle(th, icon, label) + th.fg("dim", nestedLabel(ctx, calls));
+    const title = summaryTitle(th, icon, label);
+    const nested = calls.flatMap(c => nestedCalls(ctx, c));
+    const counts = nestedCounts(nested);
+    const inlineTitle = title + th.fg("dim", nestedLabel(counts));
     const failures = calls.filter(c => c.status === "fail").length;
-    const nestedFails = calls.flatMap(c => nestedCalls(ctx, c)).filter(c => c.status === "error").length;
+    const nestedFails = nested.filter(c => c.status === "error").length;
     const tally = singleSkill ? "" : summaryCount(th, calls.length);
     const failure = [failures ? `${failures} failed` : "", nestedFails ? `${nestedFails} nested failed` : ""]
       .filter(Boolean)
@@ -372,22 +361,33 @@ const groupedSummary = (ctx: SummaryContext, d: Draw, group: readonly Call[]): s
       .join("");
     const lead = index === 0 && !thought ? th.fg("accent", "▸ ") : "  ";
     const fixedWidth = visibleWidth(d.pad + lead + tally + failure);
-    const titleWidth = visibleWidth(title);
+    const stackNested = counts.length > 0 && fixedWidth + visibleWidth(inlineTitle) > d.width;
+    const rowTitle = stackNested ? title : inlineTitle;
     const ms = calls.reduce((total, c) => total + (c.durationMs ?? 0), 0);
     const time = ms ? th.fg("dim", duration(ms)) : "";
     const timeWidth = visibleWidth(time + d.pad);
-    const showTime = !!time && fixedWidth + titleWidth + 3 + timeWidth <= d.width;
+    const showTime = !!time && fixedWidth + visibleWidth(rowTitle) + 3 + timeWidth <= d.width;
     const bodyWidth = showTime ? d.width - timeWidth - 3 : d.width;
-    const head = lead + truncateToWidth(title, Math.max(0, bodyWidth - fixedWidth), "…") + tally + failure;
+    const head = lead + truncateToWidth(rowTitle, Math.max(0, bodyWidth - fixedWidth), "…") + tally + failure;
     const details = fitSummaryDetails(
-      singleSkill ? [] : groupedDetails(ctx, th, kind, calls),
+      singleSkill || stackNested ? [] : groupedDetails(ctx, th, kind, calls),
       bodyWidth - visibleWidth(d.pad + head + sep(th)),
       visibleWidth,
       th.fg("borderMuted", ", "),
       count => th.fg("dim", `+${count}`),
     );
     const body = fit({ ...d, width: bodyWidth }, details ? head + sep(th) + details : head);
-    return showTime ? padEnd(body, d.width - timeWidth) + time + d.pad : body;
+    const parent = showTime ? padEnd(body, d.width - timeWidth) + time + d.pad : body;
+    if (!stackNested) return [parent];
+    return [
+      parent,
+      ...counts.map(([name, count], i) => {
+        const branch = "    " + th.fg("borderMuted", i === counts.length - 1 ? "└─ " : "├─ ");
+        const tally = summaryCount(th, count);
+        const room = d.width - visibleWidth(d.pad + branch + tally);
+        return fit(d, branch + th.fg("muted", truncateToWidth(name, Math.max(0, room), "…")) + tally);
+      }),
+    ];
   });
   return [...thinking, ...rows];
 };
@@ -439,6 +439,7 @@ export const styledSummary = (
   if (custom !== undefined) return th.fg(color, text);
   const path = str(c.args.path) ?? str(c.args.file_path);
   if (kind === "bash" && text) return highlight(text, "bash");
+  if (kind === "codemode") return highlight(text, "javascript");
   if (kind === "read" || kind === "ls") {
     return styledPath(th, shortPath(path ?? (kind === "ls" ? "." : ""), c.cwd), room, kind === "read" ? readRange(c.args) : "");
   }

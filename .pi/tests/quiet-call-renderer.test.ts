@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Theme } from "@earendil-works/pi-coding-agent";
+import { highlightCode, initTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import codemodeView from "../agent/extensions/codemode-view/index.ts";
 import { collectToolPresentations } from "../agent/extensions/quiet-transcript/api.ts";
@@ -260,4 +260,27 @@ test("the working row keeps the newest nested call's status", () => {
     assert.match(row, new RegExp(`› ${glyph} call-${status}`));
     assert.doesNotMatch(row, /first/);
   }
+});
+
+test("the working row highlights an unfinished codemode script before truncation", () => {
+  initTheme("dark");
+  const config = readConfig({ levels: { codemode: "minimal" } });
+  const store = createCallStore(name => toolLevel(config, name));
+  const pi = fakePi({ settings: { codemodeView: { format: false } } });
+  codemodeView(pi);
+  const renderer = createCallRenderer(config, store.view, collectToolPresentations(pi.events), () => 0);
+  const code = 'const out = await tools.read({ path: "src/漢字';
+  store.startRun();
+  store.startMessage({ role: "assistant", content: [tool("code", "codemode")] }, false);
+  store.observeRender("codemode", { ...observation("code", { code }), isPartial: true });
+  const draw = (width: number) =>
+    renderer.drawWorkingRow(th, { elapsedMs: 0, tokens: 0, estimated: false }, store.activeMinimalCalls(), width, "");
+
+  const [highlighted] = highlightCode(code, "javascript");
+  assert.ok(highlighted && highlighted !== code);
+  assert.ok(draw(120).includes(highlighted));
+  const narrow = draw(40);
+  assert.ok(narrow.includes(highlightCode("const", "javascript")[0]!));
+  assert.match(stripTerminalSequences(narrow), /const .*…/);
+  assert.ok(visibleWidth(narrow) <= 40);
 });

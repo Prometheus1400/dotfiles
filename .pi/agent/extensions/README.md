@@ -50,6 +50,8 @@ Two names to keep apart: `dashboard.ts` is the startup header; the `/dashboard` 
 ▸ 󰧑 Checking the eviction path · 󰈙 read 2 · 󰌞 codemode → bash, read 2
 ```
 
+Codemode lists nested tools inline when they fit. In grouped summaries, if the parent row is too narrow, each distinct nested tool gets an indented row with its call count. MCP names keep the `mcp::server::tool` form.
+
 Minimal calls and thinking stream in a transient pane above the composer: elapsed time, tokens, the call in flight, and up to four detail rows. The pane disappears at settle without forcing a scrollback redraw. Completed segment rows stay put as the next segment starts. Collapsed summaries retain failure counts, not output details. To use this layout, set `levels.thinking` and the desired tools to `minimal`, and leave `redrawOnSettle` off. `inline` and `inline-until-done` still fold their open blocks.
 
 Also renders ACP nudge entries as `▸ acp · nudge · 35% of input budget · T1` notices, and compacts delegate notifications in user messages. The nudge measures against ACP's budget after output headroom; the footer measures against the full model window.
@@ -115,7 +117,7 @@ Thinking visibility is independent of Collapsed/Expanded. Pi’s thinking-visibi
 
 ### codemode-view
 
-`codemode-view/index.ts`. Publishes a Quiet Transcript presentation for `codemode`. Collapsed summaries name the nested tools actually called, with counts for repeats and at most three kinds before `+N`. Nested failures contribute a failure count even when the script succeeds. Expanded shows a syntax-highlighted script capped at `expandedScriptRows` (four by default), every nested call with its arguments and status, and a short error tail when the script fails. Complete scripts are formatted with prettier.
+`codemode-view/index.ts`. Publishes a Quiet Transcript presentation for `codemode`. Collapsed summaries name the nested tools actually called, with counts for repeats. Nested failures contribute a failure count even when the script succeeds. The minimal working row highlights the script preview as it streams. Expanded shows a syntax-highlighted script capped at `expandedScriptRows` (four by default), every nested call with its arguments and status, and a short error tail when the script fails. Complete scripts are formatted with prettier.
 
 With an inline level, open Collapsed blocks show the script and nested calls. Successful result text stays hidden unless it leads with an error, such as a caught `TypeError`; that shows its first line and a count of the rest.
 

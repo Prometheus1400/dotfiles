@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, TuiMainScreen, visibleWidth, type Component, type Terminal, type TUI } from "@earendil-works/pi-tui";
 import { dockWorking } from "../agent/extensions/composer-layout/roles.ts";
+import type { NestedCall } from "../agent/extensions/quiet-transcript/api.ts";
 import { createCallRenderer } from "../agent/extensions/quiet-transcript/call-renderer.ts";
 import { createCallStore } from "../agent/extensions/quiet-transcript/call-store.ts";
 import { readConfig, toolLevel } from "../agent/extensions/quiet-transcript/config.ts";
@@ -118,6 +119,60 @@ test("Collapsed keeps top-level and nested failure counts without output details
         assert.match(text, /1 failed/);
         assert.match(text, /1 nested failed/);
       }
+    }
+  }
+});
+
+test("codemode stacks distinct nested tools only when the inline tally does not fit", () => {
+  const assistant = message(tool("a", "codemode"), tool("b", "codemode"), tool("c", "compress"));
+  const batches: readonly (readonly NestedCall[])[] = [
+    [
+      { name: "bash", status: "ok" },
+      { name: "mcp__docs__read_reference_漢字", status: "ok" },
+      { name: "read", status: "ok" },
+    ],
+    [
+      { name: "bash", status: "ok" },
+      { name: "mcp__docs__read_reference_漢字", status: "error" },
+      { name: "mcp__docs__find_reference", status: "ok" },
+    ],
+  ];
+  for (const collapsedView of ["grouped", "auto"]) {
+    for (const live of [true, false]) {
+      const config = readConfig({ collapsedView });
+      const store = createCallStore(name => toolLevel(config, name));
+      const renderer = createCallRenderer(
+        config,
+        store.view,
+        new Map([["codemode", { nested: details => (details === 0 ? batches[0]! : batches[1]!) }]]),
+      );
+      if (live) {
+        store.startRun();
+        store.finishAssistant(assistant, false);
+      } else store.restoreBranch([{ type: "message", message: assistant }]);
+      store.observeRender("codemode", observation("a"), { ...result("ok"), details: 0 });
+      store.observeRender("codemode", observation("b"), { ...result("ok"), details: 1 });
+      store.observeRender("compress", observation("c"), result("ok"));
+
+      const draw = (width: number) => {
+        const rows = renderer.drawCall("a", { ...d, width }, "collapsed");
+        assert.ok(rows.every(row => visibleWidth(row) <= width));
+        return rows.map(stripTerminalSequences);
+      };
+      const wide = draw(160);
+      assert.equal(wide.length, collapsedView === "auto" ? 1 : 2);
+      assert.match(wide[0]!, /codemode.*→ bash 2, mcp::docs::read_reference_漢字 2, read, mcp::docs::find_reference/);
+
+      const [parent, ...stack] = draw(64);
+      assert.match(parent!, /codemode 2 · 1 nested failed/);
+      assert.doesNotMatch(parent!, /→|mcp::/);
+      assert.equal(stack.length, 5);
+      assert.deepEqual(
+        stack.slice(0, 4).map(row => row.trim()),
+        ["├─ bash 2", "├─ mcp::docs::read_reference_漢字 2", "├─ read 1", "└─ mcp::docs::find_reference 1"],
+      );
+      assert.match(stack[4]!, /compress 1/);
+      assert.match(draw(24)[2]!, /mcp::.*… 2$/);
     }
   }
 });
