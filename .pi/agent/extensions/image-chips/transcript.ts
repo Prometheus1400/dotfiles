@@ -7,6 +7,18 @@ import { textOf } from "../lib/text.ts";
 const chipLabels = (text: string) => [...new Set(text.match(/\[Image [1-9]\d*\]/g))];
 const imageLabel = (index: number) => `[Image ${index + 1}]`;
 
+/** A user message's text, or `[Image N]` labels when it carries only images. */
+export const userDisplayText = (content: unknown): string => {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const text = textOf(content, "\n");
+  if (text.trim()) return text;
+  return content
+    .filter(part => part?.type === "image")
+    .map((_, index) => imageLabel(index))
+    .join(" ");
+};
+
 function attachmentPreview(
   images: ImageContent[],
   labeled: number,

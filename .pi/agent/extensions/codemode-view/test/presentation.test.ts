@@ -61,9 +61,22 @@ test("nested metadata includes actual names and error status details", () => {
       ],
     }),
     [
-      { name: "read_file", failed: false },
-      { name: "write_file", failed: true, error: "permission denied" },
-      { name: "cancelled_tool", failed: false },
+      { name: "read_file", status: "ok" },
+      { name: "write_file", status: "error", error: "permission denied" },
+      { name: "cancelled_tool", status: "cancelled" },
     ],
   );
+});
+
+test("nested MCP calls read mcp::server::tool", () => {
+  const rows = setup().body?.(
+    {
+      args: { code: "x" },
+      details: { calls: [{ name: "mcp__files__read_file", status: "ok" }] },
+      status: "ok",
+      output: "",
+    },
+    { th: theme, maxRows: 4, view: "expanded" },
+  );
+  assert.ok(rows?.some(row => row.includes("mcp::files::read_file")));
 });

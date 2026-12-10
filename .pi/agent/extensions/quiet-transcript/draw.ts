@@ -41,7 +41,9 @@ const TOOL_STYLES: ReadonlyMap<string, ToolStyle> = new Map([
 const FALLBACK_STYLE: ToolStyle = ["\uf013", "borderAccent"];
 
 export const THINK_ICON = "\u{f09d1}";
-export const RUN_ICON = "\u{f051b}"; // md-timer_outline
+// Pi's loader frames at its 80ms interval, picked from elapsed time so the row needs no animation state.
+const RUN_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+export const runFrame = (elapsedMs: number): string => RUN_FRAMES[Math.floor(elapsedMs / 80) % RUN_FRAMES.length]!;
 export const FAIL_ICON = "\u{f0156}";
 
 export const kindOf = (name: string): string => (name.startsWith("mcp__") ? "mcp" : name);
@@ -96,11 +98,15 @@ export const styledPath = (th: Theme, path: string, room: number, range = ""): s
   return th.fg("toolDiffContext", prefix) + th.fg("text", truncateToWidth(name, room, "…")) + th.fg("dim", suffix);
 };
 
-export const leftRoom = (d: Draw, right: string): number => (right ? Math.max(10, d.width - visibleWidth(right) - 2) : d.width);
+// The right-hand metadata is dropped when it would leave the header fewer than 10 columns.
+const MIN_LEFT = 10;
+const rightFits = (d: Draw, right: string): boolean => !!right && d.width - visibleWidth(right) - 2 >= MIN_LEFT;
+
+export const leftRoom = (d: Draw, right: string): number => (rightFits(d, right) ? d.width - visibleWidth(right) - 2 : d.width);
 
 // `left` with `right` flush against the right edge.
 export const withRight = (d: Draw, left: string, right: string): string => {
-  if (!right) return fit(d, left);
+  if (!rightFits(d, right)) return fit(d, left);
   const room = leftRoom(d, right);
   const head = truncateToWidth(d.pad + left, room, "…");
   return padEnd(head, room) + "  " + right;
@@ -109,7 +115,7 @@ export const withRight = (d: Draw, left: string, right: string): string => {
 // Pi retains the Markdown slots and their original padding; draw a rail at that position.
 export const drawInlineThinking = (d: Layout, lines: readonly string[], streaming: boolean, thinkingRows = 4): string[] => {
   const { th, width, pad } = d;
-  const tail = streaming ? lines.slice(-Math.max(0, thinkingRows)) : lines;
+  const tail = streaming ? lines.slice(lines.length - Math.min(lines.length, Math.max(0, thinkingRows))) : lines;
   return [
     fit(d, th.fg("thinkingMedium", `${THINK_ICON} thinking`)),
     ...(tail.length < lines.length ? [fit(d, outputRail(th, false) + th.fg("dim", "… earlier thinking"))] : []),

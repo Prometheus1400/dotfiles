@@ -29,14 +29,7 @@ export const callHeader = (ctx: SummaryContext, d: Draw, c: Call, indent: string
 };
 
 // The command wraps under where it starts, with a bounded continuation and output rail.
-const wrappedCommandHeader = (
-  ctx: SummaryContext,
-  rows: PreviewRows,
-  d: Draw,
-  c: Call,
-  indent: string,
-  more: boolean,
-): string[] => {
+const wrappedCommandHeader = (ctx: SummaryContext, rows: PreviewRows, d: Draw, c: Call, indent: string, more: boolean): string[] => {
   const { th } = d;
   const title = `${indent}${leadFor(ctx, th, c)} ${toolTitle(ctx, th, c)}  `;
   const meta = metaOf(c);
@@ -93,8 +86,7 @@ export const outputBlock = (
   const output = hideOutput ? "" : stripTerminalSequences(text).trimEnd().replaceAll("\t", "  ");
   const room = Math.max(1, d.width - visibleWidth(d.pad + indent) - 2);
   const lines = output ? wrapTextWithAnsi(output, room) : [];
-  const cap =
-    kind === "read" && c.status !== "fail" ? rows.read : kind === "bash" || kind === "codemode" ? rows.short : rows.output;
+  const cap = kind === "read" && c.status !== "fail" ? rows.read : kind === "bash" || kind === "codemode" ? rows.short : rows.output;
   const limit = view === "expanded" ? expandedLimit : cap;
   const shown = preview ? lines.slice(0, preview.rows) : searchExcerpt ? lines.slice(0, limit) : limit > 0 ? lines.slice(-limit) : [];
   const hidden = lines.length - shown.length;

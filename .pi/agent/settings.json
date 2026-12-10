@@ -5,7 +5,7 @@
   },
   "theme": "catppuccin-mocha",
   "contextTimeline": {
-    "weighting": "messages"
+    "weighting": "tokens"
   },
   "footer": {
     "contextPercent": {

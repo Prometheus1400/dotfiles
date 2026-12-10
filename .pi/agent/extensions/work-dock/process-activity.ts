@@ -34,10 +34,12 @@ export const renderProcessActivity = (
   now: number,
   theme: Theme,
   maxRows = 3,
+  height = Number.POSITIVE_INFINITY,
 ): string[] => {
   const rows = activityRows(processes);
-  if (!rows.length || width <= 4) return [];
-  const visible = rows.slice(0, maxRows);
+  if (!rows.length || width <= 4 || height <= 0) return [];
+  const visible = rows.slice(0, Math.min(maxRows, Math.max(0, height - 1)));
+  if (visible.length < rows.length && visible.length === height - 1) visible.pop();
   const room = width - RAIL_CELLS;
   const divider = theme.fg("dim", SEP);
   const entries = visible.map(({ process, kind }) => {
@@ -52,7 +54,7 @@ export const renderProcessActivity = (
     if (line && space >= 8) body += divider + theme.fg("dim", truncateToWidth(line, space, "…"));
     return { body };
   });
-  return renderRail(theme, "Processes", entries, rows.length - visible.length, width);
+  return renderRail(theme, "Processes", entries, rows.length - visible.length, width, height);
 };
 
 export function mountProcessActivity(
@@ -99,7 +101,8 @@ export function mountProcessActivity(
     return {
       [dockActivity]: true as const,
       invalidate() {},
-      render: (width: number) => renderProcessActivity(view.list(), id => lastLines.get(id), width, Date.now(), theme, maxRows),
+      render: (width: number) =>
+        renderProcessActivity(view.list(), id => lastLines.get(id), width, Date.now(), theme, maxRows, Math.floor(tui.terminal.rows / 3)),
     };
   });
   sync();

@@ -1,5 +1,6 @@
 import { InteractiveMode, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { mixColors, rgbColor, truncateToWidth, visibleWidth, type OverlayOptions } from "@earendil-works/pi-tui";
+import { inline as clean } from "./lib/text.ts";
 import { flag, group, int, ms, readSettings, section, type Config } from "./lib/settings.ts";
 import { toastChannel, type ToastRequest, type ToastTone } from "./toast/api.ts";
 
@@ -85,12 +86,6 @@ export const parseRequest = (value: unknown): ToastRequest | undefined => {
 };
 
 const statusRequest = (message: string): ToastRequest => ({ title: "Pi", message, key: "pi-status" });
-
-const clean = (text: string) =>
-  text
-    .replace(/\s+/gu, " ")
-    .replace(/\p{Cc}/gu, "")
-    .trim();
 
 const edgeToken = { info: "borderMuted", success: "success", warning: "warning", error: "error" } as const satisfies Record<
   ToastTone,

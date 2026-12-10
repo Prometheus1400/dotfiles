@@ -87,8 +87,13 @@ test("reserves slots during startup and while waiting, and enforces depth and ow
   assert.throws(() => registry.start({ ...input, parentId: child.id, background: false }), /depth is 2/);
   assert.throws(() => registry.stop(child.id), /No child subagent/);
   registry.wait(child.id, child.attempt, { id: "question", text: "Which test?", finish: () => {} });
-  registry.start(input);
-  assert.throws(() => registry.start(input), /All 3 subagent slots/);
+  const third = registry.start(input);
+  assert.throws(
+    () => registry.start(input),
+    new RegExp(
+      `All 3 subagent slots are occupied:\n${parent.id} · Check tests · running\n${child.id} · Check tests · waiting\n${third.id} · Check tests · starting$`,
+    ),
+  );
   await registry.shutdown();
 });
 

@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { layoutDock } from "../agent/extensions/composer-layout/dock-spacing.ts";
 import { expandFill, HEADER_FILL } from "../agent/extensions/composer-layout/header-fill.ts";
-import { dockActivity, dockFill, dockQueue, dockTurnSummary, dockWorking, type DockWidget } from "../agent/extensions/composer-layout/roles.ts";
+import { dockActivity, dockQueue, dockTurnSummary, dockWorking, type DockWidget } from "../agent/extensions/composer-layout/roles.ts";
 
-const fill = { [dockFill]: true } as const;
 const activity = { [dockActivity]: true } as const;
 const summary = { [dockTurnSummary]: true } as const;
 const queue = { [dockQueue]: true } as const;
@@ -36,11 +35,28 @@ test("the working line takes the summary slot, flush-left, between activity and 
 
 test("the live working widget stays below other widgets and above queued input regardless of registration order", () => {
   const working = { [dockWorking]: true } as const;
-  for (const children of [[spacer, working, queue, {}, activity, summary], [spacer, summary, activity, {}, queue, working]]) {
-    const parts = children.map(child => child === spacer ? [""] : child === working ? ["working", "╰ preview"] :
-      child === queue ? ["↳ 1 queued"] : child === activity ? ["Agents"] : child === summary ? ["Usage"] : ["PR #1"]);
+  for (const children of [
+    [spacer, working, queue, {}, activity, summary],
+    [spacer, summary, activity, {}, queue, working],
+  ]) {
+    const parts = children.map(child =>
+      child === spacer
+        ? [""]
+        : child === working
+          ? ["working", "╰ preview"]
+          : child === queue
+            ? ["↳ 1 queued"]
+            : child === activity
+              ? ["Agents"]
+              : child === summary
+                ? ["Usage"]
+                : ["PR #1"],
+    );
     const segments = layoutDock(children, parts, [], false);
-    assert.deepEqual(segments.flatMap(segment => segment.rows), ["", "PR #1", "", "Agents", "", "Usage", "working", "╰ preview", "↳ 1 queued"]);
+    assert.deepEqual(
+      segments.flatMap(segment => segment.rows),
+      ["", "PR #1", "", "Agents", "", "Usage", "working", "╰ preview", "↳ 1 queued"],
+    );
     assert.equal(segments.find(segment => segment.rows[0] === "working")?.source, children.indexOf(working));
   }
 });
@@ -52,10 +68,8 @@ test("one separator on top, reusing a blank row the status area ends with", () =
   assert.deepEqual(rows([spacer, {}, {}], [[""], ["PR #1", ""], ["", "Stock"]]), ["", "PR #1", "Stock"]);
 });
 
-test("fill and blank-only widgets keep their rows and sit first without gaps", () => {
-  const preview = ["", "", "Preview"];
+test("blank-only widgets keep their rows and sit first without gaps", () => {
   const hold = ["", ""];
-  assert.deepEqual(rows([spacer, {}, fill, summary], [[""], ["Stock"], preview, ["Usage"]]), ["", ...preview, "Stock", "", "Usage"]);
   assert.deepEqual(rows([spacer, {}, {}], [[""], ["Stock"], hold]), ["", ...hold, "Stock"]);
 });
 

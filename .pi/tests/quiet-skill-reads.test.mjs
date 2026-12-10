@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AssistantMessageComponent, getMarkdownTheme, initTheme } from "@earendil-works/pi-coding-agent";
-import { stripTerminalSequences } from "@earendil-works/pi-tui";
+import { KeybindingsManager, setKeybindings, stripTerminalSequences, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import quietTranscript from "../agent/extensions/quiet-transcript.ts";
 import { publishToolPresentation, requestQuietTranscript } from "../agent/extensions/quiet-transcript/api.ts";
 
@@ -9,6 +9,10 @@ const theme = { fg: (_role, text) => text, bold: text => text, italic: text => t
 const keyText = () => "";
 
 let fixtureId = 0;
+// Pi installs a keybindings manager that includes its app actions.
+const PI_KEYBINDINGS = { ...TUI_KEYBINDINGS, "app.tools.expand": { defaultKeys: "ctrl+o" } };
+setKeybindings(new KeybindingsManager(PI_KEYBINDINGS));
+
 function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { live = false, hideThinkingBlock = false } = {}) {
   const handlers = new Map();
   const listeners = new Map();
@@ -52,7 +56,9 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { l
     setWorkingVisible: value => {
       workingVisible = value;
     },
-    setHiddenThinkingLabel(value) { hiddenThinkingLabel = value; },
+    setHiddenThinkingLabel(value) {
+      hiddenThinkingLabel = value;
+    },
     getToolsExpanded: () => toolsExpanded,
     setToolsExpanded: value => {
       toolsExpanded = value;
@@ -105,8 +111,10 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { l
     native: resolveRenderer(content[0].name, () => native) === native,
     command: (args = "") => handler(args, { hasUI: true, ui }),
     toggleExpanded: () => ui.setToolsExpanded(!toolsExpanded),
-    setThinkingHidden: value => {
+    // Pi applies the toggle in an input handler and draws in a later turn; the microtask lets quiet-transcript's per-pass read expire.
+    setThinkingHidden: async value => {
       hideThinkingBlock = value;
+      await Promise.resolve();
     },
     startTui: () => handlers.get("session_start")({}, { mode: "tui", hasUI: true, ui, sessionManager }),
     stopTui: () => handlers.get("session_shutdown")(),
@@ -122,9 +130,11 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { l
     finishLiveMessage: () => handlers.get("message_end")({ type: "message_end", message: assistantMessage }),
     finishRun: () => handlers.get("agent_settled")({ type: "agent_settled" }),
     toolEvent: (type, toolCallId = content[0].id) => handlers.get(type)({ type, toolCallId, isError: false }),
-    messageEvent: (type, role, content) => handlers.get(type)({
-      type, message: { role, content, usage: { output: 0, totalTokens: 0 } },
-    }),
+    messageEvent: (type, role, content) =>
+      handlers.get(type)({
+        type,
+        message: { role, content, usage: { output: 0, totalTokens: 0 } },
+      }),
     setFocused: value => {
       focused = value;
     },
@@ -168,10 +178,14 @@ function setup(quietTranscriptSettings, calls, publish = () => {}, thinking, { l
 }
 
 for (const nextOutput of ["tool", "thinking", "reply", "settle"]) {
-  test(`minimal bash command and output stay in the dock until ${nextOutput}`, t => {
-    const h = setup({ levels: { thinking: "minimal", bash: "minimal" } }, [
-      { name: "bash", arguments: { command: "make check" }, output: "checks passed" },
-    ], undefined, undefined, { live: true });
+  test(`minimal bash command and output stay in the dock until ${nextOutput}`, async t => {
+    const h = setup(
+      { levels: { thinking: "minimal", bash: "minimal" } },
+      [{ name: "bash", arguments: { command: "make check" }, output: "checks passed" }],
+      undefined,
+      undefined,
+      { live: true },
+    );
     h.startTui();
     t.after(h.stopTui);
     const dock = () => h.widgets.get("quiet-transcript-live")?.render(80).join("\n") ?? "";
@@ -183,31 +197,42 @@ for (const nextOutput of ["tool", "thinking", "reply", "settle"]) {
     h.messageEvent("message_start", "assistant", []);
     h.messageEvent("message_update", "assistant", [{ type: "thinking", thinking: " " }]);
     assert.match(dock(), /make check[\s\S]*checks passed/);
-    h.setThinkingHidden(true);
+    await h.setThinkingHidden(true);
     h.messageEvent("message_update", "assistant", [{ type: "thinking", thinking: "Hidden thought" }]);
     assert.match(dock(), /checks passed/);
-    h.setThinkingHidden(false);
+    await h.setThinkingHidden(false);
     const history = h.render();
     assert.match(history, /bash/);
     assert.doesNotMatch(history, /checks passed/);
 
     if (nextOutput === "tool") h.toolEvent("tool_execution_start", "next-tool");
     else if (nextOutput === "settle") h.finishRun();
-    else h.messageEvent("message_update", "assistant", nextOutput === "thinking"
-      ? [{ type: "thinking", thinking: "**Reviewing results**" }]
-      : [{ type: "text", text: "Done" }]);
+    else
+      h.messageEvent(
+        "message_update",
+        "assistant",
+        nextOutput === "thinking" ? [{ type: "thinking", thinking: "**Reviewing results**" }] : [{ type: "text", text: "Done" }],
+      );
     assert.doesNotMatch(dock(), /make check|checks passed/);
     if (nextOutput === "thinking") assert.match(dock(), /Reviewing results/);
   });
 }
 
-test("minimal web search holds a bounded live preview and shows a result excerpt in Expanded", t => {
-  const h = setup({ levels: { thinking: "minimal", web_search: "minimal" } }, [{
-    name: "web_search",
-    arguments: { query: "release notes" },
-    output: "Answer starts here\nSecond result row\nThird result row\nFourth result row\n## Sources\nSource link",
-    isPartial: true,
-  }], undefined, undefined, { live: true });
+test("minimal web search holds its last output line live and shows a result excerpt in Expanded", t => {
+  const h = setup(
+    { levels: { thinking: "minimal", web_search: "minimal" } },
+    [
+      {
+        name: "web_search",
+        arguments: { query: "release notes" },
+        output: "Answer starts here\nSecond result row\nThird result row\nFourth result row\n## Sources\nSource link",
+        isPartial: true,
+      },
+    ],
+    undefined,
+    undefined,
+    { live: true },
+  );
   h.startTui();
   t.after(h.stopTui);
   const dock = () => h.widgets.get("quiet-transcript-live")?.render(80).join("\n") ?? "";
@@ -216,8 +241,9 @@ test("minimal web search holds a bounded live preview and shows a result excerpt
   h.toolEvent("tool_execution_start");
   h.render();
   const live = dock();
-  assert.match(live, /Third result row[\s\S]*Fourth result row[\s\S]*## Sources[\s\S]*Source link/);
-  assert.doesNotMatch(live, /Answer starts here|Second result row/);
+  assert.equal(live.split("\n").length, 1);
+  assert.match(live, /release notes.* › Source link/);
+  assert.doesNotMatch(live, /Answer starts here|Second result row|Fourth result row/);
 
   h.toolEvent("tool_execution_end");
   h.messageEvent("message_start", "assistant", []);
@@ -387,7 +413,7 @@ test("thinking history shows only its headline", () => {
   assert.doesNotMatch(out, /SECOND-THOUGHT-LINE/);
 });
 
-test("thinking visibility follows Pi's setting independently of tool view and cached rows", () => {
+test("thinking visibility follows Pi's setting independently of tool view and cached rows", async () => {
   for (const collapsedView of ["compact", "grouped", "auto"]) {
     for (const bash of ["minimal", "persistent"]) {
       const h = setup(
@@ -398,7 +424,7 @@ test("thinking visibility follows Pi's setting independently of tool view and ca
       );
       const shown = [h.render(false), h.render(true)];
       for (const out of shown) assert.match(out, /THOUGHT-HEADLINE/);
-      h.setThinkingHidden(true);
+      await h.setThinkingHidden(true);
       for (const expanded of [false, true]) {
         const out = h.render(expanded);
         assert.doesNotMatch(out, /THOUGHT|thinking|󰧑/);
@@ -406,7 +432,7 @@ test("thinking visibility follows Pi's setting independently of tool view and ca
         assert.match(out, /failed/);
         if (expanded || bash === "persistent") assert.match(out, /TOOL-FAILURE/);
       }
-      h.setThinkingHidden(false);
+      await h.setThinkingHidden(false);
       assert.deepEqual([h.render(false), h.render(true)], shown);
       assert.equal(h.notifications.length, 0);
       assert.equal(h.statuses.size, 0);
@@ -414,11 +440,16 @@ test("thinking visibility follows Pi's setting independently of tool view and ca
   }
 });
 
-test("mounted tool rows keep thinking hidden when rendered during reload", () => {
-  const h = setup({ levels: { thinking: "minimal" } }, [fixture("bash", { command: "check-all" }, "BASH-BODY")], undefined, "THOUGHT-HEADLINE");
+test("mounted tool rows keep thinking hidden when rendered during reload", async () => {
+  const h = setup(
+    { levels: { thinking: "minimal" } },
+    [fixture("bash", { command: "check-all" }, "BASH-BODY")],
+    undefined,
+    "THOUGHT-HEADLINE",
+  );
   h.startTui();
   assert.match(h.render(true), /THOUGHT-HEADLINE/);
-  h.setThinkingHidden(true);
+  await h.setThinkingHidden(true);
   h.reload();
   const out = h.renderMounted();
   assert.match(out, /BASH-BODY/);
@@ -431,9 +462,13 @@ test("native thinking keeps its content while hidden thinking has no placeholder
   h.startTui();
   try {
     assert.equal(h.hiddenThinkingLabel, "");
-    const message = { role: "assistant", content: [
-      { type: "thinking", thinking: "NATIVE-THOUGHT" }, { type: "text", text: "REPLY" },
-    ] };
+    const message = {
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: "NATIVE-THOUGHT" },
+        { type: "text", text: "REPLY" },
+      ],
+    };
     const component = new AssistantMessageComponent(message, true, getMarkdownTheme(), h.hiddenThinkingLabel);
     const hidden = component.render(80).map(stripTerminalSequences).join("\n");
     assert.match(hidden, /REPLY/);
@@ -445,28 +480,40 @@ test("native thinking keeps its content while hidden thinking has no placeholder
   }
 });
 
-test("another transcript follows the shared thinking visibility setting", () => {
+test("another transcript follows the shared thinking visibility setting", async () => {
   const h = setup({ levels: { thinking: "minimal" } }, ["README.md"]);
   const quiet = requestQuietTranscript(h.events);
   const args = { path: "CHILD.md" };
-  quiet.restore([{ role: "assistant", content: [
-    { type: "thinking", thinking: "CHILD-THOUGHT. Detail" },
-    { type: "toolCall", id: "child-1", name: "read", arguments: args },
-  ] }]);
+  quiet.restore([
+    {
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: "CHILD-THOUGHT. Detail" },
+        { type: "toolCall", id: "child-1", name: "read", arguments: args },
+      ],
+    },
+  ]);
   const renderer = quiet.renderersFor("read");
   const context = {
-    toolCallId: "child-1", args, cwd: "/project", expanded: false, outputPad: 1,
-    isPartial: false, isError: false, invalidate() {}, keyText: () => "",
+    toolCallId: "child-1",
+    args,
+    cwd: "/project",
+    expanded: false,
+    outputPad: 1,
+    isPartial: false,
+    isError: false,
+    invalidate() {},
+    keyText: () => "",
   };
   renderer.renderResult({ content: [{ type: "text", text: "contents" }] }, {}, theme, context);
   const row = renderer.renderCall(args, theme, context);
   const shown = row.render(100);
   assert.match(shown.join("\n"), /CHILD-THOUGHT/);
-  h.setThinkingHidden(true);
+  await h.setThinkingHidden(true);
   const hidden = row.render(100).join("\n");
   assert.doesNotMatch(hidden, /CHILD-THOUGHT|thinking|󰧑/);
   assert.match(hidden, /read/);
-  h.setThinkingHidden(false);
+  await h.setThinkingHidden(false);
   assert.deepEqual(row.render(100), shown);
 });
 
@@ -479,6 +526,20 @@ test("thinking headlines stay compact around persistent blocks in both views", a
   await own.command("expanded");
   assert.match(own.render(), /Weighing the options\.[\s\S]*own-block/);
   assert.doesNotMatch(own.render(), /SECOND-THOUGHT-LINE/);
+});
+
+test("the tool-view key follows Pi's app.tools.expand binding", () => {
+  const h = setup({}, [fixture("bash", { command: "check-all" }, "FAILURE-BODY", { isError: true })]);
+  setKeybindings(new KeybindingsManager(PI_KEYBINDINGS, { "app.tools.expand": "ctrl+y" }));
+  try {
+    h.startTui();
+    h.setFocused(true);
+    assert.equal(h.sendKey("\x0f"), false);
+    assert.equal(h.sendKey("\x19"), true);
+  } finally {
+    setKeybindings(new KeybindingsManager(PI_KEYBINDINGS));
+    h.stopTui();
+  }
 });
 
 test("Ctrl+O toggles two states only from the composer and is removed on shutdown", async () => {

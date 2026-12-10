@@ -72,9 +72,9 @@ test("branch hydration respects visible breaks, native rows, and standalone pers
     { type: "compaction" },
     message(assistant(tool("h"))),
   ]);
-  assert.deepEqual(view.getSegment("a"), { ids: ["a", "b"], live: false, tight: false });
-  assert.deepEqual(view.getSegment("d"), { ids: ["c", "d"], live: false, tight: false });
-  for (const id of ["e", "f", "g", "h"]) assert.deepEqual(view.getSegment(id), { ids: [id], live: false, tight: false });
+  assert.deepEqual(view.getSegment("a"), { ids: ["a", "b"], live: false });
+  assert.deepEqual(view.getSegment("d"), { ids: ["c", "d"], live: false });
+  for (const id of ["e", "f", "g", "h"]) assert.deepEqual(view.getSegment(id), { ids: [id], live: false });
   assert.equal(view.getSegment("native"), undefined);
   assert.equal(view.getSegment("audit"), undefined);
   assert.equal(view.getThought("a"), "Plan");
@@ -118,24 +118,28 @@ test("thinking right after a grouped call folds back into that call", () => {
   assert.equal(view.getThoughtAfter("b"), "Live");
 });
 
-test("stream updates regroup on thinking visibility and boundary changes, not text growth", () => {
+test("stream updates regroup on boundary changes, not thinking visibility or text growth", () => {
   let visible = false;
-  const store = createCallStore(() => "minimal", Date.now, () => visible);
+  const store = createCallStore(
+    () => "minimal",
+    Date.now,
+    () => visible,
+  );
   store.restoreBranch([message(assistant(tool("history")))]);
   store.startRun();
   store.startMessage(assistant(thought("Plan"), tool("draft")), true);
-  const version = store.version();
+  const version = store.structureVersion();
   store.updateAssistant(assistant(thought("Plan more"), tool("draft")), true);
-  assert.equal(store.version(), version);
+  assert.equal(store.structureVersion(), version);
   assert.deepEqual(store.view.getSegment("draft")?.ids, ["history", "draft"]);
 
   visible = true;
   store.updateAssistant(assistant(thought("Plan more"), tool("draft")), true);
-  assert.equal(store.version(), version + 1);
-  assert.deepEqual(store.view.getSegment("draft")?.ids, ["draft"]);
+  assert.equal(store.structureVersion(), version + 1);
+  assert.deepEqual(store.view.getSegment("draft")?.ids, ["history", "draft"]);
 
   store.updateAssistant(assistant(thought("Plan more"), tool("draft"), text("Reply"), tool("check")), true);
-  assert.deepEqual(store.view.getSegment("draft")?.ids, ["draft"]);
+  assert.deepEqual(store.view.getSegment("draft")?.ids, ["history", "draft"]);
   assert.deepEqual(store.view.getSegment("check")?.ids, ["check"]);
 });
 
@@ -152,16 +156,16 @@ test("stream snapshots replace draft order, and settlement folds live thinking b
   store.observeRender("read", observation("finished"), { content: [text("done")], details: undefined });
   store.observeRender("read", { ...observation("cancelled"), executionStarted: true });
   assert.equal(view.getSegment("draft"), undefined);
-  assert.deepEqual(view.getSegment("history"), { ids: ["history"], live: false, tight: false });
-  assert.deepEqual(view.getSegment("cancelled"), { ids: ["cancelled"], live: true, tight: false });
+  assert.deepEqual(view.getSegment("history"), { ids: ["history"], live: false });
+  assert.deepEqual(view.getSegment("cancelled"), { ids: ["cancelled"], live: true });
   assert.deepEqual(
     store.activeMinimalCalls().map(({ id }) => id),
     ["cancelled"],
   );
   store.finishAssistant(final, true);
-  assert.deepEqual(view.getSegment("finished"), { ids: ["finished"], live: true, tight: false });
+  assert.deepEqual(view.getSegment("finished"), { ids: ["finished"], live: true });
   store.settleRun();
-  assert.deepEqual(view.getSegment("finished"), { ids: ["finished", "cancelled"], live: false, tight: false });
+  assert.deepEqual(view.getSegment("finished"), { ids: ["finished", "cancelled"], live: false });
   assert.equal(view.getCall("cancelled")?.status, "fail");
   assert.equal(view.getThought("finished"), "Next checks");
 });

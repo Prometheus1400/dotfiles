@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
-import { initTheme, type ExtensionAPI, type McpExtensionOptions } from "@earendil-works/pi-coding-agent";
+import { initTheme, type ExtensionAPI, type Theme, type McpExtensionOptions } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
 import { stripVTControlCharacters } from "node:util";
 import { DELEGATE, loadDefinitions } from "../definitions.ts";
@@ -175,7 +175,7 @@ test("SDK child isolates extensions and enforces inherited denials after MCP con
     assert.match(prompt, /Allowed test skill/);
     assert.doesNotMatch(prompt, /Blocked test skill|hidden label/);
     initTheme("dark");
-    const view = createTranscriptView(child.transcript, { requestRender() {} } as unknown as TUI, { changed() {} });
+    const view = createTranscriptView(child.transcript, { requestRender() {} } as unknown as TUI, { theme: {} as Theme, changed() {} });
     view.toggle();
     const raw = view.render(100).join("\n");
     assert.doesNotMatch(raw, /\x1b\]133;/);

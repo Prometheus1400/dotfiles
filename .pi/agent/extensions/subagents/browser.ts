@@ -1,4 +1,4 @@
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { isKeyRelease, matchesKey, truncateToWidth, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { createInspector, inspectorOverlay, openInspector, type InspectorBlock, type InspectorSnapshot } from "../work-dock/inspector.ts";
 import type { QuietTranscript } from "../quiet-transcript/api.ts";
@@ -88,7 +88,7 @@ export const readRun = (
 };
 
 /** Reads one run for an inspector, rendering its transcript with Pi's components once the run has a session. */
-const runReader = (source: RunSource, id: string) => {
+const runReader = (source: RunSource, id: string, theme: Theme) => {
   let view: { session: ChildSession; transcript: TranscriptView } | undefined;
   return {
     read: (tui: TUI) =>
@@ -97,7 +97,7 @@ const runReader = (source: RunSource, id: string) => {
           view?.transcript.dispose();
           view = {
             session,
-            transcript: createTranscriptView(session.transcript, tui, { quiet: source.quiet(), changed: () => tui.requestRender() }),
+            transcript: createTranscriptView(session.transcript, tui, { quiet: source.quiet(), theme, changed: () => tui.requestRender() }),
           };
         }
         return view.transcript;
@@ -110,11 +110,15 @@ const runReader = (source: RunSource, id: string) => {
 };
 
 /** Reads a saved run for an inspector, replaying its transcript file once. */
-const savedReader = (run: SavedRun, piAgentDir: string, quiet: RunSource["quiet"]) => {
+const savedReader = (run: SavedRun, piAgentDir: string, quiet: RunSource["quiet"], theme: Theme) => {
   let view: TranscriptView | undefined;
   return {
     read: (tui: TUI) => {
-      view ??= createTranscriptView(savedSource(run.file, piAgentDir), tui, { quiet: quiet(), changed: () => tui.requestRender() });
+      view ??= createTranscriptView(savedSource(run.file, piAgentDir), tui, {
+        quiet: quiet(),
+        theme,
+        changed: () => tui.requestRender(),
+      });
       return readSaved(run, view);
     },
     dispose() {
@@ -126,7 +130,7 @@ const savedReader = (run: SavedRun, piAgentDir: string, quiet: RunSource["quiet"
 
 export const inspectSubagent = (ctx: ExtensionContext, source: RunSource, id: string) => {
   if (ctx.mode !== "tui") return;
-  const reader = runReader(source, id);
+  const reader = runReader(source, id, ctx.ui.theme);
   return openInspector(ctx, {
     now: source.now,
     read: reader.read,
@@ -189,7 +193,11 @@ export const browseSubagents = async (
             const runs = source.snapshot();
             const id = runs[selected]?.id;
             const saved = id ? undefined : source.saved[selected - runs.length];
-            const reader = id ? runReader(source, id) : saved ? savedReader(saved, source.piAgentDir, source.quiet) : undefined;
+            const reader = id
+              ? runReader(source, id, theme)
+              : saved
+                ? savedReader(saved, source.piAgentDir, source.quiet, theme)
+                : undefined;
             if (reader)
               inspector = createInspector({
                 read: () => reader.read(tui),

@@ -10,5 +10,8 @@ test("changedFiles takes its defaults when unset", () => {
 test("invalid changedFiles.enabled falls back to the default", () => {
   const changed = decodeSection(changedFilesSettings, { changedFiles: { enabled: "no" } });
   assert.deepEqual(changed.value, { enabled: true });
-  assert.deepEqual(changed.problems.map(problem => problem.split(":")[0]), ["changedFiles.enabled"]);
+  assert.deepEqual(
+    changed.problems.map(problem => problem.split(":")[0]),
+    ["changedFiles.enabled"],
+  );
 });

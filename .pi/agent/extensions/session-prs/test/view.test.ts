@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { summarize } from "../events.ts";
+import { prRow, summarize } from "../events.ts";
 import { decodeGhMetadata } from "../github.ts";
 import { renderPrRow, type Metadata } from "../view.ts";
 
@@ -19,6 +19,9 @@ const approved = (mergeStateStatus: string, conclusion = "SUCCESS"): Metadata =>
 test("an approval that still cannot merge reads as blocked once CI passed", () => {
   assert.match(renderPrRow(url, approved("BLOCKED")), /approved, merge blocked/);
   assert.match(summarize(url, approved("BLOCKED")), /review: approved, merge blocked/);
+  assert.deepEqual(prRow(url, approved("BLOCKED")).ci, "passed");
+  assert.equal(prRow(url, approved("BLOCKED")).review, "approved");
+  assert.deepEqual(prRow(url), { url, label: prRow(url).label, summary: summarize(url) });
   assert.match(renderPrRow(url, approved("CLEAN")), /· approved ·/);
   // Failing or pending checks already explain the block.
   assert.doesNotMatch(renderPrRow(url, approved("BLOCKED", "FAILURE")), /merge blocked/);

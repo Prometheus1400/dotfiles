@@ -504,7 +504,11 @@ end
 
 -- Let the client send the popup's geometry before Neovim reads the PTY.
 -- Use a bounded wait because the actual grid could also be 80 × 24.
+-- This runs on the session's host, which may be remote, so Neovim is looked up
+-- there. Rex's PATH is minimal, so add the usual install locations first.
 local git_review_start = [[
+PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   size=$(stty size </dev/tty) || break
   [ "$size" != "24 80" ] && break
@@ -562,7 +566,7 @@ rex.action{
         options = {
           command = {
             "/bin/sh", "-c", git_review_start, "git-review",
-            os.getenv("HOME") .. "/.nix-profile/bin/nvim",
+            "nvim",
             "--cmd", "let g:git_review = v:true",
             "-c", "DiffviewOpen",
             "-c", "nnoremap q <Cmd>qa<CR>",

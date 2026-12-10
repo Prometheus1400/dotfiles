@@ -6,7 +6,7 @@
 // keep their own blocks and separate the summaries on either side:
 //   ▸ 󰏫 src/config.ts +2 -1 · 󰈙 2 󰍉  3 · 󰅖 1 failed · 14.2s
 // Ctrl+O toggles Collapsed and Expanded. Expanded shows a header per call and bounded previews.
-// Minimal thinking stays in the live pane and leaves only a headline in history.
+// Minimal thinking shows on the working row and leaves only a headline in history.
 //
 // Rows are drawn at frame time from a store fed by the tool rows' own render calls (status, args,
 // results) and by message events (transcript order and the text between calls). Rows that another row
@@ -28,8 +28,13 @@
 // them, or sending the next prompt, applies them with one redraw.
 //   diffLines, writeLines: preview caps for edit and write blocks
 
-import { AssistantMessageComponent, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { isKeyRelease, matchesKey, type TUI } from "@earendil-works/pi-tui";
+import {
+  AssistantMessageComponent,
+  type ExtensionAPI,
+  type ExtensionContext,
+  type KeybindingsManager,
+} from "@earendil-works/pi-coding-agent";
+import { getKeybindings, isKeyRelease, matchesKey, truncateToWidth, type TUI } from "@earendil-works/pi-tui";
 import { getComposer } from "./composer/focus.ts";
 import { withTui } from "./lib/tui.ts";
 import { collectToolPresentations, provideQuietTranscript, type ToolPresentation } from "./quiet-transcript/api.ts";
@@ -38,17 +43,31 @@ import { loadConfig, readConfig, toolLevel, TOOL_VIEWS, type ToolView } from "./
 import { ACP_NUDGE, renderAcpNudge } from "./quiet-transcript/acp-nudge.ts";
 import { mountSkillInvocation } from "./quiet-transcript/skill-mount.ts";
 import { mountInlineThinking, mountUserShell, type ThinkingMount } from "./quiet-transcript/thinking-mount.ts";
-import { createToolRows, mountTightRows } from "./quiet-transcript/tool-rows.ts";
+import { createToolRows } from "./quiet-transcript/tool-rows.ts";
 import { compactDelegateNotification } from "./quiet-transcript/delegate-notification.ts";
 import { createWorkingIndicator } from "./quiet-transcript/working.ts";
 
 type AssistantMessage = Parameters<AssistantMessageComponent["updateContent"]>[0];
 
+// Pi's loader hands extensions its own pi-tui, whose keybindings include the app actions; the typings see a second
+// copy of pi-tui without them.
+const appKeybindings = (): KeybindingsManager => getKeybindings() as unknown as KeybindingsManager;
+
 export default function (pi: ExtensionAPI) {
   let config = readConfig(undefined);
   const levelOf = (name: string) => toolLevel(config, name);
   let shutdownThinkingVisible: boolean | undefined;
-  const thinkingVisible = () => shutdownThinkingVisible ?? (pi.getSettings().hideThinkingBlock !== true);
+  // getSettings() deep-clones every setting, and one frame asks per row. Share one read per synchronous pass;
+  // the microtask drops it, so a toggle is seen by the next frame.
+  let visibleNow: boolean | undefined;
+  const thinkingVisible = () => {
+    if (shutdownThinkingVisible !== undefined) return shutdownThinkingVisible;
+    if (visibleNow === undefined) {
+      visibleNow = pi.getSettings().hideThinkingBlock !== true;
+      queueMicrotask(() => (visibleNow = undefined));
+    }
+    return visibleNow;
+  };
   let thinkingUI: ThinkingMount | undefined;
   let presentations: ReadonlyMap<string, ToolPresentation> = new Map();
   // One set of rows for the main transcript: on /reload Pi rebuilds the chat before session_start, so rows it builds
@@ -65,10 +84,10 @@ export default function (pi: ExtensionAPI) {
     },
   });
   const working = createWorkingIndicator({
-    drawWorkingRow: (theme, stats, active, width) => rows.renderer.drawWorkingRow(theme, stats, active, width),
-    activeCalls: () => rows.calls.activeMinimalCalls(),
-    completedPreview: () => rows.calls.completedPreview(),
-    drawLiveRows: (theme, calls, thinking, width) => rows.renderer.drawLiveRows(theme, calls, thinking, width),
+    drawWorkingRow: (theme, stats, active, width, thinking) => rows.renderer.drawWorkingRow(theme, stats, active, width, thinking),
+    // Expanded draws calls in the transcript, so the row keeps only run stats and thinking.
+    activeCalls: () => (ui?.getToolsExpanded() ? [] : rows.calls.activeMinimalCalls()),
+    completedPreview: () => (ui?.getToolsExpanded() ? undefined : rows.calls.completedPreview()),
     showsThinking: () => levelOf("thinking") === "minimal",
     hasActiveCalls: () => rows.calls.hasActiveCalls(),
     requestRender: () => rows.requestRender(),
@@ -76,7 +95,6 @@ export default function (pi: ExtensionAPI) {
   let ui: ExtensionContext["ui"] | undefined;
 
   let disposeUserShell: (() => void) | undefined;
-  let disposeTightRows: (() => void) | undefined;
   let disposeSkills: (() => void) | undefined;
   let tuiHandle: TUI | undefined;
   let offToolViewInput: (() => void) | undefined;
@@ -156,6 +174,8 @@ export default function (pi: ExtensionAPI) {
   provideQuietTranscript(pi.events, () => {
     const own = createToolRows({ config, presentations, levelOf, thinkingVisible, inlineThinking: () => !!thinkingUI });
     viewRows.add(new WeakRef(own));
+    let runStartedAt = Date.now();
+    let outputTokens = 0;
     return {
       renderersFor: own.renderersFor,
       restore(messages) {
@@ -164,7 +184,20 @@ export default function (pi: ExtensionAPI) {
       },
       observe(event) {
         own.observe(event);
-        if (event.type === "message_end") thinkingUI?.refresh();
+        if (event.type === "agent_start") {
+          runStartedAt = Date.now();
+          outputTokens = 0;
+        }
+        if (event.type === "message_end") {
+          if (event.message.role === "assistant") outputTokens += event.message.usage.output;
+          thinkingUI?.refresh();
+        }
+      },
+      liveRows(theme, width) {
+        const active = own.calls.activeMinimalCalls();
+        if (!active.length) return [];
+        const stats = { elapsedMs: Date.now() - runStartedAt, tokens: outputTokens, estimated: false };
+        return [truncateToWidth(own.renderer.drawWorkingRow(theme, stats, active, width, ""), width, "…")];
       },
       nextViewLabel: expanded => own.nextView(own.toolView(expanded)),
       cycleView(expanded) {
@@ -203,13 +236,19 @@ export default function (pi: ExtensionAPI) {
     const thinkingLevel = levelOf("thinking");
     thinkingUI =
       ctx.mode === "tui" && thinkingLevel !== "native"
-        ? mountInlineThinking(thinkingLevel, levelOf, () => ui?.theme, showsThinking, foldsBack, config.previewRows.thinking, thinkingVisible)
+        ? mountInlineThinking(
+            thinkingLevel,
+            levelOf,
+            () => ui?.theme,
+            showsThinking,
+            foldsBack,
+            config.previewRows.thinking,
+            thinkingVisible,
+          )
         : undefined;
     ui?.setHiddenThinkingLabel("");
     disposeUserShell?.();
     disposeUserShell = ctx.mode === "tui" && levelOf("bash") !== "native" ? mountUserShell(() => ui?.theme) : undefined;
-    disposeTightRows?.();
-    disposeTightRows = ctx.mode === "tui" ? mountTightRows() : undefined;
     disposeSkills?.();
     disposeSkills = ctx.mode === "tui" && config.skillInvocations ? mountSkillInvocation(() => ui?.theme) : undefined;
     offToolViewInput?.();
@@ -223,7 +262,7 @@ export default function (pi: ExtensionAPI) {
         tuiHandle = tui;
       });
       offToolViewInput = ui.onTerminalInput(data => {
-        if (isKeyRelease(data) || !matchesKey(data, "ctrl+o") || !tuiHandle || !getComposer(tuiHandle)) return;
+        if (isKeyRelease(data) || !appKeybindings().matches(data, "app.tools.expand") || !tuiHandle || !getComposer(tuiHandle)) return;
         switchToolView(ctx.ui);
         return { consume: true };
       });
@@ -247,8 +286,6 @@ export default function (pi: ExtensionAPI) {
     thinkingUI = undefined;
     disposeUserShell?.();
     disposeUserShell = undefined;
-    disposeTightRows?.();
-    disposeTightRows = undefined;
     disposeSkills?.();
     disposeSkills = undefined;
     offToolViewInput?.();

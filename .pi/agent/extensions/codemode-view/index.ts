@@ -2,7 +2,15 @@
 // syntax highlighted) and the nested tool calls under the codemode row's header.
 // Standalone: delete this directory (or its entry in settings) and codemode rows go back to header plus output.
 import { highlightCode, type ExtensionAPI, type Theme } from "@earendil-works/pi-coding-agent";
-import { publishToolPresentation, type ToolBodyCall, type ToolBodyOptions } from "../quiet-transcript/api.ts";
+import {
+  nestedIcon,
+  nestedName,
+  publishToolPresentation,
+  type NestedCall,
+  type NestedStatus,
+  type ToolBodyCall,
+  type ToolBodyOptions,
+} from "../quiet-transcript/api.ts";
 import { flag, group, int, readSettings, section, type Config } from "../lib/settings.ts";
 import { formatGeneration, formattedScript, prefetch } from "./format.ts";
 
@@ -37,13 +45,14 @@ const scriptLines = (code: string): string[] => {
 };
 
 type Nested = { name: string; args?: string; status?: string; durationMs?: number; error?: string };
-type NestedMetadata = { readonly name: string; readonly failed: boolean; readonly error?: string };
 
 const nestedCalls = (details: unknown): Nested[] => (details as { calls?: Nested[] } | undefined)?.calls ?? [];
-const nestedMetadata = (details: unknown): readonly NestedMetadata[] =>
+const statusOf = (status: string | undefined): NestedStatus =>
+  status === "ok" || status === "error" || status === "cancelled" ? status : "pending";
+const nestedMetadata = (details: unknown): readonly NestedCall[] =>
   nestedCalls(details).map(({ name, status, error }) => ({
     name,
-    failed: status === "error",
+    status: statusOf(status),
     ...(error === undefined ? {} : { error }),
   }));
 
@@ -62,18 +71,11 @@ const argsText = (raw: string): string => {
 };
 
 const nestedRow = (th: Theme, call: Nested): string => {
-  const icon =
-    call.status === "ok"
-      ? th.fg("success", "✓")
-      : call.status === "error"
-        ? th.fg("error", "✗")
-        : call.status === "cancelled"
-          ? th.fg("muted", "⊘")
-          : th.fg("warning", "…");
+  const icon = nestedIcon(th, statusOf(call.status));
   const ms = call.durationMs;
   const time = ms === undefined ? "" : ` ${th.fg("dim", ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`)}`;
   const args = call.args ? ` ${th.fg("muted", argsText(call.args))}` : "";
-  return `${icon} ${th.fg("toolTitle", call.name ?? "?")}${args}${time}`;
+  return `${icon} ${th.fg("toolTitle", nestedName(call.name ?? "?"))}${args}${time}`;
 };
 
 const body = (
@@ -84,19 +86,19 @@ const body = (
 ): string[] => {
   const code = typeof call.args.code === "string" ? call.args.code : "";
   const rows: string[] = [];
-  if (code.trim()) {
+  if (code.trim() && maxRows > 0) {
     // Half-written scripts do not parse, so formatting waits for the complete call.
     if (call.status !== "pending") format(code);
     const lines = scriptLines(formattedScript(code) ?? code);
     if (view === "expanded") {
-      const scriptRows = Math.max(1, Math.min(config.expandedScriptRows, maxRows));
+      const scriptRows = Math.min(config.expandedScriptRows, maxRows);
       if (lines.length <= scriptRows) rows.push(...lines);
       else rows.push(...lines.slice(0, scriptRows - 1), th.fg("dim", `… +${lines.length - scriptRows + 1} more lines`));
     } else {
       const streaming = call.status === "pending";
-      const cap = Math.max(1, maxRows - 1);
+      const cap = maxRows - 1;
       if (lines.length <= maxRows) rows.push(...lines);
-      else if (streaming) rows.push(th.fg("dim", `… ${lines.length - cap} earlier lines`), ...lines.slice(-cap));
+      else if (streaming) rows.push(th.fg("dim", `… ${lines.length - cap} earlier lines`), ...lines.slice(lines.length - cap));
       else rows.push(...lines.slice(0, cap), th.fg("dim", `… +${lines.length - cap} more lines`));
     }
   }

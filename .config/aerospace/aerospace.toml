@@ -1,6 +1,8 @@
 start-at-login = true
+# sketchybar runs as a launchd service (`brew services start sketchybar`), not from
+# here: a child of AeroSpace is held to AeroSpace's macOS privacy permissions, so
+# its calendar plugin gets no events from icalBuddy.
 after-startup-command = [
-    'exec-and-forget sketchybar',
     'exec-and-forget ~/.config/borders/bordersrc',
 ]
 exec-on-workspace-change = [

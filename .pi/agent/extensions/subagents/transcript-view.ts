@@ -5,12 +5,13 @@ import {
   UserMessageComponent,
   type AgentSession,
   type AgentSessionEvent,
+  type Theme,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { Container, type TUI } from "@earendil-works/pi-tui";
 import type { QuietTranscript } from "../quiet-transcript/api.ts";
-import { contentText } from "./text.ts";
+import { userDisplayText } from "../image-chips/transcript.ts";
 
 type Message = AgentSession["messages"][number];
 
@@ -59,8 +60,12 @@ const failure = (message: AssistantMessage) =>
  * renderers, diffs, and live output. Mirrors how Pi's interactive mode replays a session and then follows its events.
  * With quiet rows, tools draw as they do in the main transcript and Ctrl+O cycles the same views.
  */
-export const createTranscriptView = (source: TranscriptSource, tui: TUI, options: { quiet?: QuietTranscript; changed(): void }) => {
-  const { quiet } = options;
+export const createTranscriptView = (
+  source: TranscriptSource,
+  tui: TUI,
+  options: { quiet?: QuietTranscript; theme: Theme; changed(): void },
+) => {
+  const { quiet, theme } = options;
   const root = new Container();
   const { outputPad, hideThinking, codeBlockIndent } = source.display;
   const markdown = { ...getMarkdownTheme(), codeBlockIndent };
@@ -92,7 +97,7 @@ export const createTranscriptView = (source: TranscriptSource, tui: TUI, options
     for (const id of ids) tools.get(id)?.updateResult({ content: [{ type: "text", text }], isError: true });
   };
   const user = (message: Message) => {
-    const text = message.role === "user" ? contentText(message.content).trim() : "";
+    const text = message.role === "user" ? userDisplayText(message.content).trim() : "";
     if (text) root.addChild(new UserMessageComponent(text, markdown, outputPad));
   };
 
@@ -173,7 +178,7 @@ export const createTranscriptView = (source: TranscriptSource, tui: TUI, options
   });
 
   return {
-    render: (width: number) => root.render(width).map(line => line.replace(PROMPT_MARK, "")),
+    render: (width: number) => [...root.render(width), ...(quiet?.liveRows(theme, width) ?? [])].map(line => line.replace(PROMPT_MARK, "")),
     invalidate: () => root.invalidate(),
     get toggleLabel() {
       return quiet ? (VIEW_ACTIONS[quiet.nextViewLabel(expanded)] ?? quiet.nextViewLabel(expanded)) : expanded ? "collapse" : "expand";

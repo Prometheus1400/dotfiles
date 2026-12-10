@@ -79,7 +79,7 @@ export default async function (pi: ExtensionAPI) {
         onChange: () => paint(ctx),
       },
       browserDefaults(readReview(pi, ctx)),
-      context.routes(ctx),
+      context.routes(ctx, () => pi.getSettings()),
     ];
   }
 
@@ -94,48 +94,44 @@ export default async function (pi: ExtensionAPI) {
     paint(ctx);
   });
 
-  for (const page of ["dashboard", "review"] as const)
-    pi.registerCommand(page, {
-      description:
-        page === "dashboard"
-          ? "Start the local Pi dashboard, show its URL, or stop it"
-          : "Open code and Markdown review in the local dashboard",
-      getArgumentCompletions: prefix =>
-        ["url", "stop"].filter(action => action.startsWith(prefix.trimStart())).map(action => ({ value: action, label: action })),
-      handler: async (args, ctx) => {
-        if (!ctx.hasUI) return;
-        const action = args.trim();
-        if (action === "stop") {
-          await (await release(ctx))?.close();
-          return;
-        }
-        if (action === "url") {
-          ctx.ui.notify(linkFor(ctx.cwd, dashboardPage(pi)) ?? `Run /${page} to start the dashboard.`, "info");
-          return;
-        }
-        if (action) {
-          ctx.ui.notify(`Usage: /${page}, /${page} url, or /${page} stop`, "warning");
-          return;
-        }
-        if (shuttingDown) return;
-        if (live) {
-          paint(ctx);
-          return;
-        }
-        const starting = (opening ??= startReviewServer(...binding(ctx)));
-        try {
-          const server = await starting;
-          if (opening !== starting) return;
-          opening = undefined;
-          live = server;
-          paint(ctx);
-        } catch (e) {
-          if (opening !== starting) return;
-          opening = undefined;
-          ctx.ui.notify(`Could not start dashboard: ${(e as Error).message}`, "error");
-        }
-      },
-    });
+  pi.registerCommand("dashboard", {
+    description: "Start the local Pi dashboard, show its URL, or stop it",
+    getArgumentCompletions: prefix =>
+      ["url", "stop"].filter(action => action.startsWith(prefix.trimStart())).map(action => ({ value: action, label: action })),
+    handler: async (args, ctx) => {
+      if (!ctx.hasUI) return;
+      const action = args.trim();
+      if (action === "stop") {
+        await (await release(ctx))?.close();
+        return;
+      }
+      if (action === "url") {
+        ctx.ui.notify(linkFor(ctx.cwd, dashboardPage(pi)) ?? `Run /dashboard to start the dashboard.`, "info");
+        return;
+      }
+      if (action) {
+        ctx.ui.notify("Usage: /dashboard, /dashboard url, or /dashboard stop", "warning");
+        return;
+      }
+      if (shuttingDown) return;
+      if (live) {
+        paint(ctx);
+        return;
+      }
+      const starting = (opening ??= startReviewServer(...binding(ctx)));
+      try {
+        const server = await starting;
+        if (opening !== starting) return;
+        opening = undefined;
+        live = server;
+        paint(ctx);
+      } catch (e) {
+        if (opening !== starting) return;
+        opening = undefined;
+        ctx.ui.notify(`Could not start dashboard: ${(e as Error).message}`, "error");
+      }
+    },
+  });
 
   pi.on("message_end", event => {
     live?.delivery?.messageEnded(event.message);

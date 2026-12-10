@@ -10,6 +10,7 @@ export type PreviewRows = {
   readonly read: number;
   readonly short: number;
   readonly thinking: number;
+  readonly live: number;
   readonly command: number;
   readonly body: number;
 };
@@ -68,10 +69,7 @@ const isLevel = (value: unknown): value is Level => typeof value === "string" &&
 const ownEntries = (value: unknown): readonly [string, unknown][] => (isRecord(value) ? Object.entries(value) : []);
 
 // Tool maps are open-ended, so one bad entry keeps the others and is reported on its own.
-const readToolMaps = (
-  raw: unknown,
-  problems: string[],
-): { readonly levels: ReadonlyMap<string, Level> } => {
+const readToolMaps = (raw: unknown, problems: string[]): { readonly levels: ReadonlyMap<string, Level> } => {
   const section = isRecord(raw) ? raw : {};
   const levels = new Map<string, Level>(Object.entries(DEFAULT_LEVELS));
   if (section.levels !== undefined && !isRecord(section.levels)) problems.push("quietTranscript.levels: expected an object");

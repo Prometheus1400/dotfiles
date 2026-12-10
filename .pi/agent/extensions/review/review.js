@@ -4,6 +4,7 @@ import { $, button, esc, icon } from "./dom.js";
 import { createRenderer } from "./render.js";
 import { createAnnotator } from "./annotate.js";
 import { createSnapshot } from "./snapshot.js";
+import { createSymbols } from "./symbols.js";
 
 const capability = location.hash.slice(1);
 const sessionFetch = createSessionFetch(capability, {
@@ -23,18 +24,27 @@ const state = {
   workspace: null,
   mode: "code",
   source: "unstaged",
-  refs: { commit: "HEAD", pr: "" },
+  refs: { commit: "HEAD" },
   docs: [],
+  changedDocuments: [],
+  markdownUndo: null,
   path: null,
   current: null,
   file: null,
   visited: new Map(),
+  folded: new Map(),
+  changedSinceViewed: new Set(),
   diffMode: "",
   docMode: "rendered",
   messages: [],
   pending: false,
   loading: false,
   error: "",
+  stale: "",
+  updatedAt: 0,
+  documentDrafts: [],
+  reviewVersion: undefined,
+  reviewPending: false,
   selection: null,
   reattach: null,
 };
@@ -48,6 +58,7 @@ const markdownThemes = {
 const defaultThemes = { theme: defaultUiTheme, markdownTheme: "cursor" };
 const textSizes = { small: "Small", normal: "Default", large: "Large", "extra-large": "Extra large" };
 const preferences = { ...readPreferences() };
+state.docMode = preferences.docMode === "source" ? "source" : "rendered";
 let appearanceDefaults = {};
 let toastTimer;
 function savePreference(key, value) {
@@ -87,32 +98,71 @@ applyAppearance();
 const data = () => state.current?.data;
 const drafts = () => state.current?.drafts ?? [];
 const activeFile = () => data()?.files?.find(f => f.path === state.file);
-const viewed = () => state.visited.get(state.current?.key) ?? new Set();
+const sessionKey = document.querySelector("meta[name=pi-session]")?.content;
+function fileState(key = state.current?.key) {
+  if (!key) return { seen: new Map(), fold: new Set() };
+  if (!state.visited.has(key)) {
+    let saved;
+    try { saved = JSON.parse(sessionStorage.getItem(`pi-review.files.${sessionKey}.${key}`)); } catch {}
+    state.visited.set(key, new Map(saved?.viewed ?? []));
+    state.folded.set(key, new Set(saved?.folded ?? []));
+  }
+  return { seen: state.visited.get(key), fold: state.folded.get(key) };
+}
+const viewed = () => fileState().seen;
+const folded = () => fileState().fold;
+function saveFileState(key = state.current?.key) {
+  if (!key) return;
+  try {
+    sessionStorage.setItem(`pi-review.files.${sessionKey}.${key}`, JSON.stringify({ viewed: [...fileState(key).seen], folded: [...fileState(key).fold] }));
+  } catch {}
+}
+function reconcileViewed(result) {
+  const { seen, fold } = fileState(result.key);
+  if (state.lastCodeKey !== result.key) state.changedSinceViewed = new Set();
+  state.lastCodeKey = result.key;
+  const files = new Map(result.data.files.map(file => [file.path, file.fingerprint]));
+  for (const [path, fingerprint] of seen) {
+    if (files.has(path) && files.get(path) === fingerprint) continue;
+    seen.delete(path);
+    fold.delete(path);
+    if (files.has(path)) state.changedSinceViewed.add(path);
+  }
+  for (const path of fold) if (!files.has(path)) fold.delete(path);
+  saveFileState();
+}
+function updateDocumentDrafts(info) {
+  if (!info.documentDrafts) return;
+  state.documentDrafts = info.documentDrafts;
+  state.reviewVersion = info.reviewVersion;
+  state.reviewPending = info.reviewPending === true;
+}
 const selectedPath = () => (data()?.mode === "markdown" ? data().path : activeFile()?.path);
 const pendingMessage = () => state.messages.find(m => m.state === "queued" || m.state === "running");
 const codeMode = () => state.mode === "code";
 function connected(text, live) {
-  $("connection").textContent = text;
+  if ($("connection").textContent !== text) $("connection").textContent = text;
   $("signal").dataset.connected = String(live);
 }
 // Requests that only read can be retried safely when a connection stalls.
-const readOnly = new Set(["documents", "snapshot", "rescan"]);
+const readOnly = new Set(["documents", "snapshot", "rescan", "document-drafts", "file-diff", "definitions", "file-text"]);
 async function api(path, body, signal) {
   let response;
   try {
     response = await sessionFetch(path, {
       method: body === undefined ? "GET" : "POST",
-      retry: body === undefined || readOnly.has(path),
+      minTimeoutMs: path === "snapshot" && body?.target?.source === "pr" ? 60_000 : undefined,
+      retry: (body === undefined || readOnly.has(path)) && body?.target?.source !== "pr" && !body?.removePath && !body?.undoToken,
       headers: body === undefined ? {} : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal,
     });
   } catch (error) {
     if (signal?.aborted || !(error instanceof TypeError)) throw error;
-    throw new Error("The Pi dashboard is unavailable. Run /review in Pi and reopen its URL.");
+    throw new Error("The Pi dashboard is unavailable. Run /dashboard in Pi and reopen its URL.");
   }
   const value = await response.json();
-  if (!response.ok) throw new Error(value.error || "The review request failed.");
+  if (!response.ok) throw Object.assign(new Error(value.error || "The review request failed."), { status: response.status });
   return value;
 }
 function toast(text) {
@@ -125,6 +175,7 @@ function toast(text) {
 function resetSelection() {
   state.selection = null;
   $("selection").replaceChildren();
+  if ($("selection-status")) $("selection-status").textContent = "";
   document.querySelectorAll(".preview").forEach(el => el.classList.remove("preview"));
   document.querySelectorAll(".ln[aria-pressed=true]").forEach(el => el.setAttribute("aria-pressed", "false"));
 }
@@ -133,26 +184,34 @@ function hasPath(path) {
 }
 // Each worktree reopens in the mode (and document) it was last viewed in.
 const savedViews = () => (preferences.views && typeof preferences.views === "object" ? preferences.views : {});
-function syncView() {
+function recentDocuments() {
+  const recent = savedViews()[state.workspace?.id]?.recentDocs;
+  return Array.isArray(recent) ? recent.filter(path => typeof path === "string") : [];
+}
+const launchTitle = document.title;
+function syncView({ push = false } = {}) {
   const w = state.workspace;
   if (!w) return;
   const markdown = state.mode === "markdown";
   const { [w.id]: previous, ...others } = savedViews();
   const path = (markdown ? state.path : null) ?? (typeof previous?.path === "string" ? previous.path : null);
+  const recent = recentDocuments();
+  const recentDocs = markdown && path ? [path, ...recent.filter(item => item !== path)].slice(0, 6) : recent;
   // Keep the 50 most recently viewed worktrees.
   savePreference(
     "views",
-    Object.fromEntries([...Object.entries(others).slice(-49), [w.id, path ? { mode: state.mode, path } : { mode: state.mode }]]),
+    Object.fromEntries([...Object.entries(others).slice(-49), [w.id, { mode: state.mode, path, source: state.source, recentDocs }]]),
   );
   const view = [
     w !== state.workspaces[0] && `ws=${encodeURIComponent(w.name)}`,
-    markdown && `md=${encodeURIComponent(state.path ?? "").replaceAll("%2F", "/")}`,
+    markdown ? `md=${encodeURIComponent(state.path ?? "").replaceAll("%2F", "/")}` : `src=${state.source}`,
   ].filter(Boolean);
   const search = `?${[dirPart, ...view].join("&")}`;
-  if (search !== location.search) history.replaceState(history.state, "", `${search}${location.hash}`);
+  if (search !== location.search) history[push ? "pushState" : "replaceState"](history.state, "", `${search}${location.hash}`);
+  document.title = markdown && state.path ? `${state.path} · ${launchTitle}` : launchTitle;
   $("context-link").search = search;
   const named = view.filter(part => part.startsWith("ws="));
-  $("code-link").search = `?${[dirPart, ...named, "view=code"].join("&")}`;
+  $("code-link").search = `?${[dirPart, ...named, "view=code", `src=${state.source}`].join("&")}`;
   $("markdown-link").search = `?${[dirPart, ...named, `md=${encodeURIComponent(path ?? "").replaceAll("%2F", "/")}`].join("&")}`;
 }
 
@@ -167,6 +226,11 @@ const view = {
   drafts,
   activeFile,
   viewed,
+  folded,
+  saveFileState,
+  reconcileViewed,
+  updateDocumentDrafts,
+  recentDocuments,
   selectedPath,
   pendingMessage,
   codeMode,
@@ -190,14 +254,17 @@ Object.assign(view, {
   renderMain: page.renderMain,
   renderRail: page.renderRail,
   filePaths: page.filePaths,
+  fileCard: page.card,
+  updateCard: page.updateCard,
+  updateCurrentFile: page.updateCurrentFile,
   currentPath: page.currentPath,
   pathLabel: page.pathLabel,
   fileInfo: page.fileInfo,
   folderStates: page.folderStates,
   folderKey: page.folderKey,
-  reconcile: notes.reconcile,
   openFile: snap.openFile,
 });
+createSymbols(view, notes);
 
 $("navigation-controls").innerHTML =
   `${button("toggle-files", "Files", "panel", "btn", 'aria-controls="files-panel"')}${button("find-file", "Find file", "search", "btn", 'title="Find file (Ctrl/⌘+K or /)" aria-keyshortcuts="Control+K Meta+K /"')}${button("toggle-rail", "Review", "rail", "btn", 'aria-controls="rail-panel"')}`;
@@ -210,8 +277,14 @@ page.syncRailPanel();
 function setWorkspace(w, remembered = savedViews()[w.id]) {
   state.workspace = w;
   state.docs = [];
+  state.changedDocuments = [];
+  state.documentDrafts = [];
+  state.reviewVersion = undefined;
+  state.reviewPending = false;
   state.file = null;
   state.mode = !w.git || remembered?.mode === "markdown" ? "markdown" : "code";
+  state.source = choice({ unstaged: true, commit: true, pr: true }, remembered?.source) || "unstaged";
+  if (state.source === "pr" && w.detached) state.source = "unstaged";
   state.path = typeof remembered?.path === "string" ? remembered.path : null;
   page.renderToolbar();
   void snap.load({ documents: true });
@@ -232,12 +305,12 @@ for (const [id, mode] of [
 document.addEventListener("change", e => {
   if (e.target.id === "wrap-lines") {
     savePreference("wrapLines", e.target.checked);
-    e.target.closest(".card").toggleAttribute("data-no-wrap", !wrapLines());
+    document.querySelectorAll("#main .card[data-text-size]").forEach(card => card.toggleAttribute("data-no-wrap", !wrapLines()));
     return;
   }
   if (e.target.id === "text-size") {
     savePreference("textSize", choice(textSizes, e.target.value));
-    e.target.closest(".card").dataset.textSize = textSize();
+    document.querySelectorAll("#main .card[data-text-size]").forEach(card => (card.dataset.textSize = textSize()));
     return;
   }
   if (state.pending) return;
@@ -254,12 +327,25 @@ document.addEventListener("change", e => {
     ($("ref") ?? $("source")).focus();
   }
 });
+let lastComment;
+function focusComment(thread) {
+  if (!thread) return;
+  lastComment = thread.id;
+  thread.focus({ preventScroll: true });
+  thread.scrollIntoView({ block: "center" });
+}
 document.addEventListener("click", async e => {
+  const link = e.target.closest?.("a[data-md-path], a[data-md-fragment]");
+  if (link && !e.defaultPrevented && !e.button && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+    e.preventDefault();
+    if (!state.pending) snap.openFile(link.dataset.mdPath || state.path, { fragment: link.dataset.mdFragment || "" });
+    return;
+  }
   const btn = e.target.closest("[data-act]");
   if (!btn || state.pending) return;
   const { act, value } = btn.dataset;
   if (act === "close") {
-    $("dialog").close();
+    if (notes.canClose()) $("dialog").close();
     return;
   }
   if (act === "appearance") {
@@ -267,7 +353,7 @@ document.addEventListener("click", async e => {
     return;
   }
   if (act === "toggle-files") {
-    savePreference("filesHidden", !preferences.filesHidden);
+    savePreference("filesHidden", !$("files-panel").hidden);
     page.syncFilePanel();
     return;
   }
@@ -303,6 +389,10 @@ document.addEventListener("click", async e => {
     }
     return;
   }
+  if (act === "cancel-load") {
+    snap.cancel();
+    return;
+  }
   if (act === "refresh") {
     void snap.load({ refresh: true });
     return;
@@ -317,22 +407,70 @@ document.addEventListener("click", async e => {
     $("files")?.querySelector("[aria-current=true]")?.focus({ preventScroll: true });
     return;
   }
-  if (!data()) return;
+  if (act === "document-drafts") {
+    snap.openFile(value);
+    return;
+  }
+  if (act === "discard-document-drafts") {
+    if (!window.confirm(`Discard drafts for ${value}?`)) return;
+    await notes.writeAction(async () => {
+      const workspace = state.workspace.id;
+      const result = await api("document-drafts", { workspace, removePath: value, reviewVersion: state.reviewVersion });
+      view.updateDocumentDrafts(result);
+      if (result.undoToken) {
+        state.markdownUndo = { workspace, token: result.undoToken };
+        offerMarkdownUndo("Drafts removed.");
+      }
+    });
+    return;
+  }
+  if (act === "undo-markdown-delete") {
+    const undo = state.markdownUndo;
+    if (codeMode() || state.loading || state.reviewPending || !undo || undo.workspace !== state.workspace?.id) return;
+    await notes.writeAction(async () => {
+      const result = await api("document-drafts", { workspace: undo.workspace, undoToken: undo.token, reviewVersion: state.reviewVersion });
+      state.markdownUndo = null;
+      view.updateDocumentDrafts(result);
+      toast("Drafts restored.");
+    });
+    await snap.sync();
+    return;
+  }
+  if (!data() || state.loading) return;
   if (act === "diff-mode" || act === "doc-mode") {
     if (act === "diff-mode") savePreference("diffMode", value);
-    else state.docMode = value;
+    else {
+      state.docMode = value;
+      savePreference("docMode", value);
+    }
     resetSelection();
-    page.renderMain();
+    page.renderMain({ preserve: true });
     $("main").querySelector(`[data-act="${act}"][aria-pressed=true]`)?.focus();
     return;
   }
-  if (act === "viewed") {
-    const paths = viewed();
-    paths.has(state.file) ? paths.delete(state.file) : paths.add(state.file);
-    state.visited.set(state.current.key, paths);
+  if (act === "viewed" || act === "toggle-file") {
+    toggleFile(value, act);
+    return;
+  }
+  if (act === "load-diff") {
+    await loadDeferredDiff(value);
+    return;
+  }
+  if (act === "fold-all" || act === "unfold-all") {
+    const fold = folded();
+    fold.clear();
+    if (act === "fold-all") for (const path of page.filePaths()) fold.add(path);
+    saveFileState();
     resetSelection();
-    page.render();
-    $("main").querySelector("[data-act=viewed]")?.focus();
+    page.renderMain({ preserve: true });
+    return;
+  }
+  if (act === "heading") {
+    snap.openFile(state.path, { fragment: value });
+    return;
+  }
+  if (act === "shortcuts") {
+    notes.showModal("Code review shortcuts", '<p><kbd>J</kbd> / <kbd>K</kbd> Next / previous file · <kbd>V</kbd> Mark viewed · <kbd>X</kbd> Collapse / expand · <kbd>C</kbd> File comment · <kbd>/</kbd> Find file. Use arrow keys within the line numbers.</p>');
     return;
   }
   if (act === "line") {
@@ -354,7 +492,7 @@ document.addEventListener("click", async e => {
     return;
   }
   if (act === "file-comment" || act === "ask") {
-    notes.composer({ kind: "file", path: selectedPath() }, act === "ask" ? "ask" : "draft");
+    notes.composer({ kind: "file", path: value || selectedPath() }, act === "ask" ? "ask" : "draft");
     return;
   }
   if (act === "submit") {
@@ -367,26 +505,146 @@ document.addEventListener("click", async e => {
     page.renderMain();
     return;
   }
+  if (act === "comment-step") {
+    const threads = [...$("main").querySelectorAll(".document-card .comment-card")];
+    if (!threads.length) return;
+    const current = threads.findIndex(thread => thread.id === lastComment);
+    const next = value === "next" ? current + 1 : (current < 0 ? 0 : current) - 1;
+    focusComment(threads[(next + threads.length) % threads.length]);
+    return;
+  }
   const draft = drafts().find(d => d.id === value);
   if (!draft) return;
   if (act === "edit") notes.composer(draft.anchor, "draft", draft);
-  if (act === "delete") await notes.writeAction(() => notes.persist(drafts().filter(d => d !== draft)));
+  if (act === "delete") await notes.writeAction(async () => {
+    const markdown = draft.anchor.kind === "markdown" || !codeMode();
+    await notes.persist(drafts().filter(d => d !== draft), markdown);
+    if (markdown) offerMarkdownUndo("Draft removed.");
+  });
   if (act === "reattach") {
-    state.reattach = draft;
     resetSelection();
-    if (data().mode === "markdown") state.docMode = "rendered";
-    page.renderMain();
-    $("main").querySelector(".snap-alert.row")?.scrollIntoView({ block: "nearest" });
+    if (codeMode()) snap.openFile(draft.anchor.path, { focus: false });
+    state.reattach = draft;
+    if (draft.anchor.kind === "file") {
+      notes.composer({ kind: "file", path: draft.anchor.path });
+      return;
+    }
+    page.renderMain({ preserve: true });
+    const line = draft.anchor.start;
+    const oldBlock = codeMode() ? -1 : data().blocks.findIndex(block => block.end >= line);
+    const selector = draft.anchor.kind === "diff" ? `.ln[data-side="${draft.anchor.side}"][data-value="${line}"]`
+      : state.docMode === "source" ? `[data-source-line="${line}"]` : `[data-block="${oldBlock}"] [data-act="block"]`;
+    const root = codeMode() ? page.card(draft.anchor.path) : $("main");
+    const target = root?.querySelector(selector) ?? $(`thread-${draft.id}`);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "center" });
   }
   if (act === "jump" && hasPath(draft.anchor.path)) {
-    if (codeMode() && state.file !== draft.anchor.path) snap.openFile(draft.anchor.path);
-    const thread = $(`thread-${draft.id}`);
-    thread?.focus({ preventScroll: true });
-    thread?.scrollIntoView({ block: "center" });
+    if (codeMode()) {
+      snap.openFile(draft.anchor.path);
+      if (!draft.stale && draft.anchor.kind === "diff" && !$(`thread-${draft.id}`)) await loadDeferredDiff(draft.anchor.path);
+    }
+    focusComment($(`thread-${draft.id}`));
   }
+});
+function offerMarkdownUndo(message) {
+  toast(message + " ");
+  $("toast").insertAdjacentHTML("beforeend", button("undo-markdown-delete", "Undo", null, "ghost"));
+}
+const loadingDiffs = new WeakMap();
+async function loadDeferredDiff(path) {
+  const current = state.current;
+  const files = current?.data.files;
+  const index = files?.findIndex(file => file.path === path);
+  const file = files?.[index];
+  if (!file?.deferred) return;
+  if (loadingDiffs.has(file)) return loadingDiffs.get(file);
+  const control = page.card(path)?.querySelector('[data-act="load-diff"]');
+  if (control) {
+    control.disabled = true;
+    control.textContent = "Loading…";
+  }
+  const pending = (async () => {
+    try {
+      const full = await api("file-diff", { snapshot: current.data.id, path });
+      if (state.current !== current || state.loading || full.fingerprint !== file.fingerprint) return;
+      files[index] = full;
+      const focus = control && document.activeElement === control;
+      page.updateCard(path, focus ? { focus: "toggle-file" } : undefined);
+    } catch (error) {
+      if (state.current === current) toast(error.message);
+    } finally {
+      loadingDiffs.delete(file);
+      if (control?.isConnected) {
+        control.disabled = false;
+        control.textContent = "Load diff";
+      }
+    }
+  })();
+  loadingDiffs.set(file, pending);
+  return pending;
+}
+function toggleFile(path, act) {
+  const file = data()?.files?.find(file => file.path === path);
+  if (!file) return;
+  const seen = viewed(), fold = folded();
+  if (act === "viewed") {
+    if (seen.delete(path)) fold.delete(path);
+    else {
+      seen.set(path, file.fingerprint ?? "");
+      state.changedSinceViewed.delete(path);
+      fold.add(path);
+    }
+    state.file = path;
+    page.renderSidebar();
+  } else if (!fold.delete(path)) fold.add(path);
+  saveFileState();
+  resetSelection();
+  page.updateCard(path, { focus: act });
+}
+let scrolling = false;
+window.addEventListener("scroll", () => {
+  if (scrolling || !data()?.files?.length) return;
+  scrolling = true;
+  requestAnimationFrame(() => {
+    scrolling = false;
+    const path = page.visibleFile();
+    if (!codeMode() || !path || state.file === path) return;
+    state.file = path;
+    page.updateCurrentFile();
+  });
+}, { passive: true });
+document.addEventListener("keydown", e => {
+  if (e.defaultPrevented || e.isComposing || !codeMode() || !data()?.files?.length || state.loading || state.pending || $("dialog").open || e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.("input, textarea, select, [contenteditable]")) return;
+  const line = e.target.closest?.(".ln");
+  if (line && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) {
+    const sameSide = [...line.closest(".diff").querySelectorAll(`.ln[data-side="${line.dataset.side}"]`)];
+    const row = line.closest(".diff-row, .split-row");
+    const index = sameSide.indexOf(line);
+    const next = e.key === "ArrowUp" ? sameSide[index - 1] : e.key === "ArrowDown" ? sameSide[index + 1]
+      : e.key === "Home" ? sameSide[0] : e.key === "End" ? sameSide.at(-1)
+      : row?.querySelector(`.ln[data-side="${e.key === "ArrowLeft" ? "old" : "new"}"]`);
+    if (!next) return;
+    e.preventDefault();
+    const old = line.closest(".diff").querySelector('.ln[tabindex="0"]');
+    if (old) old.tabIndex = -1;
+    next.tabIndex = 0;
+    next.focus({ preventScroll: true });
+    next.scrollIntoView({ block: "nearest", inline: "nearest" });
+    return;
+  }
+  if (e.repeat || !["j", "k", "v", "x", "c", "?"].includes(e.key)) return;
+  const paths = page.filePaths();
+  const path = e.target.closest?.(".file-card")?.dataset.path ?? state.file ?? paths[0];
+  e.preventDefault();
+  if (e.key === "j" || e.key === "k") snap.openFile(paths[Math.min(paths.length - 1, Math.max(0, paths.indexOf(path) + (e.key === "j" ? 1 : -1)))]);
+  if (e.key === "v" || e.key === "x") toggleFile(path, e.key === "v" ? "viewed" : "toggle-file");
+  if (e.key === "c") notes.composer({ kind: "file", path });
+  if (e.key === "?") $("main").querySelector('[data-act="shortcuts"]')?.click();
 });
 async function poll() {
   try {
+    if (document.hidden) return;
     const messages = await api("messages");
     if (JSON.stringify(messages) !== JSON.stringify(state.messages)) {
       const finished = messages.some(
@@ -400,8 +658,9 @@ async function poll() {
     connected(pendingMessage() ? `Pi session · ${pendingMessage().state}` : "Pi session connected", true);
   } catch {
     connected("Pi session disconnected", false);
+  } finally {
+    setTimeout(poll, pendingMessage() ? Math.min(pendingPollMs, pacing().pollMs) : pacing().pollMs);
   }
-  setTimeout(poll, pendingMessage() ? Math.min(pendingPollMs, pacing().pollMs) : pacing().pollMs);
 }
 // The worktree list and appearance defaults from this tab's last visit, so a reload or a return from
 // Context starts loading the view without waiting for them; the fresh copies replace them when they arrive.
@@ -414,20 +673,25 @@ function rememberedBoot() {
     return undefined;
   }
 }
-function openLinkedView() {
+function openLinkedView(link = linkedView) {
   // A view in the URL wins over the remembered one for its worktree.
-  const named = linkedView.get("ws"),
+  const named = link.get("ws"),
     linked = named === null ? state.workspaces[0] : state.workspaces.find(w => w.name === named);
   const fromUrl =
     linked &&
-    (linkedView.has("md")
-      ? { mode: "markdown", path: linkedView.get("md") || null }
-      : named !== null || linkedView.get("view") === "code"
-        ? { mode: "code" }
+    (link.has("md")
+      ? { mode: "markdown", path: link.get("md") || null }
+      : named !== null || link.get("view") === "code" || link.has("src")
+        ? { mode: "code", source: link.get("src") ?? savedViews()[linked.id]?.source }
         : undefined);
   if (linked && fromUrl) setWorkspace(linked, fromUrl);
   else setWorkspace(state.workspaces[0]);
 }
+window.addEventListener("popstate", () => {
+  if (!state.workspaces.length) return;
+  const [, ...parts] = location.search.slice(1).split("&");
+  openLinkedView(new URLSearchParams(parts.join("&")));
+});
 let started = false;
 async function start() {
   const remembered = started ? undefined : rememberedBoot();

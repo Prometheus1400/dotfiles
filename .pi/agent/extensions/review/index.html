@@ -20,7 +20,7 @@
 <nav class="dashboard-nav" aria-label="Dashboard pages"><a id="context-link" href="/context">Context</a><a id="code-link" href="/">Code</a><a id="markdown-link" href="/">Markdown</a></nav>
 <section class="toolbar" aria-label="Review target">
   <div class="target" id="target"></div>
-  <div class="toolbar-actions"><div class="row" id="navigation-controls"></div></div>
+  <div class="toolbar-actions"><div class="row" id="navigation-controls"></div><button class="btn" id="cancel-load" data-act="cancel-load" hidden>Cancel loading</button></div>
 </section>
 <div class="layout" id="layout">
   <aside class="sidebar" id="files-panel" aria-label="File navigation"><div class="sidebar-inner" id="sidebar"></div></aside>
@@ -29,6 +29,7 @@
 </div>
 <button type="button" class="edge-tab edge-files" id="files-edge" data-act="toggle-files" aria-label="Show file panel" title="Show file panel" aria-controls="files-panel" hidden></button>
 <button type="button" class="edge-tab edge-rail" id="rail-edge" data-act="toggle-rail" aria-label="Show review panel" title="Show review panel" aria-controls="rail-panel" hidden></button>
+<div class="mobile-submit" id="mobile-submit" hidden></div>
 <div id="selection"></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <dialog id="dialog"></dialog>

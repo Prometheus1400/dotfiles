@@ -5,10 +5,18 @@ import { isThinking, THINKING, type Definition, type Denials } from "./definitio
 import type { SubagentRuntime, ToolResponse } from "./run.ts";
 import { singleLine } from "./text.ts";
 
-const asResult = ({ text, id, error }: ToolResponse) => {
+const asResult = ({ text, id, error, data }: ToolResponse) => {
   if (error) throw new Error(text);
-  return { content: [{ type: "text" as const, text }], details: id ? { id } : {} };
+  return { content: [{ type: "text" as const, text }], details: id ? { id } : {}, structuredContent: data };
 };
+const runRef = { id: Type.String(), label: Type.String() };
+const launched = Type.Object({ ...runRef, result: Type.Optional(Type.String({ description: "Final reply of a foreground run" })) });
+const stopped = Type.Object(runRef);
+const runState = Type.Object({ ...runRef, state: Type.String() });
+const statusOutput = Type.Union([
+  Type.Object({ runs: Type.Array(runState) }),
+  Type.Object({ ...runState.properties, text: Type.String() }),
+]);
 const id = Type.String({ minLength: 1, description: "Opaque run ID returned by subagent" });
 export const registerSubagentTools = (
   pi: ExtensionAPI,
@@ -18,6 +26,7 @@ export const registerSubagentTools = (
     parentId?: string;
     deny?: Denials;
     canLaunch: boolean;
+    maxLiveRuns: number;
     ask?: (question: string, context?: string, signal?: AbortSignal) => Promise<string>;
   },
 ) => {
@@ -27,7 +36,9 @@ export const registerSubagentTools = (
       name: "subagent",
       label: "Subagent",
       description:
-        "Assign a task to a subagent. Work directly on routine tasks. Delegate when independent work can run in parallel, a review benefits from a second perspective, or the user asks for it. Prefer one subagent; use more only for distinct assignments. Reuse an existing subagent for follow-ups with subagent_message. The root defaults to background; nested runs are foreground only.",
+        "Assign a task to a subagent. Work directly on routine tasks. Delegate when independent work can run in parallel, a review benefits from a second perspective, or the user asks for it. Prefer one subagent; use more only for distinct assignments. Reuse an existing subagent for follow-ups with subagent_message. The root defaults to background; nested runs are foreground only." +
+        ` At most ${scope.maxLiveRuns} runs can be live at once across the session, including nested runs; a launch past that fails.`,
+      outputSchema: launched,
       parameters: Type.Object({
         task: Type.String({
           minLength: 1,
@@ -66,6 +77,7 @@ export const registerSubagentTools = (
       name: "subagent_message",
       label: "Subagent message",
       description: "Steer one of your running subagents or resume a completed run in its original context.",
+      outputSchema: launched,
       parameters: Type.Object({ id, message: Type.String({ minLength: 1 }) }),
       async execute(_call, params, signal) {
         return asResult(await scope.runtime().message(params.id, params.message, scope.parentId, signal));
@@ -77,9 +89,10 @@ export const registerSubagentTools = (
       name: "subagent_status",
       label: "Subagent status",
       description:
-        "Inspect one of your subagent runs without interrupting it. Shows the current state, active tools and their elapsed time, and how recently activity was observed. Check on demand when a run takes longer than expected; do not repeatedly poll.",
+        "Inspect one of your subagent runs without interrupting it. Shows the current state, active tools and their elapsed time, and how recently activity was observed. Omit id to list your live runs (run ID, label, state). Check on demand when a run takes longer than expected; do not repeatedly poll.",
+      outputSchema: statusOutput,
       parameters: Type.Object({
-        id,
+        id: Type.Optional(Type.String({ minLength: 1, description: "Opaque run ID returned by subagent; omit to list your live runs" })),
         includeOutput: Type.Optional(
           Type.Boolean({ description: "Include a short preview of the most recent observed output; defaults to false" }),
         ),
@@ -90,7 +103,9 @@ export const registerSubagentTools = (
         ),
       }),
       async execute(_call, params) {
-        return asResult(scope.runtime().status(params.id, params.includeOutput, scope.parentId, params.includeActions));
+        const runtime = scope.runtime();
+        if (params.id === undefined) return asResult(runtime.list(scope.parentId));
+        return asResult(runtime.status(params.id, params.includeOutput, scope.parentId, params.includeActions));
       },
     });
   }
@@ -99,6 +114,7 @@ export const registerSubagentTools = (
       name: "subagent_stop",
       label: "Subagent stop",
       description: "Stop one of your active subagents and all its descendants.",
+      outputSchema: stopped,
       parameters: Type.Object({ id }),
       async execute(_call, params) {
         return asResult(scope.runtime().stop(params.id, scope.parentId));

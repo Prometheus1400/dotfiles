@@ -1,6 +1,46 @@
 import { findFiles } from "./navigation.js";
 import { choice, uiThemes } from "./appearance.js";
-import { $, button, esc, icon, opt, where } from "./dom.js";
+import { $, button, esc, icon, opt, tag, where } from "./dom.js";
+
+const textBreaks = "br, hr, p, div, h1, h2, h3, h4, h5, h6, pre, blockquote, li, tr, th, td, summary";
+// A passage is text from document content only, without comment controls, and with the
+// same structural separators as the server uses to validate the anchor.
+export function markdownPassage(elements, range) {
+  let text = "";
+  const points = [];
+  function space() {
+    if (text && !text.endsWith(" ")) {
+      text += " ";
+      if (!range) points.push(null);
+    }
+  }
+  function read(node) {
+    if (range && !range.intersectsNode(node)) return;
+    if (node.nodeType === Node.TEXT_NODE) {
+      const start = range?.startContainer === node ? range.startOffset : 0;
+      const end = range?.endContainer === node ? range.endOffset : node.length;
+      if (start >= end) return;
+      for (const match of node.data.slice(start, end).matchAll(/\s+|\S+/g)) {
+        if (/^\s/.test(match[0])) space();
+        else {
+          text += match[0];
+          if (!range) for (let i = 0; i < match[0].length; i++) points.push([node, start + match.index + i]);
+        }
+      }
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const separates = node.matches(textBreaks);
+    if (separates) space();
+    for (const child of node.childNodes) read(child);
+    if (separates) space();
+  }
+  for (const el of elements) {
+    space();
+    read(el);
+  }
+  return { text: text.trimEnd(), points };
+}
 
 // Drafts, selection, dialogs, and delivery to Pi. The page owns the shared state and the snapshot loader.
 export function createAnnotator(view) {
@@ -10,7 +50,11 @@ export function createAnnotator(view) {
     if (!snap) return undefined;
     if (anchor.kind === "file") return view.hasPath(anchor.path) ? "" : undefined;
     if (anchor.kind === "markdown" && snap.mode === "markdown" && anchor.path === snap.path) {
-      return snap.blocks.find(b => b.start === anchor.start && b.end === anchor.end)?.source.slice(0, 4000);
+      return snap.source
+        .split("\n")
+        .slice(anchor.start - 1, anchor.end)
+        .join("\n")
+        .slice(0, 4000);
     }
     if (anchor.kind === "diff" && snap.mode === "code") {
       const rows = snap.files
@@ -24,27 +68,18 @@ export function createAnnotator(view) {
     }
     return undefined;
   }
-  function reconcile(d) {
-    if (d.snapshot === view.data().id) return d;
-    const quote = quoteFor(d.anchor);
-    return quote !== undefined && quote === d.quote && quote.length < 4000 ? { ...d, snapshot: view.data().id } : { ...d, stale: true };
-  }
-  function fileAnchor() {
-    return { kind: "file", path: view.selectedPath() };
-  }
-  function mdAnchor(index, selection = "") {
-    const block = view.data().blocks[index];
-    return { kind: "markdown", path: view.data().path, start: block.start, end: block.end, selection: selection.slice(0, 4000) };
-  }
-  async function persist(list) {
+  async function persist(list, undoRemoval = false) {
     const current = state.current;
-    const { version } = await view.api("drafts", {
+    const result = await view.api("drafts", {
       snapshot: current.data.id,
       version: current.version,
       drafts: list.map(({ stale, ...d }) => d),
+      ...(undoRemoval ? { undoRemoval: true } : {}),
     });
-    current.version = version;
-    current.drafts = list;
+    current.version = result.version;
+    current.drafts = result.drafts ?? list;
+    view.updateDocumentDrafts(result);
+    if (result.undoToken) state.markdownUndo = { workspace: state.workspace.id, token: result.undoToken };
   }
   function modal(title, content) {
     const dialog = $("dialog");
@@ -119,7 +154,6 @@ export function createAnnotator(view) {
       focusBefore = null;
       $("dialog").close();
       view.openFile(results[index]);
-      $("main").focus();
     }
     input.addEventListener("input", refresh);
     input.addEventListener("keydown", event => {
@@ -139,8 +173,18 @@ export function createAnnotator(view) {
     refresh();
     input.focus();
   }
+  function canClose() {
+    if (state.pending) return false;
+    const field = $("body");
+    return !field || field.value === field.defaultValue || window.confirm("Discard your unsaved text?");
+  }
   $("dialog").addEventListener("cancel", e => {
-    if (state.pending) e.preventDefault();
+    if (!canClose()) e.preventDefault();
+  });
+  $("dialog").addEventListener("keydown", e => {
+    if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.isComposing || !$("compose")) return;
+    e.preventDefault();
+    if (!state.pending) $("compose").requestSubmit();
   });
   function formContent(anchor, quote, label, action, initial = "", required = true) {
     return `<form id="compose">${anchor ? `<div class="composer-anchor"><strong>${esc(where(anchor))}</strong>${quote ? `<pre>${esc(quote)}</pre>` : ""}</div>` : ""}
@@ -162,11 +206,12 @@ export function createAnnotator(view) {
     const submit = $("compose")?.querySelector("button[type=submit]");
     if (submit) submit.disabled = true;
     try {
-      await action();
+      const focusThread = await action();
       state.pending = false;
       $("dialog").close();
       view.resetSelection();
-      view.render();
+      view.render({ preserve: true });
+      if (focusThread) $(`thread-${focusThread}`)?.focus({ preventScroll: true });
     } catch (error) {
       const err = $("form-error");
       if (err) {
@@ -180,20 +225,30 @@ export function createAnnotator(view) {
     }
   }
   async function send(kind, note, anchor) {
-    if (kind === "review") await persist(view.drafts());
-    const { message, version } = await view.api("send", { kind, note, anchor, version: state.current.version, snapshot: view.data().id });
+    const markdown = view.data().mode === "markdown";
+    if (kind === "review" && !markdown) await persist(view.drafts());
+    const result = await view.api("send", {
+      kind, note, anchor, version: state.current.version, snapshot: view.data().id,
+      ...(markdown && kind === "review" ? { reviewVersion: state.reviewVersion } : {}),
+    });
+    const { message, version } = result;
     if (kind === "review") {
-      state.current.drafts = [];
+      state.current.drafts = result.drafts ?? [];
       state.current.version = version;
+      view.updateDocumentDrafts(result);
     }
     state.messages = [...state.messages.filter(m => m.id !== message.id), message];
     view.toast(kind === "ask" ? "Question queued for Pi." : "Review queued for Pi.");
   }
   function composer(anchor, kind = "draft", original) {
     if (!anchor.path) return;
+    if (kind !== "ask" && !view.codeMode() && state.reviewPending) {
+      view.toast("Draft edits are paused while Pi handles this review.");
+      return;
+    }
     const quote = original?.quote ?? quoteFor(anchor);
     if (quote === undefined) {
-      view.toast("Select adjacent lines on one side of the diff (up to 100).");
+      view.toast(view.codeMode() ? "Select adjacent lines on one side of the diff (up to 100)." : "Choose a block in the current document.");
       return;
     }
     if (state.reattach && !original && kind !== "ask") {
@@ -217,15 +272,18 @@ export function createAnnotator(view) {
         const draft = original ? { ...original, body } : { id: crypto.randomUUID(), snapshot: view.data().id, anchor, quote, body };
         await persist(original ? view.drafts().map(d => (d.id === original.id ? draft : d)) : [...view.drafts(), draft]);
         view.toast(original ? "Draft updated." : "Draft added.");
+        return draft.id;
       }
     });
   }
   function submitReview() {
     const list = view.drafts();
-    if (list.some(d => d.stale)) return;
+    if (list.some(d => d.stale) || (!view.codeMode() && state.reviewPending)) return;
+    const otherDocs = view.codeMode() ? [] : state.documentDrafts.filter(doc => doc.path !== view.data().path);
+    const count = list.length + otherDocs.reduce((sum, doc) => sum + doc.count, 0);
     modal(
       "Submit review to Pi",
-      `<p>${list.length ? `Send ${list.length} ${list.length === 1 ? "comment" : "comments"} in one message.` : "Send an overall review note."}</p>${list.length ? `<ul class="summary-list">${list.map(d => `<li>${esc(where(d.anchor))}</li>`).join("")}</ul>` : ""}${formContent(null, null, list.length ? "Overall note (optional)" : "Overall note", "Send to Pi", "", !list.length)}`,
+      `<p>${count ? `Send ${count} ${count === 1 ? "comment" : "comments"} in one message.` : "Send an overall review note."}</p>${count ? `<ul class="summary-list">${list.map(d => `<li>${esc(where(d.anchor))}</li>`).join("")}${otherDocs.map(doc => `<li>${esc(doc.path)} · ${doc.count} ${doc.count === 1 ? "draft" : "drafts"}</li>`).join("")}</ul>` : ""}${formContent(null, null, count ? "Overall note (optional)" : "Overall note", "Send to Pi", "", !count)}`,
     );
     onForm(note => send("review", note));
   }
@@ -251,23 +309,26 @@ export function createAnnotator(view) {
       .reverse()
       .map(
         m =>
-          `<section class="conversation-item"><div class="rail-head"><strong>${esc(m.target)}</strong>${tag(m.state, m.state === "answered" ? "sent" : "amber")}</div><p>${esc(m.title)}</p>${m.reply ? `<div class="agent-reply">${esc(m.reply)}</div>` : ""}</section>`,
+          `<section class="conversation-item"><div class="rail-head"><strong>${esc(m.target)}</strong>${tag(m.state, m.state === "answered" ? "sent" : "amber")}</div><p>${esc(m.title)}</p>${m.reply ? `<div class="agent-reply${m.replyHtml ? " rendered-reply" : ""}">${m.replyHtml || esc(m.reply)}</div>` : ""}</section>`,
       )
       .join("");
   }
   function selectLines(btn, shift, keyboard) {
     const side = btn.dataset.side,
       n = Number(btn.dataset.value);
-    const origin = shift && state.selection?.anchor.side === side ? state.selection.origin : n;
+    const card = btn.closest(".file-card");
+    const origin =
+      shift && state.selection?.anchor.side === side && state.selection.anchor.path === card.dataset.path ? state.selection.origin : n;
     const start = Math.min(n, origin),
       end = Math.max(n, origin);
     view.resetSelection();
-    const anchor = { kind: "diff", path: state.file, side, start, end };
+    const anchor = { kind: "diff", path: card.dataset.path, side, start, end };
+    state.file = anchor.path;
     if (quoteFor(anchor) === undefined) {
       view.toast("Select adjacent lines on one side of the diff (up to 100).");
       return;
     }
-    document.querySelectorAll(`.ln[data-side="${side}"]`).forEach(el => {
+    card.querySelectorAll(`.ln[data-side="${side}"]`).forEach(el => {
       if (Number(el.dataset.value) < start || Number(el.dataset.value) > end) return;
       el.setAttribute("aria-pressed", "true");
       el.parentElement.classList.add("preview");
@@ -290,13 +351,31 @@ export function createAnnotator(view) {
     if (state.mode !== "markdown" || state.docMode !== "rendered" || !view.data() || $("dialog").open) return;
     view.resetSelection();
     const sel = getSelection();
-    const nearest = node => (node?.nodeType === 1 ? node : node?.parentElement)?.closest(".block-content")?.parentElement;
-    const start = nearest(sel?.anchorNode),
-      end = nearest(sel?.focusNode),
-      quote = sel?.toString().trim();
-    if (!quote || !start || start !== end || sel.rangeCount !== 1) return;
-    state.selection = { anchor: mdAnchor(Number(start.dataset.block), quote) };
-    showSelection(sel.getRangeAt(0).getBoundingClientRect(), false);
+    if (!sel || sel.isCollapsed || sel.rangeCount !== 1) return;
+    const range = sel.getRangeAt(0).cloneRange();
+    const article = $("main").querySelector(".document");
+    if (!article?.contains(range.startContainer) || !article.contains(range.endContainer)) return;
+    const chosen = [...article.querySelectorAll("[data-block]")].filter(
+      el => range.intersectsNode(el) && markdownPassage(el.querySelectorAll(":scope > .block-content"), range).text,
+    );
+    if (!chosen.length) return;
+    const element = chosen[0],
+      start = Number(element.dataset.block),
+      end = Number(chosen.at(-1).dataset.block);
+    const status = $("selection-status");
+    if (end - start >= 8) {
+      if (status) status.textContent = "Select up to 8 blocks to comment · Updates paused";
+      return;
+    }
+    const { text } = markdownPassage(
+      chosen.flatMap(el => [...el.querySelectorAll(":scope > .block-content")]),
+      range,
+    );
+    const { blocks, path } = view.data();
+    const anchor = { kind: "markdown", path, start: blocks[start].start, end: blocks[end].end, selection: text.slice(0, 4000) };
+    if (status) status.textContent = "Updates paused while selecting text";
+    state.selection = { anchor, range, element };
+    showSelection(range.getBoundingClientRect(), false);
   }
   $("selection").addEventListener("mousedown", e => e.preventDefault());
   $("selection").addEventListener("keydown", e => {
@@ -313,11 +392,12 @@ export function createAnnotator(view) {
   window.addEventListener(
     "scroll",
     () => {
-      const el = state.selection?.element;
-      if (el?.isConnected) {
-        const rect = el.getBoundingClientRect();
-        if (rect.bottom > 0 && rect.top < innerHeight) showSelection(rect, true);
-        else $("selection").replaceChildren();
+      const selection = state.selection;
+      if (selection?.element?.isConnected) {
+        const rect = (selection.range ?? selection.element).getBoundingClientRect();
+        if (rect.bottom > 0 && rect.top < innerHeight) {
+          if (!$("selection").contains(document.activeElement)) showSelection(rect, !selection.range);
+        } else $("selection").replaceChildren();
       } else $("selection").replaceChildren();
     },
     { passive: true },
@@ -334,7 +414,7 @@ export function createAnnotator(view) {
   });
   return {
     quoteFor,
-    reconcile,
+    canClose,
     openAppearance,
     openFinder,
     showModal,

@@ -3,7 +3,6 @@ import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { toastChannel, type ToastRequest } from "../../toast/api.ts";
 import { publishDockProvider, type DockProvider } from "../api.ts";
 import workDock from "../index.ts";
 
@@ -21,8 +20,7 @@ const setup = (kill?: DockProvider["kill"]) => {
       };
     },
   };
-  const toasts: ToastRequest[] = [];
-  bus.on(toastChannel, (toast: ToastRequest) => toasts.push(toast));
+  const notices: Array<{ message: string; type?: string }> = [];
   type Component = { handleInput(data: string): void; render?(width: number): string[] };
   let draft = "";
   const composer = {
@@ -49,6 +47,7 @@ const setup = (kill?: DockProvider["kill"]) => {
     mode: "tui",
     hasUI: true,
     ui: {
+      notify: (message: string, type?: string) => void notices.push({ message, type }),
       setWidget(_id: string, create?: (tui: unknown, theme: unknown) => Component) {
         widget = create?.(tui, theme);
       },
@@ -85,7 +84,7 @@ const setup = (kill?: DockProvider["kill"]) => {
       return widget?.render?.(width) ?? [];
     },
     draft: () => draft,
-    toasts,
+    notices,
     ctx,
     close() {
       hooks.emit("session_shutdown");
@@ -125,19 +124,17 @@ test("x kills the selected row only when the roster is focused and skips duplica
   assert.deepEqual(calls, [["second", dock.ctx]]);
   pending.resolve();
   await pending.promise;
-  assert.deepEqual(dock.toasts, []);
+  assert.deepEqual(dock.notices, []);
 });
 
-test("x shows an unsupported toast for a missing handler or a handler that declines the row", async t => {
+test("x shows an unsupported notice for a missing handler or a handler that declines the row", async t => {
   for (const kill of [undefined, async () => false]) {
     const dock = setup(kill);
     t.after(dock.close);
     dock.press(down);
     dock.press("x");
     await Promise.resolve();
-    assert.deepEqual(dock.toasts, [
-      { title: "Work Dock", key: "work-dock:kill", message: "Kill is not available for one.", tone: "warning" },
-    ]);
+    assert.deepEqual(dock.notices, [{ message: "Kill is not available for one.", type: "warning" }]);
   }
 });
 
@@ -149,8 +146,6 @@ test("x reports kill failures without closing the roster", async t => {
   dock.press(down);
   dock.press("x");
   await Promise.resolve();
-  assert.deepEqual(dock.toasts, [
-    { title: "Work Dock", key: "work-dock:kill", message: "Could not kill one: already exited", tone: "error" },
-  ]);
+  assert.deepEqual(dock.notices, [{ message: "Could not kill one: already exited", type: "error" }]);
   assert.match(dock.frame(80).join("\n"), /› one/);
 });

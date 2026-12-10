@@ -13,7 +13,7 @@ Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load 
 
 | Extension                                   | Area              | What it does                                                             |
 | ------------------------------------------- | ----------------- | ------------------------------------------------------------------------ |
-| [quiet-transcript](#quiet-transcript)       | Transcript        | Folds tool calls into compact rows; `Ctrl+O` / `/tool-view` toggle views  |
+| [quiet-transcript](#quiet-transcript)       | Transcript        | Folds tool calls into compact rows; `Ctrl+O` / `/tool-view` toggle views |
 | [codemode-view](#codemode-view)             | Transcript        | Formatted, highlighted codemode scripts under quiet-transcript rows      |
 | [code-blocks](#code-blocks)                 | Transcript        | Fenced code block style and table header color                           |
 | [image-chips](#image-chips)                 | Transcript        | Pasted image paths become `[Image N]` chips and attachments              |
@@ -27,8 +27,7 @@ Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load 
 | [turn-summary](#turn-summary)               | Footer & status   | Per-turn token, cache, and time summary above the composer               |
 | [stock](#stock)                             | Footer & status   | `/stock` intraday chart widget                                           |
 | [work-dock](#work-dock)                     | Dock & subagents  | Shared roster of live subagents and processes below the composer         |
-| [subagents](#subagents)                     | Dock & subagents  | Delegate to subagents; `/subagents` browser; activity widget              |
-| [md-viewer](#md-viewer)                     | Review & files    | `/md` live Markdown widget above the composer                            |
+| [subagents](#subagents)                     | Dock & subagents  | Delegate to subagents; `/subagents` browser; activity widget             |
 | [review](#review)                           | Review & files    | Local web dashboard: context usage, code and Markdown review             |
 | [session-files](#session-files)             | Review & files    | `/changed` opens the current worktree in Neovim Diffview                 |
 | [session-prs](#session-prs)                 | Review & files    | `pr` tool, PR status widget, `/prs`                                      |
@@ -45,11 +44,13 @@ Two names to keep apart: `dashboard.ts` is the startup header; the `/dashboard` 
 
 ### quiet-transcript
 
-`quiet-transcript.ts` + `quiet-transcript/` (helper modules). Replaces Pi's per-call tool boxes with compact rows. With `minimal` thinking and tool levels, completed calls enter the transcript in order. Consecutive calls share one segment row. Reply text and persistent blocks separate segments; while thinking is visible, each thought also starts a segment, led by its headline, and these rows stack without a blank row between them:
+`quiet-transcript.ts` + `quiet-transcript/` (helper modules). Replaces Pi's per-call tool boxes with compact rows. With `minimal` thinking and tool levels, completed calls enter the transcript in order. Consecutive calls share one segment row. Reply text and persistent blocks separate segments. Thoughts never do: a run of calls stays one row, led by the latest thought’s headline:
 
 ```
 ▸ 󰧑 Checking the eviction path · 󰈙 read 2 · 󰌞 codemode → bash, read 2
 ```
+
+Codemode lists nested tools inline when they fit. In grouped summaries, if the parent row is too narrow, each distinct nested tool gets an indented row with its call count. MCP names keep the `mcp::server::tool` form.
 
 Minimal calls and thinking stream in a transient pane above the composer: elapsed time, tokens, the call in flight, and up to four detail rows. The pane disappears at settle without forcing a scrollback redraw. Completed segment rows stay put as the next segment starts. Collapsed summaries retain failure counts, not output details. To use this layout, set `levels.thinking` and the desired tools to `minimal`, and leave `redrawOnSettle` off. `inline` and `inline-until-done` still fold their open blocks.
 
@@ -62,34 +63,34 @@ Also renders ACP nudge entries as `▸ acp · nudge · 35% of input budget · T1
 
 **Views**
 
-| View | Shows |
-| --- | --- |
-| Collapsed | Headline-led compact or grouped summaries, persistent blocks, and a live pane for minimal calls |
-| Expanded | A header per call, thinking headlines, bounded scripts and diffs, question receipts, and short failure tails; hidden and native levels still apply |
+| View      | Shows                                                                                                                                              |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Collapsed | Headline-led compact or grouped summaries, persistent blocks, and a one-line working row for minimal calls                                                    |
+| Expanded  | A header per call, thinking headlines, bounded scripts and diffs, question receipts, and short failure tails; hidden and native levels still apply |
 
-In minimal mode, Bash and `web_search` show the command or query above up to four output rows. Both stay in the live pane until the next tool, visible thinking, reply, or end of the run. Expanded shows Bash’s last output row and up to `previewRows.command` command rows. Web search shows the first three result rows. Failures show the last three output rows. Reads and generic tools show headers only on success. Presentation bodies use `previewRows.body`; codemode lists every nested call beneath its bounded script.
+In minimal mode, Bash and `web_search` show the command or query. The working row appends the last output line while the call runs and keeps it until the next tool, visible thinking, reply, or end of the run. Expanded shows Bash’s last output row and up to `previewRows.command` command rows. Web search shows the first three result rows. Failures show the last three output rows. Reads and generic tools show headers only on success. Presentation bodies use `previewRows.body`; codemode lists every nested call beneath its bounded script.
 
 Leaving Expanded through Pi's own toggle lands on Collapsed.
 
 **Settings** (`quietTranscript` in `settings.json`, all optional)
 
-| Key                      | Values                                                                                                                                     | Default   | Set here  |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ | --------- | --------- |
-| `collapsedView`          | `compact`, `grouped`, `auto` (group when the compact summary would be clipped)                                                             | `compact` | `auto`    |
-| `lead`                   | `icon`, `dot`, `icon+dot`, `bar`                                                                                                           | `icon`    | –         |
-| `levels`                 | `{ [tool]: level }`, see below                                                                                                             | see below | see below |
-| `skillReads`             | `true` labels `SKILL.md` reads as `skill` (display only; uses the `read` level)                                                            | `false`   | `true`    |
-| `skillInvocations`       | `true` draws `/skill:name` messages as a `▸ skill: name` row; Ctrl+O or a click opens the skill body on the output rail                    | `true`    | –         |
-| `redrawOnSettle`         | `true` fully redraws the screen when a run settles, so the editor lands at the bottom after the run's rows fold; slow in long sessions     | `false`   | –         |
-| `inlineKeep`             | number of recent `inline-until-done` tool calls to keep open during a run (at least 1)                                                     | `5`       | –         |
-| `diffLines`              | preview cap for edit blocks                                                                                                                | `20`      | `8`       |
-| `writeLines`             | preview cap for write blocks                                                                                                               | `8`       | –         |
-| `previewRows.output`     | output rows for a generic call                                                                                                             | `12`      | –         |
-| `previewRows.read`       | output rows for a read                                                                                                                     | `3`       | –         |
-| `previewRows.short`      | output rows for bash and codemode                                                                                                          | `5`       | –         |
-| `previewRows.thinking`   | thinking rows while a message is still streaming                                                                                           | `4`       | –         |
-| `previewRows.command`    | command rows under a bash header                                                                                          | `2`       | –         |
-| `previewRows.body`       | rows a tool presentation may draw under its header                                                                        | `12`      | –         |
+| Key                    | Values                                                                                                                                       | Default   | Set here  |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------- | --------- |
+| `collapsedView`        | `compact`, `grouped`, `auto` (group when the compact summary would be clipped)                                                               | `compact` | `auto`    |
+| `lead`                 | `icon`, `dot`, `icon+dot`, `bar`                                                                                                             | `icon`    | –         |
+| `levels`               | `{ [tool]: level }`, see below                                                                                                               | see below | see below |
+| `skillReads`           | `true` labels `SKILL.md` reads as `skill` (display only; uses the `read` level)                                                              | `false`   | `true`    |
+| `skillInvocations`     | `true` draws `/skill:name` messages as a `▸ skill: name` row; Ctrl+O or a click opens the skill body on the output rail                      | `true`    | –         |
+| `redrawOnSettle`       | `true` fully redraws the screen when a run settles, so the editor lands at the bottom after the run's rows fold; slow in long sessions       | `false`   | –         |
+| `inlineKeep`           | number of recent `inline-until-done` tool calls to keep open during a run (at least 1)                                                       | `5`       | –         |
+| `diffLines`            | preview cap for edit blocks                                                                                                                  | `20`      | `8`       |
+| `writeLines`           | preview cap for write blocks                                                                                                                 | `8`       | –         |
+| `previewRows.output`   | output rows for a generic call                                                                                                               | `12`      | –         |
+| `previewRows.read`     | output rows for a read                                                                                                                       | `3`       | –         |
+| `previewRows.short`    | output rows for bash and codemode                                                                                                            | `5`       | –         |
+| `previewRows.thinking` | thinking rows while a message is still streaming                                                                                             | `4`       | –         |
+| `previewRows.command`  | command rows under a bash header                                                                                                             | `2`       | –         |
+| `previewRows.body`     | rows a tool presentation may draw under its header                                                                                           | `12`      | –         |
 
 Invalid values fall back to the default.
 
@@ -100,7 +101,7 @@ Invalid values fall back to the default.
 | `persistent`        | The call keeps its own block after the run and separates the summaries on either side                                                                                                                |
 | `inline`            | Block stays open until the run settles, then folds into the summary                                                                                                                                  |
 | `inline-until-done` | Running calls and the `inlineKeep` most recent calls at this level stay open during the run. New calls at this level fold older finished calls into the summary. All calls fold when the run settles |
-| `minimal`           | Live detail in the composer pane; completed calls join the shared summary                                                                                                                                                                       |
+| `minimal`           | Live detail in the composer pane; completed calls join the shared summary                                                                                                                            |
 | `hidden`            | Not shown                                                                                                                                                                                            |
 | `native`            | Pi's own renderer for that tool                                                                                                                                                                      |
 
@@ -116,7 +117,7 @@ Thinking visibility is independent of Collapsed/Expanded. Pi’s thinking-visibi
 
 ### codemode-view
 
-`codemode-view/index.ts`. Publishes a Quiet Transcript presentation for `codemode`. Collapsed summaries name the nested tools actually called, with counts for repeats and at most three kinds before `+N`. Nested failures contribute a failure count even when the script succeeds. Expanded shows a syntax-highlighted script capped at `expandedScriptRows` (four by default), every nested call with its arguments and status, and a short error tail when the script fails. Complete scripts are formatted with prettier.
+`codemode-view/index.ts`. Publishes a Quiet Transcript presentation for `codemode`. Collapsed summaries name the nested tools actually called, with counts for repeats. Nested failures contribute a failure count even when the script succeeds. The minimal working row highlights the script preview as it streams. Expanded shows a syntax-highlighted script capped at `expandedScriptRows` (four by default), every nested call with its arguments and status, and a short error tail when the script fails. Complete scripts are formatted with prettier.
 
 With an inline level, open Collapsed blocks show the script and nested calls. Successful result text stays hidden unless it leads with an error, such as a caught `TypeError`; that shows its first line and a count of the rest.
 
@@ -198,14 +199,14 @@ With an inline level, open Collapsed blocks show the script and nested calls. Su
 
 <!-- settings:toast -->
 
-| Key                  | Default | Set here | What it does                                                                    |
-| -------------------- | ------- | -------- | ------------------------------------------------------------------------------- |
-| `holdMs`             | `4500`  | –        | How long a toast stays before it fades, unless the request sets `durationMs`    |
-| `fadeMs`             | `500`   | –        | How long a toast takes to fade out                                              |
-| `maxVisible`         | `4`     | –        | Most toasts stacked at once; the oldest closes first                            |
-| `maxWidth`           | `44`    | –        | Widest toast, in terminal cells                                                 |
-| `bottomMargin`       | `6`     | –        | Rows between the bottom of the screen and the newest toast                      |
-| `reloadStatus`       | `true`  | –        | Show Pi's `Reloaded …` status notices as toasts instead of transcript lines     |
+| Key                  | Default | Set here | What it does                                                                                      |
+| -------------------- | ------- | -------- | ------------------------------------------------------------------------------------------------- |
+| `holdMs`             | `4500`  | –        | How long a toast stays before it fades, unless the request sets `durationMs`                      |
+| `fadeMs`             | `500`   | –        | How long a toast takes to fade out                                                                |
+| `maxVisible`         | `4`     | –        | Most toasts stacked at once; the oldest closes first                                              |
+| `maxWidth`           | `44`    | –        | Widest toast, in terminal cells                                                                   |
+| `bottomMargin`       | `6`     | –        | Rows between the bottom of the screen and the newest toast                                        |
+| `reloadStatus`       | `true`  | –        | Show Pi's `Reloaded …` status notices as toasts instead of transcript lines                       |
 | `hideToolViewStatus` | `true`  | –        | Show Pi's `Tool output: …` and `Thinking blocks: …` notices as toasts instead of transcript lines |
 
 <!-- /settings -->
@@ -216,7 +217,7 @@ Several of these attach through the shared decorator host in `composer/api.ts`; 
 
 ### composer-layout
 
-`composer-layout.ts` + `composer-layout/` (`roles.ts`, `dock-spacing.ts`, `header-fill.ts`). Lays out widgets above the composer in shared slots (`dockFill`, `dockActivity`, `dockTurnSummary`, `dockQueue`) and moves Pi's live working line into that dock. A `HEADER_FILL` row (the dashboard header ends with one) expands to the screen's spare rows, so a short conversation keeps the composer at the bottom. TUI only. Patches sibling render functions; a zero-row widget under the editor is how it finds them. Used by md-viewer, subagents, work-dock processes, turn-summary, and the composer queue.
+`composer-layout.ts` + `composer-layout/` (`roles.ts`, `dock-spacing.ts`, `header-fill.ts`). Lays out widgets above the composer in shared slots (`dockActivity`, `dockTurnSummary`, `dockQueue`) and moves Pi's live working line into that dock. A `HEADER_FILL` row (the dashboard header ends with one) expands to the screen's spare rows, so a short conversation keeps the composer at the bottom. TUI only. Patches sibling render functions; a zero-row widget under the editor is how it finds them. Used by subagents, work-dock processes, turn-summary, and the composer queue.
 
 - Disable: delete `composer-layout.ts` (widgets then stack in Pi's default order). Delete `composer-layout/` only if you also remove everything that imports `roles.ts`.
 
@@ -314,6 +315,7 @@ Context % turns yellow, then red, at the `contextPercent` thresholds. When a rou
 
 | Key                      | Default | Set here | What it does                                                                       |
 | ------------------------ | ------- | -------- | ---------------------------------------------------------------------------------- |
+| `contextPercent.enabled` | `true`  | `false`  | Show context usage as a percentage in the footer                                   |
 | `contextPercent.warning` | `70`    | –        | Context use at which the percentage turns to the warning color                     |
 | `contextPercent.error`   | `90`    | –        | Context use at which the percentage turns to the error color                       |
 | `refreshMs`              | `3000`  | –        | Re-render interval for statuses that change without an event                       |
@@ -343,7 +345,7 @@ Context % turns yellow, then red, at the `contextPercent` thresholds. When a rou
 
 ### turn-summary
 
-`turn-summary/` (`index.ts`; `usage.ts` token accounting). After each run, a dim line above the composer: `12K in · 1.2K out · cache 80% · 4.2s · 3m ago`, shortened to fit. Clears when the next run starts; after an abort or on resume it shows only the age of the last user message.
+`turn-summary/` (`index.ts`; `usage.ts` token accounting). After each run, a dim line above the composer: `12K in · 1.2K out · cache 80% · 4s · 3m ago`, shortened to fit. Clears when the next run starts; after an abort or on resume it shows only the age of the last user message.
 
 - Settings: `settings.json` → `turnSummary`:
 
@@ -379,7 +381,7 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 `work-dock/index.ts` (+ `config.ts`, `api.ts`, `inspector.ts`, processes adapter in `processes.ts`, `process-events.ts`, `process-inspector.ts`, `process-activity.ts`, `process-notice.ts`). Collects rows from published providers and shows counts like `2 subagents · 1 process` below the composer. RPC clients get the collapsed counts only.
 
 - With the composer empty, **↓** or **←** opens the roster. Use **↑**/**↓** to select, **Enter** to inspect, and **x** to stop the selected item. You’ll see a toast if the item doesn’t support stopping. **Esc**, `Ctrl+C`, and `Ctrl+D` close the roster.
-- Inspector keys: `Tab` (or `←`/`→`) switches Output / Details, `↑`/`↓`, `PageUp`/`PageDown`, `Ctrl+U`/`Ctrl+D`, `Home`/`End` scroll (scrolling up pauses following; `End` resumes), `Ctrl+O` toggles the provider's view when offered, `Esc` goes back.
+- Inspector keys: `Tab` (or `←`/`→`) switches Output / Details, `↑`/`↓`, `PageUp`/`PageDown`, `Ctrl+U`/`Ctrl+D`, `Home`/`End` scroll (scrolling up pauses following; `End` resumes), the tools-expand key (`app.tools.expand`, `Ctrl+O` by default) toggles the provider's view when offered, `Esc` goes back.
 - **Processes**: publishes live background processes from the `@aliou/pi-processes` package (in `settings.json` `packages`) to the dock, and draws a one-line-per-process activity widget (last output line) in the composer dock, on the same rail as the subagents widget (`lib/rail.ts`). Talks to pi-processes over `processes:*` events, decoded in `process-events.ts`, and inspects output through the Work Dock inspector. Renders `ad-process:notification` messages as quiet notice headings (also with the adapter off, so old sessions replay). Needs `npm:@aliou/pi-processes` installed.
 - `subagents` imports `work-dock/api.ts`; deleting the directory removes its dock rows too.
 - Settings: `settings.json` → `workDock` (none set here). `processes.enabled` takes effect on `/reload`:
@@ -430,6 +432,8 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 - Usage: each run tracks turns, context use (`getContextUsage`), compactions, and provider retries. The inspector status line and `subagent_status` show them as `ctx 41% of 256K · compacted 1× · 2 retries`.
 - Compaction: children use Pi's built-in auto-compaction. They load no user extensions, so the parent's context-management tools and hooks do not apply to them.
 - Results: the parent receives the child's final message followed by one stats line, e.g. `[Claude Sonnet 5.5 · 14 turns · 3m 12s · ctx 41% of 256K · transcript: ~/.pi/agent/sessions/…/x.jsonl]`. A failed or stopped run also returns the latest reply it had written. `subagent_status` with `includeActions` lists the run's latest tool calls, one line each with ✓, ✗, or … for still running.
+- `subagent_status` without `id` lists the caller's live runs as `<run id> · <label> · <state>`. A launch past `maxLiveRuns` fails with the occupying runs in the same format, and the `subagent` tool description states the limit.
+- `subagent`, `subagent_message`, `subagent_status`, `subagent_stop` and `pr` declare an `outputSchema`, so codemode scripts get objects: `{ id, label, result? }` (`result` for foreground runs), `{ runs: { id, label, state }[] }` or `{ id, label, state, text }` for status, and `{ prs: { url, label, summary, state?, ci?, review?, title? }[] }` for `pr`. The model still reads the text.
 - A run that shows `Thinking…` for minutes with no new output is waiting on the model. `subagent_status` with `includeOutput` shows its latest output and `includeActions` its latest tool calls; steer it with `subagent_message` or stop it with `subagent_stop`.
 - `thinking` has no effect on models whose `models.json` entry sets `compat.supportsReasoningEffort: false`.
 - Needs `work-dock/api.ts` and `quiet-transcript/api.ts`. Disable by deleting `subagents/`.
@@ -437,34 +441,11 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 ## Review & files
 
-### md-viewer
-
-`md-viewer/index.ts` + modules. A live Markdown widget above the composer that doesn't take focus. Image mode renders styled Markdown in headless Chrome/Chromium and sends the visible slice over Kitty graphics; falls back to Pi's native Markdown renderer when the browser or graphics protocol is unavailable. Follows saves, and tells the agent the active file path with new prompts. Full usage in [md-viewer/README.md](md-viewer/README.md).
-
-- Commands: `/md` (reopen last file, picker, or close if open), `/md <path>`, `/md pick`, `/md text`, `/md image`, `/md close`, `/md style [classic|pi|cursor|paper]`, `/md zoom <percent>`.
-- Keys (composer keeps focus): `Ctrl+U` / `Ctrl+D` half page; `Alt+PageUp/PageDown` page; `Alt+↑/↓` a few lines; bare `PageUp/PageDown` page in regular mode.
-- Settings: `settings.json` → `mdViewer`:
-
-<!-- settings:mdViewer -->
-
-| Key               | Default     | Set here | What it does                                              |
-| ----------------- | ----------- | -------- | --------------------------------------------------------- |
-| `mode`            | `"image"`   | –        | Renderer used when opening a Markdown file                |
-| `style`           | `"classic"` | –        | Image style used when rendering Markdown                  |
-| `zoomPercent`     | `100`       | –        | Image zoom percentage                                     |
-| `maxColumns`      | `104`       | –        | Maximum width of the Markdown preview in terminal columns |
-| `watchIntervalMs` | `350`       | –        | Interval for checking whether the Markdown file changed   |
-
-<!-- /settings -->
-
-- Setup: `npm run setup` in `.pi` (`highlight.js`, `marked`, `puppeteer-core`). Env `PI_MD_CHROME` points to a Chromium binary if auto-detection fails.
-- Disable: delete `md-viewer/`.
-
 ### review
 
-`review/index.ts` + modules (server, web UI, tests). Starts a loopback web dashboard for the current session: context-window usage and composition, and code (unstaged, commit ref, GitHub PR) and Markdown review with draft comments sent back to Pi. Footer status `dashboard · <state> · Open ↗` links to Markdown (`review.page` = `context`, `code` or `markdown` picks the page). Full usage in [review/README.md](review/README.md).
+`review/index.ts` + modules (server, web UI, tests). Starts a loopback web dashboard for the current session: context-window usage and composition, and code (unstaged, commit ref, GitHub PR) and Markdown review with draft comments sent back to Pi. In code diffs, hovering an identifier previews its definition and `⌘`/`Ctrl`+click jumps to it (search-based, at the reviewed revision). Footer status `dashboard · <state> · Open ↗` links to Markdown (`review.page` = `context`, `code` or `markdown` picks the page). Full usage in [review/README.md](review/README.md).
 
-- Commands: `/dashboard` and `/review` start (or show) the server; `url` prints the full URL (keep it private; it grants access); `stop` closes it.
+- Commands: `/dashboard` starts (or shows) the server; `url` prints the full URL (keep it private; it grants access); `stop` closes it.
 - Settings: `settings.json` → `review`. Diff and text choices made in the browser win over these defaults:
 
 <!-- settings:review -->

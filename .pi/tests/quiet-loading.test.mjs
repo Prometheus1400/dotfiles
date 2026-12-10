@@ -2,9 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const { loadExtensions } = await import(
-  new URL("./core/extensions/loader.js", import.meta.resolve("@earendil-works/pi-coding-agent"))
-);
+const { loadExtensions } = await import(new URL("./core/extensions/loader.js", import.meta.resolve("@earendil-works/pi-coding-agent")));
 
 test("quiet transcript loads before the extension runtime is bound", async () => {
   const extensionPath = fileURLToPath(new URL("../agent/extensions/quiet-transcript.ts", import.meta.url));

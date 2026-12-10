@@ -9,10 +9,9 @@ type UsageMessage = Parameters<typeof estimateTokens>[0] & { role: "assistant" }
 type RunStats = { readonly elapsedMs: number; readonly tokens: number; readonly estimated: boolean };
 
 type WorkingSource = {
-  readonly drawWorkingRow: (theme: Theme, stats: RunStats, active: readonly Call[], width: number) => string;
+  readonly drawWorkingRow: (theme: Theme, stats: RunStats, active: readonly Call[], width: number, thinking: string) => string;
   readonly activeCalls: () => readonly Call[];
   readonly completedPreview: () => Call | undefined;
-  readonly drawLiveRows: (theme: Theme, active: readonly Call[], thinking: string, width: number) => readonly string[];
   readonly showsThinking: () => boolean;
   readonly hasActiveCalls: () => boolean;
   readonly requestRender: () => void;
@@ -21,7 +20,7 @@ type WorkingSource = {
 type WorkingUi = Pick<ExtensionContext["ui"], "theme" | "setWidget" | "setWorkingVisible">;
 const WIDGET = "quiet-transcript-live";
 
-// Elapsed time, output tokens, and transient detail in a widget above the composer.
+// Elapsed time, output tokens, and the latest activity on one row above the composer.
 export const createWorkingIndicator = (source: WorkingSource) => {
   let ui: WorkingUi | undefined;
   let workingText: string | undefined;
@@ -61,18 +60,23 @@ export const createWorkingIndicator = (source: WorkingSource) => {
       estimated: completedOutputEstimated || liveOutputEstimated,
     };
     const render = (theme: Theme, width: number): string[] => {
-      const detail = source.drawLiveRows(theme, preview, source.showsThinking() ? thinking : "", width);
-      return [source.drawWorkingRow(theme, stats, detail.length ? preview : active, width), ...detail]
-        .map(line => truncateToWidth(line, width, "…"));
+      const thought = source.showsThinking() ? thinking : "";
+      return [truncateToWidth(source.drawWorkingRow(theme, stats, preview, width, thought), width, "…")];
     };
     const next = agentRunning ? render(ui.theme, process.stdout.columns || 80).join("\n") : undefined;
     if (next === workingText) return;
     workingText = next;
-    ui.setWidget(WIDGET, agentRunning ? (_tui, theme) => ({
-      [dockWorking]: true as const,
-      render: width => render(theme, width),
-      invalidate() {},
-    }) : undefined, { placement: "aboveEditor" });
+    ui.setWidget(
+      WIDGET,
+      agentRunning
+        ? (_tui, theme) => ({
+            [dockWorking]: true as const,
+            render: width => render(theme, width),
+            invalidate() {},
+          })
+        : undefined,
+      { placement: "aboveEditor" },
+    );
   };
 
   const stopTimer = (): void => {
@@ -128,8 +132,12 @@ export const createWorkingIndicator = (source: WorkingSource) => {
       estimatedAt = Number.NEGATIVE_INFINITY;
     },
     noteMessage(message: UsageMessage) {
-      thinking = message.content.some(b => b.type === "text" && b.text.trim() || b.type === "toolCall") ? "" :
-        message.content.filter(b => b.type === "thinking").map(b => b.thinking).join("\n\n");
+      thinking = message.content.some(b => (b.type === "text" && b.text.trim()) || b.type === "toolCall")
+        ? ""
+        : message.content
+            .filter(b => b.type === "thinking")
+            .map(b => b.thinking)
+            .join("\n\n");
       setLiveOutput(message);
       sync();
     },

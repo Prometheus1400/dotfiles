@@ -140,6 +140,19 @@ test("a title sits in the top border in the accent color", () => {
   shutdown();
 });
 
+test("terminal escape sequences are removed from titles and bodies", () => {
+  const { pi, open, shutdown } = setup();
+  pi.events.emit("toast:show", {
+    title: "\x1b[1mBuild\x1b[0m",
+    message: "\x1b[31mfailed\x1b[0m \x1b]8;;https://x.test\x07link\x1b]8;;\x07",
+  });
+  const text = open()[0].component.render(40).join("\n");
+  assert.match(text, /Build/);
+  assert.match(text, /failed link/);
+  assert.doesNotMatch(text, /\[31m|\[1m|\]8;;/);
+  shutdown();
+});
+
 test("the same key replaces the toast on screen instead of stacking", () => {
   const { pi, overlays, open, shutdown } = setup();
   pi.events.emit("toast:show", { title: "Sync", message: "syncing", key: "sync" });

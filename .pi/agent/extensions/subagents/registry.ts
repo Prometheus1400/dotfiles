@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { singleLine } from "./text.ts";
 
 export type RunId = string;
 export type RunInfo = {
@@ -111,8 +112,10 @@ export const createRunRegistry = <Session>({
   };
   const requireSlot = () => {
     if (closed) throw new Error("The subagent registry is closed");
-    if (Array.from(runs.values()).filter(isLive).length >= maxLiveRuns) {
-      throw new Error(`All ${maxLiveRuns} subagent slots are occupied`);
+    const occupied = Array.from(runs.values()).filter(isLive);
+    if (occupied.length >= maxLiveRuns) {
+      const held = occupied.map(run => `${run.id} · ${singleLine(run.label)} · ${run.state}`);
+      throw new Error(`All ${maxLiveRuns} subagent slots are occupied:\n${held.join("\n")}`);
     }
   };
   const live = (id: string, attempt: Attempt): LiveRun<Session> | undefined => {

@@ -9,7 +9,7 @@ vim.api.nvim_create_user_command("PodLogs", function(opts)
   vim.api.nvim_set_option_value("filetype", file_type, { buf = buf })
   vim.api.nvim_set_option_value("modifiable", false, { buf = buf })
   vim.api.nvim_set_current_buf(buf)
-  local cmd = { "kubectl", "logs", "-f", pod_name, "-n", pod_namespace, "--context", pod_context }
+  local cmd = { "kubectl", "logs", "-f", "--all-containers", pod_name, "-n", pod_namespace, "--context", pod_context }
   vim.fn.jobstart(cmd, {
     stdout_buffered = false,
     on_stdout = function(_, data)

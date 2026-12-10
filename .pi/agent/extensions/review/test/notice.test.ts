@@ -8,7 +8,7 @@ const prompt = (kind: "question" | "submission", body: object) =>
 test("parses a review submission into a notice", () => {
   const details = parseReviewPrompt(
     prompt("submission", {
-      target: { mode: "code", source: "pr", ref: "42" },
+      target: { mode: "code", source: "pr" },
       note: "Looks close.",
       comments: [{ kind: "diff", path: "a.ts", start: 3, end: 5, excerpt: "x", comment: "Rename this." }],
     }),
@@ -16,7 +16,7 @@ test("parses a review submission into a notice", () => {
   assert.ok(details);
   const notice = describeReview(details);
   assert.equal(notice.status, "submitted");
-  assert.deepEqual(notice.fields, ["PR #42", "1 comment"]);
+  assert.deepEqual(notice.fields, ["pull request", "1 comment"]);
   assert.match(notice.markdown ?? "", /\*\*a\.ts:3–5\*\*/);
 });
 
