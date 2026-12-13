@@ -108,7 +108,10 @@ rex.action{
   end,
 }
 
--- Windows in tmux are tabs in Rex; both count from 1 here.
+-- Windows in tmux are tabs in Rex; both count from 1 here. tab-numbers.lua
+-- labels the tabs "1", "2: name", ... as tmux does.
+local has_numbers, numbers_error = pcall(require, "tab-numbers")
+if not has_numbers then rex.log("error", "tab-numbers: " .. tostring(numbers_error)) end
 bind("c", "client.tab.new")
 bind("n", "client.tab.next")
 bind("ctrl+n", "client.tab.next")
@@ -651,5 +654,108 @@ bind("o", "session_picker")
 bind("shift+e", "picker_popup", { view = "agents" })
 
 bind("[", "pane.copy_mode.enter")
+
+-- prefix+w: list the web links on the focused terminal's screen (OSC 8
+-- hyperlinks and plain URLs, newest first) and open the one you pick, as
+-- Cmd+click would.
+-- client.url.open is that same path: it opens the browser on this Mac and, for
+-- a localhost URL in a remote session, forwards the port first.
+local links = require("links")
+-- Rex only dumps the screen together with its scrollback, which can hold up to
+-- 64 MiB. Read the newest part of it and keep the lines that are on screen.
+local link_read_bytes = 960 * 1024
+local link_tail_bytes = 900 * 1024
+local function terminal_html()
+  local terminal = "com.superlogical.terminal"
+  local reply = rex.block.call(terminal, "format", {
+    format = "html", unwrap = true, max_bytes = link_read_bytes,
+  })
+  if not reply then return "" end
+  local content = reply.content or ""
+  if not (reply.id and reply.total) then return content end
+  local parts, offset = {}, math.max(0, reply.total - link_tail_bytes)
+  while true do
+    local chunk = rex.block.call(terminal, "blob_read", {
+      id = reply.id, offset = offset, max_bytes = link_read_bytes,
+    })
+    if not chunk or chunk.data == "" then break end
+    parts[#parts + 1] = chunk.data
+    offset = offset + #chunk.data
+    if chunk.eof then break end
+  end
+  if #parts == 0 then return content end
+  -- The tail starts mid-line.
+  return (table.concat(parts):gsub("^[^\n]*\n", "", 1))
+end
+
+-- The app opens a link as a client of the server the link belongs to, and only
+-- that client's open can forward a port on that host. For a localhost URL in a
+-- remote session, ask the app's connection to the host to do the opening, as
+-- Cmd+click does. Anything else just opens on this Mac.
+local function open_link(ctx, url)
+  if ctx.server and links.is_local(url) then
+    local host = rex.server(ctx.server)
+    local listed = host.call("client.list", {})
+    local target, attached = nil, 0
+    for _, client in ipairs(listed and listed.clients or {}) do
+      if client.info and client.info.kind == "app" and client.connection_state ~= "lost" then
+        if ctx.client_id then
+          if client.client_id == ctx.client_id then
+            target = client.client_id
+            break
+          end
+        else
+          for _, id in ipairs(client.session_ids or {}) do
+            if id == ctx.session_id then
+              target = client.client_id
+              attached = attached + 1
+              break
+            end
+          end
+        end
+      end
+    end
+    if attached > 1 then target = nil end
+    if target then
+      local done, err = host.call("client.perform", {
+        client_id = target,
+        action = "client.url.open",
+        args = { url = url },
+        session_id = ctx.session_id,
+      })
+      if done then return end
+      rex.log("warn", "pick_link: could not forward through " .. ctx.server .. ": " .. tostring(err))
+    end
+  end
+  rex.client.queue("client.url.open", { url = url })
+end
+
+rex.action{
+  name = "pick_link",
+  title = "Open Link on Screen…",
+  run = function(ctx)
+    local size = rex.block.call("com.superlogical.terminal", "size", {})
+    local found = links.extract(terminal_html(), size)
+    local items = {}
+    for index, link in ipairs(found) do
+      if index > 500 then break end
+      items[index] = {
+        id = link.url,
+        title = link.url,
+        subtitle = link.label,
+        icon = "link",
+        detail = links.is_local(link.url) and "localhost" or nil,
+      }
+    end
+    if #items == 0 then
+      rex.ui.pick{ title = "No links on screen", items = { { id = "dismiss", title = "Dismiss" } } }
+      return
+    end
+    local url = rex.ui.pick{ title = "Open link", items = items }
+    if type(url) ~= "string" or url == "" then return end
+    open_link(ctx, url)
+  end,
+}
+bind("w", "pick_link")
 
 -- Remaining gaps: status-line formats, lock-client, and the worktree plugin binding.

@@ -22,15 +22,16 @@ These are the base bindings; a site module can override them.
 | After the prefix | Action |
 | --- | --- |
 | Ctrl+Space | Send a literal Ctrl+Space to the terminal |
-| c | New tab |
+| c | New tab, numbered like tmux windows: `1`, or `1: name` once renamed |
 | n, Ctrl+n / p, Ctrl+p | Next / previous tab |
 | e | Native Agents picker (Cursor agents, ready first) |
 | Shift+e | Agents picker in a resident fzf popup |
 | 1–9 | Select tab by number |
-| , | Rename tab |
+| , | Rename tab (keeps its number) |
 | $ | Rename session |
 | o | Session picker |
 | l | Toggle to the last session visited through session shortcuts, across hosts |
+| w | Pick a web link on the focused pane's screen and open it, like Cmd+click |
 | g | Choose a checkout and toggle its 95% × 95% Diffview popup |
 | [ | Enter native copy mode |
 | ( / ) | Previous / next session in order |
@@ -80,6 +81,12 @@ resident fzf popup on the focused session's host. In that Agents view, C-s sends
 a message to the selected agent without leaving. A pick or Esc minimizes the
 popup and starts the next fzf, ready to show again. Opening it from another tab
 moves the existing popup there.
+**prefix+w** lists the `http(s)` links showing in the focused pane (OSC 8
+hyperlinks and plain URLs, newest first; scrollback is left out) in Rex's
+native picker. The pick goes to `client.url.open`, as Cmd+click does. For a `localhost`
+URL in a remote session, the action asks the app's connection to that host to do
+the opening, since only that connection can forward the port first; other links
+open straight on this Mac. Parsing is in `links.lua`.
 **prefix+[** enters Rex's native copy mode in the focused terminal.
 Use `h/j/k/l` to move, `/` to search, `v` for character selection, `V` for lines,
 and Ctrl+V for rectangular selection. Press `y` or Enter to copy to the system
