@@ -283,76 +283,37 @@ rex.action{
 }
 rex.bind("ctrl+p", "toggle_popup")
 
--- tmux-picker's views through
--- ~/scripts/rex-picker, run on the host of the focused session. The picker stays
--- resident, one per session: after a pick or Esc it minimizes its layer and
--- starts a fresh fzf, so the next press restores an already drawn picker at its
--- size. Each call here is a round trip to the session's host, so keep them few.
+-- tmux-picker's views through ~/scripts/rex-picker, run on the host of the focused
+-- session in a floating terminal that closes after a pick or Esc.
 local picker_bounds = { 0.15, 0.10, 0.70, 0.80 }
 local picker_label = "rex-picker-popup"
 -- The control bytes fzf binds to each view's switch key.
 local picker_view_keys = { agents = "\5", sessions = "\20", zoxide = "\24" }
+local picker_launch = [[
+picker="$HOME/scripts/rex-picker"
+if [ -x "$picker" ]; then exec "$picker" "$1"; fi
+echo "rex-picker is not installed on this host"; sleep 2
+]]
 rex.action{
   name = "picker_popup",
   title = "Open Picker Popup",
   args = { view = "string" },
   run = function(ctx, args)
     local view = assert(rex.session.view{})
-    local layer_id, picker_id, here
     for _, window in ipairs(view.windows) do
-      local active = window.window_id == view.active_window_id
-      if active and window.zoomed_block_id then
+      if window.window_id == view.active_window_id and window.zoomed_block_id then
         assert(rex.session.zoom_block{ block_id = window.zoomed_block_id, zoom = false })
       end
-      for _, layer in ipairs(window.layers or {}) do
-        for _, block in ipairs(layer.kind == "floating" and layer.blocks or {}) do
-          if block.label == picker_label and (active or not picker_id) then
-            layer_id, picker_id, here = layer.layer_id, block.block_id, active
-          end
-        end
-      end
     end
-    if picker_id then
-      -- Switch the view while hidden so the stale list never shows.
-      assert(rex.call("com.superlogical.terminal.write", {
-        session_id = ctx.session_id,
-        block_id = picker_id,
-        args = { data = picker_view_keys[args.view] or picker_view_keys.agents },
-      }))
-      if here then
-        assert(rex.session.set_layer_state{ layer_id = layer_id, state = "normal", focus = true })
-        return
-      end
-      -- Layers can't change windows, but blocks can. Moving the picker beside a
-      -- placeholder in a new floating layer, rather than beside a tiled pane,
-      -- leaves this window's layout alone; closing the placeholder lets the
-      -- picker fill the layer.
-      local placeholder = assert(rex.session.new_layer{
-        bounds = picker_bounds,
-        layout = { block = {
-          flavor = "com.superlogical.terminal.shell",
-          label = "rex-picker-placeholder",
-          options = { command = { "sleep", "60" }, shell = "none", exit = { on_completion = true } },
-        } },
-      }).block_ids[1]
-      assert(rex.session.move_block{ block_id = picker_id, anchor_block_id = placeholder, ratio = 0.02 })
-      assert(rex.call("block.close", { session_id = ctx.session_id, block_id = placeholder }))
-      assert(rex.session.focus_block{ block_id = picker_id })
-      return
-    end
-    local launch = [[
-picker="$HOME/scripts/rex-picker"
-if [ -x "$picker" ]; then exec "$picker" --resident "$1"; fi
-echo "rex-picker is not installed on this host"; sleep 2
-]]
     assert(rex.session.new_layer{
+      window_id = view.active_window_id,
       bounds = picker_bounds,
       focus = true,
       layout = { block = {
         flavor = "com.superlogical.terminal.shell",
         label = picker_label,
         options = {
-          command = { "/bin/sh", "-c", launch, "rex-picker", args.view },
+          command = { "/bin/sh", "-c", picker_launch, "rex-picker", args.view or "agents" },
           shell = "none",
           exit = { on_completion = true },
         },
@@ -650,7 +611,7 @@ rex.action{
   end,
 }
 bind("o", "session_picker")
--- The fzf popups, kept resident, for when a preview is wanted.
+-- Use the fzf popup when a preview is wanted.
 bind("shift+e", "picker_popup", { view = "agents" })
 
 bind("[", "pane.copy_mode.enter")

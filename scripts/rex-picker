@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # tmux-picker in Rex: the same fzf views and ~/.config/tmux-picker plugins, with
 # ~/.config/rex-picker/lua/tmux_picker/tmux.lua answering through the Rex server.
-# Rex uses native pickers and a resident fzf popup (prefix Shift+e for Agents).
+# Rex uses native pickers and an fzf popup (prefix Shift+e for Agents).
 #
 #   rex-picker [VIEW]    open sessions (default), agents, zoxide, or a plugin view
 #   rex-picker --resident VIEW
-#                        the popup's loop: after each pick or Esc, minimize this
+#                        keep the popup resident: after a pick or Esc, minimize this
 #                        layer and start the next fzf so it is drawn when shown
 #   rex-picker items VIEW | accept KIND TARGET | query VIEW TEXT
 #   rex-picker action NAME TARGET [KIND VIEW]
