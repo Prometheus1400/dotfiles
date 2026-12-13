@@ -52,6 +52,7 @@ export function installGoalMode(pi: ExtensionAPI, dependencies: Partial<Dependen
   let goal: Goal | null = null;
   let generation = 0;
   let running: AbortController | undefined;
+  let idleReminderSent = false;
   const widget = (ctx: ExtensionContext) => {
     if (!ctx.hasUI) return;
     if (!goal) ctx.ui.setWidget("goal", undefined);
@@ -127,8 +128,12 @@ export function installGoalMode(pi: ExtensionAPI, dependencies: Partial<Dependen
   pi.on("input", (event, ctx) => {
     if (event.source !== "extension" && event.text.trim()) invalidate(ctx);
   });
+  pi.on("agent_settled", () => {
+    idleReminderSent = false;
+  });
   pi.on("agent_before_settle", (event, ctx) => {
     if (
+      idleReminderSent ||
       !goal ||
       goal.phase.kind !== "active" ||
       event.outcome !== "completed" ||
@@ -140,6 +145,7 @@ export function installGoalMode(pi: ExtensionAPI, dependencies: Partial<Dependen
     if (hasRunningWork(pi)) return;
     captureCorrections(ctx);
     const tasks = openTodos(ctx.sessionManager.getBranch());
+    idleReminderSent = true;
     return {
       entries: [
         ...event.entries,

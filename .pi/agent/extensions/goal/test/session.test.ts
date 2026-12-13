@@ -167,6 +167,21 @@ test("an idle response gets one persisted goal reminder, not per-request injecti
   assert.deepEqual(h.errors, []);
 });
 
+test("a goal waiting for user input gets at most one automatic reminder per turn", { timeout: 12000 }, async t => {
+  const h = await fixture(t, goal);
+  const question = fauxAssistantMessage("Which input should I use?");
+  h.faux.setResponses([question, question, propose()]);
+  await h.session.prompt("Continue");
+  assert.equal(h.packets.length, 2);
+  assert.equal(restoreGoal(h.manager.getBranch())?.phase.kind, "active");
+
+  h.faux.setResponses([fauxAssistantMessage("I have the input now"), propose()]);
+  await h.session.prompt("Use the first one");
+  assert.equal(h.packets.length, 4, "a new turn can send another reminder");
+  assert.equal(restoreGoal(h.manager.getBranch())?.phase.kind, "completed");
+  assert.deepEqual(h.errors, []);
+});
+
 test("idle reminders preserve entries supplied by earlier boundary handlers", { timeout: 12000 }, async t => {
   let recorded = false;
   const h = await fixture(t, goal, [

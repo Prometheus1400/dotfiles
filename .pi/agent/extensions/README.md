@@ -483,7 +483,7 @@ The checked-in rule grants `/skill:review` one `subagent` call with `definition:
 
 `goal/index.ts`. Start with `/goal <prompt>`. Pi saves the prompt verbatim, and the worker records an objective and ordered verification criteria through the `goal` tool. The tool stays declared throughout the session but rejects calls without an open goal. Goals follow the current session branch and survive compaction and resume without starting a turn.
 
-At turn end, an open goal gets a reminder only when no subagent or process is running. The reminder contains the saved goal, criteria, and open TODOs. Background notifications handle their own wake-ups. Goal mode does not poll or inject requirements into every model request. Aborted or failed turns are left stopped.
+At turn end, an open goal can trigger one automatic reminder and continuation, and only when no subagent or process is running. The reminder contains the saved goal, criteria, and open TODOs. If the goal is still open when the continuation ends, Pi settles with the goal open. Background notifications handle their own wake-ups. Goal mode does not poll or inject requirements into every model request. Aborted or failed turns are left stopped.
 
 A completion proposal must cover every criterion exactly once; missing evidence can be stated honestly. Open TODOs block the proposal before preparing a judge request or spending review budget. Resolving the checklist is a prerequisite, not proof of completion. Regular user messages during an open goal are preserved as corrections; composer-queued messages count when released. Changes to an existing definition require confirmation. A standalone completion tool returns `terminate: true`, avoiding a wrap-up request.
 
