@@ -13,9 +13,10 @@ const sessionFetch = createSessionFetch(capability, {
 });
 $("context-link").hash = capability;
 $("context-link").search = location.search;
-$("code-link").hash = $("markdown-link").hash = capability;
+$("code-link").hash = $("markdown-link").hash = $("visualizations-link").hash = capability;
 // The query is `?<launch folder>[&ws=<worktree>][&md=<doc>]`, so a reload or a shared link reopens the same view.
 const [dirPart = "", ...viewParts] = location.search.slice(1).split("&");
+$("visualizations-link").search = location.search;
 const dir = decodeURIComponent(dirPart);
 const linkedView = new URLSearchParams(viewParts.join("&"));
 if (dir) document.title = `${dir} · ${document.title}`;
@@ -95,6 +96,51 @@ window.addEventListener("storage", event => {
   if ($("theme")) $("theme").value = theme;
 });
 applyAppearance();
+
+const filesResize = $("files-resize");
+const minFileWidth = 150;
+const currentFileWidth = () => $("files-panel").offsetWidth;
+filesResize.setAttribute("aria-valuemin", String(minFileWidth));
+function setFileWidth(width) {
+  const layout = $("layout");
+  const max = Math.max(minFileWidth, Math.min(600, Math.floor(window.innerWidth * 0.45)));
+  if (Number.isFinite(width)) {
+    width = Math.max(minFileWidth, Math.min(max, Math.round(width)));
+    layout.style.setProperty("--file-width", `${width}px`);
+  } else {
+    layout.style.removeProperty("--file-width");
+    width = parseInt(getComputedStyle(layout).getPropertyValue("--file-width"), 10);
+  }
+  filesResize.setAttribute("aria-valuemax", String(max));
+  filesResize.setAttribute("aria-valuenow", String(width));
+  return width;
+}
+setFileWidth(preferences.fileWidth);
+window.addEventListener("resize", () => setFileWidth(preferences.fileWidth));
+let fileDrag;
+filesResize.addEventListener("pointerdown", event => {
+  if (event.button !== 0 || fileDrag) return;
+  event.preventDefault();
+  filesResize.focus({ preventScroll: true });
+  filesResize.setPointerCapture(event.pointerId);
+  fileDrag = { id: event.pointerId, startX: event.clientX, width: currentFileWidth() };
+});
+filesResize.addEventListener("pointermove", event => {
+  if (event.pointerId === fileDrag?.id) setFileWidth(fileDrag.width + event.clientX - fileDrag.startX);
+});
+filesResize.addEventListener("lostpointercapture", event => {
+  if (event.pointerId !== fileDrag?.id) return;
+  const width = currentFileWidth();
+  if (width !== fileDrag.width) savePreference("fileWidth", width);
+  fileDrag = undefined;
+});
+filesResize.addEventListener("keydown", event => {
+  const step = event.key === "ArrowLeft" ? -16 : event.key === "ArrowRight" ? 16 : 0;
+  if (!step) return;
+  event.preventDefault();
+  savePreference("fileWidth", setFileWidth(currentFileWidth() + step));
+});
+
 const data = () => state.current?.data;
 const drafts = () => state.current?.drafts ?? [];
 const activeFile = () => data()?.files?.find(f => f.path === state.file);
@@ -210,6 +256,7 @@ function syncView({ push = false } = {}) {
   if (search !== location.search) history[push ? "pushState" : "replaceState"](history.state, "", `${search}${location.hash}`);
   document.title = markdown && state.path ? `${state.path} · ${launchTitle}` : launchTitle;
   $("context-link").search = search;
+  $("visualizations-link").search = search;
   const named = view.filter(part => part.startsWith("ws="));
   $("code-link").search = `?${[dirPart, ...named, "view=code", `src=${state.source}`].join("&")}`;
   $("markdown-link").search = `?${[dirPart, ...named, `md=${encodeURIComponent(path ?? "").replaceAll("%2F", "/")}`].join("&")}`;
@@ -259,9 +306,7 @@ Object.assign(view, {
   updateCurrentFile: page.updateCurrentFile,
   currentPath: page.currentPath,
   pathLabel: page.pathLabel,
-  fileInfo: page.fileInfo,
-  folderStates: page.folderStates,
-  folderKey: page.folderKey,
+  expandFileParents: page.expandFileParents,
   openFile: snap.openFile,
 });
 createSymbols(view, notes);
@@ -402,9 +447,22 @@ document.addEventListener("click", async e => {
     notes.paintMessages();
     return;
   }
+  if (act === "reveal-file") {
+    if (!page.filePaths().includes(value)) return;
+    if (preferences.fileView === "list") savePreference("fileView", "tree");
+    if ($("files-panel").hidden) savePreference("filesHidden", false);
+    if (codeMode()) state.file = value;
+    page.expandFileParents(value);
+    page.renderSidebar();
+    page.syncFilePanel();
+    const row = page.fileRow(value, true);
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    return;
+  }
   if (act === "file") {
     snap.openFile(value);
-    $("files")?.querySelector("[aria-current=true]")?.focus({ preventScroll: true });
+    page.fileRow(value, btn.hasAttribute("data-tree-file"))?.focus({ preventScroll: true });
     return;
   }
   if (act === "document-drafts") {
@@ -608,6 +666,8 @@ window.addEventListener("scroll", () => {
   scrolling = true;
   requestAnimationFrame(() => {
     scrolling = false;
+    // Keep the selected file while the user is navigating the Files panel.
+    if (document.activeElement?.matches('.file-row[aria-current="true"]')) return;
     const path = page.visibleFile();
     if (!codeMode() || !path || state.file === path) return;
     state.file = path;

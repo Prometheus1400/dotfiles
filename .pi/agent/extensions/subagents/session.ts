@@ -1,5 +1,5 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   createAgentSession,
@@ -14,10 +14,15 @@ import {
   SettingsManager,
   type AgentSession,
   type AgentSessionEvent,
+  type AgentToolResult,
   type ExtensionContext,
   type ExtensionFactory,
   type McpExtensionOptions,
 } from "@earendil-works/pi-coding-agent";
+import { matches, readUserPolicy } from "../manual-skill-tool-policy/config.ts";
+import { createBackendSession } from "./backend-session.ts";
+import type { Backends } from "./backends.ts";
+import { findBlockedModel, type BlockedModel } from "./config.ts";
 import { EMPTY_DENIALS, inheritDenials, type Denials } from "./definitions.ts";
 import type { Activity } from "./registry.ts";
 import type { ChildSession, SpawnRequest } from "./run.ts";
@@ -68,12 +73,6 @@ const resolveModel = (reference: string | undefined, context: ChildContext) => {
   throw new Error(matches.length ? `Ambiguous model ${reference}; use provider/model` : `Unknown model ${reference}`);
 };
 
-export type BlockedModel = { readonly model: string; readonly message?: string };
-
-/** The entry of `blocked` that names the model, by `provider/model` or by bare model ID. */
-export const findBlockedModel = (model: { provider: string; id: string }, blocked: readonly BlockedModel[]): BlockedModel | undefined =>
-  blocked.find(entry => entry.model === `${model.provider}/${model.id}` || entry.model === model.id);
-
 const modelActivity = (session: AgentSession): Activity => ({
   status: "Thinking…",
   output: [],
@@ -84,6 +83,10 @@ const modelActivity = (session: AgentSession): Activity => ({
 const observeActivity = (session: AgentSession, emit: (activity: Activity) => void, now: () => number) => {
   let current = modelActivity(session);
   const tools = new Map<string, { name: string; startedAt: number }>();
+  const partials = new Map<string, { output?: string; progress?: number }>();
+  const madeProgress = (detail: string) => {
+    current = { ...current, progress: { at: now(), detail }, retryUntil: undefined };
+  };
   // Finished assistant messages plus the one streaming now, matching the main working row's count.
   let completed = { count: 0, estimated: false };
   const countOf = (message: Parameters<typeof estimateTokens>[0] & { role: "assistant" }) => {
@@ -112,39 +115,74 @@ const observeActivity = (session: AgentSession, emit: (activity: Activity) => vo
     };
     if (event.type === "message_update" && event.message.role === "assistant") {
       current = { ...current, outputTokens: withLive(countOf(event.message)) };
-      if (event.assistantMessageEvent.type !== "text_delta") emit(current);
+      const stream = event.assistantMessageEvent;
+      if (stream.type === "text_delta" && stream.delta) madeProgress("model streamed reply text");
+      if (stream.type === "thinking_delta" && stream.delta) madeProgress("model streamed reasoning");
+      if (stream.type === "toolcall_delta" && stream.delta) madeProgress("model streamed tool arguments");
+      if (stream.type === "text_delta") update("responding", contentText(event.message.content));
+      else emit(current);
     } else if (event.type === "message_end" && event.message.role === "assistant") {
+      const { stopReason, content } = event.message;
+      if (
+        stopReason !== "error" &&
+        stopReason !== "aborted" &&
+        content.some(part => part.type === "toolCall" || (part.type === "text" ? part.text.length : part.thinking.length))
+      ) {
+        madeProgress("model completed a response");
+      }
       completed = withLive(countOf(event.message));
       current = { ...current, outputTokens: completed, turns: (current.turns ?? 0) + 1 };
       measure();
       emit(current);
+    } else if (event.type === "compaction_start") {
+      madeProgress("context compaction started");
+      update("compacting context");
     } else if (event.type === "compaction_end") {
-      if (event.result && !event.aborted) current = { ...current, compactions: (current.compactions ?? 0) + 1 };
+      if (event.result && !event.aborted) {
+        madeProgress("context compaction completed");
+        current = { ...current, compactions: (current.compactions ?? 0) + 1 };
+      }
       measure();
+      update("Thinking…");
+    } else if (event.type === "auto_retry_start" || event.type === "summarization_retry_scheduled") {
+      current = { ...current, retryUntil: now() + event.delayMs };
+      if (event.type === "auto_retry_start") current = { ...current, retries: (current.retries ?? 0) + 1 };
       emit(current);
-    } else if (event.type === "auto_retry_start") {
-      current = { ...current, retries: (current.retries ?? 0) + 1 };
+    } else if (
+      event.type === "auto_retry_end" ||
+      event.type === "summarization_retry_attempt_start" ||
+      event.type === "summarization_retry_finished"
+    ) {
+      current = { ...current, retryUntil: undefined };
       emit(current);
     }
     switch (event.type) {
       case "tool_execution_start":
         tools.set(event.toolCallId, { name: event.toolName, startedAt: now() });
+        madeProgress(`${event.toolName} started`);
         update(event.toolName);
         break;
-      case "tool_execution_update":
-        update(event.toolName, contentText(event.partialResult?.content));
+      case "tool_execution_update": {
+        const partial: AgentToolResult<{ progress?: number }> | undefined = event.partialResult;
+        const text = contentText(partial?.content);
+        const output = partial?.content?.some(part => part.type === "image") ? JSON.stringify(partial.content) : text.trim();
+        const progress = Number.isFinite(partial?.details?.progress) ? partial?.details.progress : undefined;
+        const previous = partials.get(event.toolCallId);
+        if ((output && output !== previous?.output) || (progress !== undefined && progress !== previous?.progress)) {
+          partials.set(event.toolCallId, { output: output || previous?.output, progress: progress ?? previous?.progress });
+          madeProgress(`${event.toolName} reported progress`);
+        }
+        update(event.toolName, text);
         break;
+      }
       case "tool_execution_end":
         tools.delete(event.toolCallId);
+        partials.delete(event.toolCallId);
+        madeProgress(`${event.toolName} finished`);
         update(Array.from(tools.values()).at(-1)?.name ?? "Thinking…", contentText(event.result?.content));
         break;
       case "message_end":
         if (event.message.role === "user" || event.message.role === "toolResult") emit(current);
-        break;
-      case "message_update":
-        if (event.assistantMessageEvent.type === "text_delta" && event.message.role === "assistant") {
-          update("responding", contentText(event.message.content));
-        }
         break;
     }
   });
@@ -202,20 +240,31 @@ export const createChild = async (
     piAgentDir,
     controls,
     transcripts = "persist",
+    allowedModels = [],
     blockedModels = [],
+    backends,
     mcp: mcpOptions = {},
   }: {
     piAgentDir: string;
+    allowedModels?: readonly string[];
     blockedModels?: readonly BlockedModel[];
+    backends?: Backends;
     controls: (deny: Denials) => ExtensionFactory;
     transcripts?: Transcripts;
     mcp?: McpExtensionOptions;
   },
 ): Promise<ChildSession> => {
-  const model = resolveModel(request.model ?? request.definition.model, request.context);
-  const blocked = model && findBlockedModel(model, blockedModels);
-  if (model && blocked)
-    throw new Error(`Model ${model.provider}/${model.id} is blocked for subagents. ${blocked.message ?? "Pick another model."}`);
+  const reference = request.model ?? request.definition.model;
+  const external = backends?.select(reference, blockedModels);
+  const model = external ? undefined : resolveModel(reference, request.context);
+  const qualified = model && `${model.provider}/${model.id}`;
+  const blocked = qualified ? findBlockedModel(qualified, blockedModels) : undefined;
+  if (blocked) throw new Error(`Model ${qualified} is blocked for subagents. ${blocked.message ?? "Pick another model."}`);
+  if (!external && allowedModels.length) {
+    if (!qualified)
+      throw new Error("No model resolved for this subagent. Set subagents.defaultModel to an allowed model in settings.json.");
+    if (!allowedModels.includes(qualified)) throw new Error(`Model ${qualified} is not in subagents.allowedModels in settings.json.`);
+  }
   const cwd = realpathSync(request.run.cwd);
   if (!statSync(cwd).isDirectory()) throw new Error(`Not a directory: ${cwd}`);
   const settings = SettingsManager.create(cwd, piAgentDir, { projectTrusted: false });
@@ -227,6 +276,58 @@ export const createChild = async (
   settings.setProjectTrusted(trusted);
   const deny = inheritDenials(request.inherited ?? EMPTY_DENIALS, request.definition.deny);
   const allowed = (name: string) => !deny.tools.includes(name);
+  if (external) {
+    if (request.definition.guarded) throw new Error("Guarded subagents require a native Pi model");
+    if (request.context.modelRegistry.getAll().some(model => `${model.provider}/${model.id}` === external.alias))
+      throw new Error(`External subagent alias ${external.alias} conflicts with a native model`);
+    const fromParent = relative(realpathSync(request.context.cwd), cwd);
+    if (!request.context.isProjectTrusted() || isAbsolute(fromParent) || fromParent === ".." || fromParent.startsWith(`..${sep}`))
+      throw new Error("External subagents require a trusted session and a cwd inside its workspace");
+    const policy = readUserPolicy(cwd, piAgentDir);
+    if (!policy.rules) throw new Error(`Manual skill tool policy: ${policy.error}`);
+    const normalizePath = (value: unknown) => (typeof value === "string" ? resolve(cwd, value) : value);
+    const rules = policy.rules.map(rule => {
+      const args = rule.match.args;
+      return args && Object.hasOwn(args, "path")
+        ? { ...rule, match: { ...rule.match, args: { ...args, path: normalizePath(args.path) } } }
+        : rule;
+    });
+    request.signal.throwIfAborted();
+    const create = await external.load();
+    request.signal.throwIfAborted();
+    return createBackendSession({
+      create,
+      options: {
+        cwd,
+        model: external.model,
+        thinking: request.thinking ?? request.definition.thinking,
+        systemPrompt: [sharedPrompt(), request.definition.prompt].filter(Boolean).join("\n\n"),
+        signal: request.signal,
+        requireUnrestrictedTools() {
+          // Pi applies launch rules on the subagent tool itself, before the backend starts.
+          if (Object.values(deny).some(names => names.length) || rules.some(rule => rule.match.tool !== "subagent")) {
+            throw new Error("This backend cannot enforce the Pi tool restrictions for this run. Choose a native Pi model.");
+          }
+        },
+        authorizeTool(name, args, scope) {
+          if (!allowed(name)) throw new Error("Tool denied for this subagent");
+          const input = Object.hasOwn(args, "path") ? { ...args, path: normalizePath(args.path) } : args;
+          const blocked = rules.some(rule => {
+            if (scope !== "projection") return matches(rule, name, input);
+            // An indirect read may disclose any line of this file, regardless of line options.
+            const constraints = rule.match.args;
+            const path = constraints && Object.hasOwn(constraints, "path") ? { path: constraints.path } : undefined;
+            return matches({ ...rule, match: { tool: rule.match.tool, args: path } }, name, input);
+          });
+          if (blocked) throw new Error(`This ${name} call requires manual approval in the root session.`);
+        },
+      },
+      alias: external.alias,
+      name: external.name,
+      manager: childSessionManager(cwd, transcripts, request.context.sessionManager.getSessionFile(), request.run),
+      settings,
+    });
+  }
   const guard: ExtensionFactory = pi => {
     pi.on("tool_call", event => {
       if (!allowed(event.toolName)) return { block: true, reason: "Tool denied for this subagent" };

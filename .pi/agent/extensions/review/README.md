@@ -1,6 +1,6 @@
 # Pi Dashboard
 
-Inspect context and cache usage, review Git changes or rendered Markdown, and send feedback to the connected Pi session.
+Inspect context and cache usage, review Git changes or rendered Markdown, preview HTML visualizations, and send feedback to the connected Pi session.
 
 ## Start
 
@@ -11,7 +11,7 @@ cd ~/dotfiles/.pi
 npm run setup
 ```
 
-Put this directory at `~/.pi/agent/extensions/review` (a symlink works), then restart Pi or run `/reload`. Run `/dashboard` and click **Open ↗** in the terminal status. It opens Markdown by default; set `review.page` in `settings.json` to `"context"`, `"code"`, or `"markdown"` to open a different page. The page header switches between them. `/dashboard url` prints the same link. If your terminal does not support clickable links, run `/dashboard url` and open the full URL, including its `#` fragment. Keep the URL private: it grants access to the dashboard. An open tab reconnects at the same URL after `/clear` or `/new`; drafts, review messages, and content inspection reset. `/dashboard stop` closes both tabs’ listener and clears the terminal status.
+Put this directory at `~/.pi/agent/extensions/review` (a symlink works), then restart Pi or run `/reload`. Run `/dashboard` and click **Open ↗** in the terminal status. It opens Markdown by default; set `review.page` in `settings.json` to `"context"`, `"code"`, or `"markdown"` to open a different page. Use the page header to switch between Context, Code, Markdown, and Visualizations. `/dashboard url` prints the same link. If your terminal does not support clickable links, run `/dashboard url` and open the full URL, including its `#` fragment. Keep the URL private: it grants access to the dashboard. An open tab reconnects at the same URL after `/clear` or `/new`; drafts, review messages, and content inspection reset. `/dashboard stop` closes the listener and clears the terminal status.
 
 ## Context
 
@@ -33,10 +33,18 @@ Put this directory at `~/.pi/agent/extensions/review` (a symlink works), then re
 - **Markdown:** **Changed** lists modified, staged, and untracked Markdown in Git; **Recent** lists other documents you opened in this browser. Select a passage across up to eight adjacent blocks, or click **+** to comment on one block or table row. **Undo** restores the last removed drafts. Code fences are syntax-highlighted when the language is recognized. Supported Mermaid fences render as local images; unsupported or oversized diagrams stay as source. **Source** shows the Markdown as written. Pi’s answers render as Markdown in **View conversation**. The page URL records the worktree and open document (`?<folder>&ws=<worktree>&md=<path>`), so a reload or copied link reopens it.
 - **Wrap lines:** On by default in both diff layouts, Markdown source, and rendered code blocks. Uncheck it to scroll long lines horizontally.
 - **Text size:** Choose **Small**, **Default**, **Large**, or **Extra large** for diffs and Markdown (rendered and source). The browser remembers text size and line wrapping for the current review URL.
-- **Ask Pi** sends a question immediately or queues it if Pi is busy. **Submit review** collects the target’s drafts and an optional overall note into one message. Replies appear under **View conversation** and in the terminal. Nothing is posted to GitHub. In the terminal transcript, each message is drawn as a compact `review` notice (target, comment count, note preview; Ctrl+O expands the comments and quoted excerpts) instead of raw JSON; the model still receives the full prompt. The notice uses `transcript.ts`, so it needs Pi's native transcript hook (`native-transcript/insertion.ts`).
+- **Ask Pi** sends a question immediately or queues it if Pi is busy. **Submit review** stays at the bottom right as you scroll, even when the review panel is hidden. It collects the target’s drafts and an optional overall note into one message. Replies appear under **View conversation** and in the terminal. Nothing is posted to GitHub. In the terminal transcript, each message is drawn as a compact `review` notice (target, comment count, note preview; Ctrl+O expands the comments and quoted excerpts) instead of raw JSON; the model still receives the full prompt. The notice uses `transcript.ts`, so it needs Pi's native transcript hook (`native-transcript/insertion.ts`).
 - Unstaged changes and Markdown update on their own every few seconds while the tab is visible; commits and PRs update when Pi finishes a message. Updates wait while you have text selected or a dialog open. Reopening a view, or switching back from Context, shows its last snapshot at once and then checks it against the worktree. **Refresh** loads a fresh snapshot right away. If an anchor changed, reattach it to a new excerpt or remove the draft. Drafts survive a browser reload or close and last until the review server stops or the Pi session ends.
 
 The server listens on loopback only. Each working directory gets the same port every time (in the 30000–32767 range, moving to the next free one if it is taken), so a port forward to it only needs setting up once; the `#` token still changes on every start. If a port forwarder such as Rex opens the review on a different localhost port, keep the original `#` fragment in the forwarded URL. Connections stay open and idle ones are never closed, so a forwarder never reuses a socket the server has dropped and repeat requests skip the cost of opening a new tunneled connection. Every request has a 15-second deadline; reads retry once, and anything still stalled shows an error instead of loading forever. The browser reads review data and saves drafts; only Pi, acting on your submitted instructions, can edit project files. Binary files and large or unavailable patches are labeled rather than rendered. Markdown images that point to files inside the worktree (PNG, JPEG, GIF, WebP, SVG, AVIF; up to 4 MB each and 12 MB per document) are embedded in the page. Remote, missing, or oversized images show their alt text.
+
+## Visualizations
+
+Open **Visualizations** in the browser dashboard, then pick a file to preview it. Wide pages scale down to fit the preview. Use **Files** to hide or show the sidebar. The list shows `.html` files directly inside the repository’s top-level `visualizations/` directory. Outside Git, it looks for `visualizations/` under Pi’s working directory. Click **Refresh** after adding or editing a file.
+
+Set `review.visualizationsDirectory` in `settings.json` to use another directory. Use an absolute path for a collection shared across sessions, or a path relative to Pi’s working directory for a project-specific collection.
+
+Use self-contained UTF-8 HTML files up to 2 MiB. Inline CSS and JavaScript run inside the preview; linked files and network resources don’t load, and scripts cannot access the dashboard page or its token.
 
 ## Appearance
 

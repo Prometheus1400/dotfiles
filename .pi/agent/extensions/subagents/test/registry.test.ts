@@ -26,8 +26,10 @@ test("runtime and preview settings have validated defaults and overrides", () =>
   const read = (subagents: unknown) => parseSubagentSettings({ subagents });
   assert.deepEqual(read(undefined), {
     value: {
+      allowedModels: [],
       blockedModels: [],
       maxDepth: 2,
+      quietAfterSeconds: 300,
       maxLiveRuns: 4,
       maxRetainedRuns: 20,
       transcripts: "persist",
@@ -39,14 +41,18 @@ test("runtime and preview settings have validated defaults and overrides", () =>
     read({
       maxLiveRuns: 7,
       maxDepth: 3,
+      quietAfterSeconds: 0,
+      allowedModels: ["q/n", "p/m", "q/n"],
       blockedModels: [{ model: "p/m", message: "Use q/n." }],
       maxRetainedRuns: 5,
       transcripts: "memory",
       activityWidget: { maxRuns: 2, outputLayout: "inline", stackedPreviewLines: 5, contextThreshold: 90 },
     }).value,
     {
+      allowedModels: ["p/m", "q/n"],
       blockedModels: [{ model: "p/m", message: "Use q/n." }],
       maxDepth: 3,
+      quietAfterSeconds: 0,
       maxLiveRuns: 7,
       maxRetainedRuns: 5,
       transcripts: "memory",
@@ -59,8 +65,12 @@ test("runtime and preview settings have validated defaults and overrides", () =>
     { defaultModel: "" },
     { defaultModel: " " },
     { defaultModel: 3 },
+    { allowedModels: ["bare"] },
     { maxLiveRuns: 0 },
     { maxDepth: 2.5 },
+    { quietAfterSeconds: -1 },
+    { quietAfterSeconds: 2.5 },
+    { quietAfterSeconds: 2_147_484 },
     { activityWidget: { stackedPreviewLines: 6 } },
     { activityWidget: { outputLayout: "hidden" } },
     { activityWidget: { maxRuns: 0 } },
@@ -146,10 +156,14 @@ test("status reports observed activity, bounded previews, and fresh timing on re
     status: "bash",
     activeTools: [{ name: "bash", startedAt: 1_100 }],
     lastOutputAt: now,
+    progress: { at: 1_100, detail: "bash started" },
     output: ["old line", "two", "three", "four", "five", "\x1b[31m" + "a".repeat(1_000)],
   });
   now = 65_100;
-  assert.match(describe(), /Elapsed: 1m 5s\nActive tools: bash \(1m 4s\)\nLast activity: 1m 3s ago\nLast output: 1m 3s ago$/);
+  assert.match(
+    describe(),
+    /Elapsed: 1m 5s\nActive tools: bash \(1m 4s\)\nLast activity: 1m 3s ago\nLast output: 1m 3s ago\nLast progress: 1m 4s ago \(bash started\)$/,
+  );
   assert.doesNotMatch(describe(true), /old line|\x1b|a{512}/);
   assert.match(describe(true), /two\nthree\nfour\nfive\na+…$/);
   registry.complete(run.id, run.attempt, { state: "done", result: "not repeated" });
@@ -157,7 +171,10 @@ test("status reports observed activity, bounded previews, and fresh timing on re
   assert.match(describe(), /Duration: 1m 5s$/);
   assert.doesNotMatch(describe(), /Active tools|not repeated/);
   registry.resume(run.id);
-  assert.match(describe(true), /running \(Thinking…\)[\s\S]*Elapsed: 0s\nNo activity observed yet\nNo output observed$/);
+  assert.match(
+    describe(true),
+    /running \(Thinking…\)[\s\S]*Elapsed: 0s\nNo activity observed yet\nLast progress: 0s ago[^\n]*\nNo output observed$/,
+  );
   await registry.shutdown();
 });
 

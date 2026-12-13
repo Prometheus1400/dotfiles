@@ -6,15 +6,18 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { subagentSettings } from "../agent/extensions/subagents/config.ts";
+import { btwSettings } from "../agent/extensions/btw/config.ts";
 import { settings as codeBlocks } from "../agent/extensions/code-blocks.ts";
 import { codemodeSettings } from "../agent/extensions/codemode-view/index.ts";
 import { composerSettings } from "../agent/extensions/composer/config.ts";
 import { settings as dashboard } from "../agent/extensions/dashboard.ts";
 import { settings as environmentContext } from "../agent/extensions/environment-context/index.ts";
 import { settings as footer } from "../agent/extensions/footer/index.ts";
+import { goalSettings } from "../agent/extensions/goal/config.ts";
 import { settings as imageChips } from "../agent/extensions/image-chips/index.ts";
 import { settingsLeaves, type Section } from "../agent/extensions/lib/settings.ts";
 import { linksSettings } from "../agent/extensions/links/config.ts";
+import { manualSkillToolPolicy } from "../agent/extensions/manual-skill-tool-policy/config.ts";
 import { settings as startupUpdates } from "../agent/extensions/no-update-nag.ts";
 import { settings as quietTranscript } from "../agent/extensions/quiet-transcript/config.ts";
 import { settings as review } from "../agent/extensions/review/config.ts";
@@ -30,6 +33,7 @@ import { workDockSettings } from "../agent/extensions/work-dock/config.ts";
 
 export const sections: readonly Section[] = [
   subagentSettings,
+  btwSettings,
   changedFilesSettings,
   codeBlocks,
   codemodeSettings,
@@ -37,8 +41,10 @@ export const sections: readonly Section[] = [
   dashboard,
   environmentContext,
   footer,
+  goalSettings,
   imageChips,
   linksSettings,
+  manualSkillToolPolicy,
   quietTranscript,
   review,
   sessionPrsSettings,

@@ -2,15 +2,17 @@ import { randomUUID } from "node:crypto";
 import type { JsonObject } from "@earendil-works/pi-ai";
 import type { SubagentSettings } from "./config.ts";
 import type { Definition, Denials, Thinking } from "./definitions.ts";
+import { watchQuietRuns } from "./quiet.ts";
 import { createRunRegistry, isLive, type Activity, type Attempt, type Outcome, type RunInfo } from "./registry.ts";
-import { describeRunStatus, resultStats, withPartial } from "./status.ts";
+import { describeQuietRun, describeRunStatus, resultStats, withPartial, type QuietDetails } from "./status.ts";
 import { singleLine } from "./text.ts";
 import type { TranscriptSource } from "./transcript-view.ts";
+import type { TrackedRequest, TrackedRun } from "./tracking.ts";
 import type { SupervisorAnswer, SupervisorQuestion } from "./supervisor-notice.ts";
 
 export type ChildSession = {
-  prompt(task: string, onActivity: (activity: Activity) => void): Promise<string>;
-  steer(message: string): Promise<void>;
+  prompt(task: string, onActivity: (activity: Activity) => void, signal: AbortSignal): Promise<string>;
+  steer(message: string): Promise<void | "delivered" | "followup">;
   activity(): Activity;
   /** The latest non-empty reply text since the current prompt began, kept when the run fails or is stopped. */
   lastReply(): string;
@@ -43,7 +45,8 @@ export type CompletionDetails = { model?: string };
 export type Notice =
   | { type: "question"; details: SupervisorQuestion }
   | { type: "answered"; details: SupervisorAnswer }
-  | { type: "complete"; content: string; details: CompletionDetails };
+  | { type: "complete"; content: string; details: CompletionDetails }
+  | { type: "quiet"; content: string; details: QuietDetails; background: boolean };
 export type ToolResponse = { text: string; id?: string; error?: boolean; data?: JsonObject };
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -65,6 +68,8 @@ export const createSubagentRuntime = <Context>(options: {
     onError: options.onError,
   });
   const attempts = new Map<string, Promise<ToolResponse>>();
+  const latest = new WeakMap<ChildSession, Attempt>();
+  const queuedFollowups = new Set<string>();
   let rootForeground = 0;
   let closed = false;
   const announce = (notice: Notice) => {
@@ -80,6 +85,9 @@ export const createSubagentRuntime = <Context>(options: {
     const label = `${run.definition} · ${run.label}`;
     return parent ? `${chain(parent)} → ${label}` : label;
   };
+  const stopWatching = watchQuietRuns(registry, options.settings.quietAfterSeconds * 1000, (run, root, quietFor) => {
+    announce({ type: "quiet", ...describeQuietRun(run, root, chain(run), quietFor), background: root.background });
+  });
   const ask = (id: string, text: string, context?: string, signal?: AbortSignal): Promise<string> => {
     if (closed || signal?.aborted) throw new Error("Subagent is stopping");
     if (rootForeground) throw new Error("The root is blocked on a foreground subagent. Use a background run to ask the supervisor.");
@@ -129,7 +137,12 @@ export const createSubagentRuntime = <Context>(options: {
       try {
         session = registry.live(run.id, run.attempt) ? await getSession() : undefined;
         if (!session || !registry.live(run.id, run.attempt)) return { text: "Subagent stopped", id: run.id, error: true };
-        const result = await session.prompt(task, activity => registry.update(run.id, run.attempt, activity));
+        latest.set(session, run.attempt);
+        const result = await session.prompt(
+          task,
+          activity => registry.update(run.id, run.attempt, activity),
+          run.attempt.controller.signal,
+        );
         outcome = { state: "done", result };
       } catch (error) {
         outcome = { state: "failed", error: errorText(error) };
@@ -160,11 +173,53 @@ export const createSubagentRuntime = <Context>(options: {
     attempts.set(run.id, work);
     return work;
   };
+  const requireResumable = (definition: string) => {
+    if (options.definitions.get(definition)?.resumable === false) {
+      throw new Error(`Cannot resume ${definition}; start a new authorized run instead`);
+    }
+  };
+  const resume = (id: string, message: string, parentId?: string, signal?: AbortSignal) => {
+    requireResumable(registry.own(id, parentId).definition);
+    const run = registry.resume(id, parentId);
+    const work = execute(run, async () => run.session, message, signal);
+    return run.background ? { text: `Resumed ${run.label}\nRun ID: ${id}`, id, data: { id, label: run.label } } : work;
+  };
   return {
     registry,
+    track({ activity: initial, transcript, ...input }: TrackedRequest): TrackedRun {
+      const run = registry.start({ ...input, managed: true, background: false });
+      let activity = initial;
+      const controlled = async (): Promise<never> => {
+        throw new Error("This run is controlled by its owning extension");
+      };
+      registry.attach(
+        run.id,
+        run.attempt,
+        {
+          prompt: controlled,
+          steer: controlled,
+          activity: () => activity,
+          lastReply: () => activity.output.join("\n"),
+          transcript,
+          dispose: async () => {},
+        },
+        activity,
+      );
+      return {
+        id: run.id,
+        signal: run.attempt.controller.signal,
+        update(next) {
+          activity = next;
+          registry.update(run.id, run.attempt, next);
+        },
+        finish(outcome) {
+          registry.complete(run.id, run.attempt, outcome);
+        },
+      };
+    },
     launch(
       input: Launch,
-      owner: { context: Context; parentId?: string; deny?: Denials },
+      owner: { context: Context; parentId?: string; deny?: Denials; approved?: boolean },
       signal?: AbortSignal,
     ): ToolResponse | Promise<ToolResponse> {
       const definitionName = input.definition ?? "delegate";
@@ -172,6 +227,9 @@ export const createSubagentRuntime = <Context>(options: {
       if (!definition) throw new Error(`Unknown subagent ${JSON.stringify(definitionName)}`);
       const task = required(input.task, "task");
       const label = required(input.label, "label").trim();
+      if (definition.guarded && (owner.parentId !== undefined || !owner.approved)) {
+        throw new Error(`${definitionName} requires manual tool approval`);
+      }
       const background = input.background ?? owner.parentId === undefined;
       const run = registry.start({ task, label, definition: definitionName, cwd: input.cwd, parentId: owner.parentId, background });
       const work = execute(
@@ -199,14 +257,49 @@ export const createSubagentRuntime = <Context>(options: {
     async message(id: string, message: string, parentId?: string, signal?: AbortSignal): Promise<ToolResponse> {
       required(message, "message");
       const previous = registry.own(id, parentId);
+      if (previous.managed) throw new Error("This run is controlled by its owning extension and cannot be steered or resumed");
       if (previous.state === "running") {
-        await previous.session.steer(message);
-        return { text: `Steered ${previous.label}`, id, data: { id, label: previous.label } };
+        const work = attempts.get(id);
+        const result = await previous.session.steer(message);
+        if (result !== "followup") return { text: `Steered ${previous.label}`, id, data: { id, label: previous.label } };
+        // A backend may request a follow-up only when it knows it did not submit the steer.
+        requireResumable(previous.definition);
+        signal?.throwIfAborted();
+        if (queuedFollowups.has(id)) throw new Error("A follow-up is already queued for this subagent");
+        const canResume = () => {
+          const current = registry.get(id);
+          return (
+            !closed &&
+            current?.state === "done" &&
+            current.session === previous.session &&
+            latest.get(current.session) === previous.attempt &&
+            !attempts.has(id)
+          );
+        };
+        if (canResume()) return resume(id, message, parentId, signal);
+        if (!work || !registry.live(id, previous.attempt)) throw new Error("Subagent is no longer streaming; retry to resume it");
+        if (!previous.background) {
+          await work;
+          signal?.throwIfAborted();
+          if (!canResume()) throw new Error("Subagent did not complete; follow-up was not sent");
+          return resume(id, message, parentId, signal);
+        }
+        queuedFollowups.add(id);
+        void work
+          .then(() => {
+            if (canResume()) return resume(id, message, parentId);
+          })
+          .finally(() => queuedFollowups.delete(id))
+          .catch(options.onError);
+        return {
+          text: `Queued a follow-up for ${previous.label} if the current attempt completes`,
+          id,
+          data: { id, label: previous.label },
+        };
       }
       if (previous.state === "waiting") throw new Error("Subagent is waiting for subagent_reply");
-      const run = registry.resume(id, parentId);
-      const work = execute(run, async () => run.session, message, signal);
-      return run.background ? { text: `Resumed ${run.label}\nRun ID: ${id}`, id, data: { id, label: run.label } } : work;
+      if (queuedFollowups.has(id)) throw new Error("A follow-up is already queued for this subagent");
+      return resume(id, message, parentId, signal);
     },
     status(id: string, includeOutput = false, parentId?: string, includeActions = false): ToolResponse {
       const run = registry.own(id, parentId);
@@ -231,6 +324,7 @@ export const createSubagentRuntime = <Context>(options: {
     },
     async shutdown() {
       closed = true;
+      stopWatching();
       await registry.shutdown();
       await Promise.allSettled(attempts.values());
       await registry.shutdown();

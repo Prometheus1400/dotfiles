@@ -7,6 +7,8 @@ export type RunInfo = {
   parentId?: RunId;
   depth: number;
   background: boolean;
+  /** Controlled by its owning extension rather than a steerable child agent. */
+  managed?: true;
   definition: string;
   label: string;
   task: string;
@@ -20,6 +22,10 @@ export type Activity = {
   effort?: string;
   activeTools?: readonly { name: string; startedAt: number }[];
   lastOutputAt?: number;
+  /** Latest evidence of progress, independent of activity events and UI updates. */
+  progress?: { at: number; detail: string };
+  /** Monotonic deadline of a scheduled retry backoff. */
+  retryUntil?: number;
   /** Output tokens generated so far; estimated while the provider has not reported usage. */
   outputTokens?: { count: number; estimated: boolean };
   /** Context use after the latest response; `tokens` and `percent` are null right after a compaction. */
@@ -48,11 +54,19 @@ export type LiveRun<Session> = Extract<Run<Session>, { attempt: Attempt }>;
 export type Outcome = { state: "done"; result: string } | { state: "failed"; error: string };
 export const isLive = <Session>(run: Run<Session>): run is LiveRun<Session> => "attempt" in run;
 
+export const lastProgress = <Session>(run: LiveRun<Session>) => {
+  const observed = run.state === "running" ? run.activity.progress : undefined;
+  return observed && observed.at >= run.stateSince
+    ? observed
+    : { at: run.stateSince, detail: run.state === "starting" ? "child session starting" : "run entered the current phase" };
+};
+
 const info = ({
   id,
   parentId,
   depth,
   background,
+  managed,
   definition,
   label,
   task,
@@ -65,6 +79,7 @@ const info = ({
   parentId,
   depth,
   background,
+  ...(managed ? { managed } : {}),
   definition,
   label,
   task,
@@ -112,7 +127,7 @@ export const createRunRegistry = <Session>({
   };
   const requireSlot = () => {
     if (closed) throw new Error("The subagent registry is closed");
-    const occupied = Array.from(runs.values()).filter(isLive);
+    const occupied = Array.from(runs.values()).filter(run => isLive(run) && !run.managed);
     if (occupied.length >= maxLiveRuns) {
       const held = occupied.map(run => `${run.id} · ${singleLine(run.label)} · ${run.state}`);
       throw new Error(`All ${maxLiveRuns} subagent slots are occupied:\n${held.join("\n")}`);
@@ -163,7 +178,8 @@ export const createRunRegistry = <Session>({
       };
     },
     start(input: Omit<RunInfo, "id" | "depth">) {
-      requireSlot();
+      if (closed) throw new Error("The subagent registry is closed");
+      if (!input.managed) requireSlot();
       const parent = input.parentId !== undefined ? runs.get(input.parentId) : undefined;
       if (input.parentId !== undefined && (!parent || parent.state !== "running")) {
         throw new Error("Only a running subagent can start a child");
@@ -240,6 +256,7 @@ export const createRunRegistry = <Session>({
     },
     resume(id: string, parentId?: RunId) {
       const previous = requireOwned(id, parentId);
+      if (previous.managed) throw new Error("This run is controlled by its owning extension and cannot be resumed");
       if (previous.state !== "done") throw new Error("Only a completed run can be resumed");
       requireSlot();
       const { result: _result, ...rest } = previous;

@@ -2,13 +2,17 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { effectiveSettings } from "../lib/settings.ts";
+import { readUserPolicy } from "../manual-skill-tool-policy/config.ts";
+import { registerPolicy } from "../manual-skill-tool-policy/policy.ts";
 import { publishToolPresentation, requestQuietTranscript } from "../quiet-transcript/api.ts";
 import { publishDockProvider } from "../work-dock/api.ts";
 import { mountActivity } from "./activity-widget.ts";
+import { loadBackends } from "./backends.ts";
 import { browseSubagents, inspectSubagent } from "./browser.ts";
 import { renderSubagentCompletion } from "./completion-notice.ts";
 import { parseSubagentSettings } from "./config.ts";
 import { loadDefinitions, type Definition } from "./definitions.ts";
+import { QUIET_MESSAGE, renderSubagentQuiet } from "./quiet-notice.ts";
 import { isLive } from "./registry.ts";
 import { listSaved } from "./saved.ts";
 import { createSubagentRuntime, type SubagentRuntime } from "./run.ts";
@@ -21,6 +25,7 @@ import {
   renderSupervisorQuestion,
 } from "./supervisor-notice.ts";
 import { registerSubagentTools } from "./tools.ts";
+import { publishSubagentTracking } from "./tracking.ts";
 
 const projectRoot = (cwd: string): string => {
   for (let dir = cwd; ; dir = dirname(dir)) {
@@ -36,14 +41,16 @@ export default function subagents(pi: ExtensionAPI) {
     if (!current) throw new Error("Subagents are not available for this session");
     return current.runtime;
   };
-  registerSubagentTools(pi, {
+  // Pi restores the session's active tool set before session_start.
+  const registerLaunch = registerSubagentTools(pi, {
     runtime,
     definitions: () => definitions,
     canLaunch: true,
-    maxLiveRuns: parseSubagentSettings(effectiveSettings(pi)).value.maxLiveRuns,
+    settings: parseSubagentSettings(effectiveSettings(pi)).value,
   });
   pi.registerMessageRenderer(QUESTION_MESSAGE, renderSupervisorQuestion);
   pi.registerMessageRenderer("subagents-complete", renderSubagentCompletion);
+  pi.registerMessageRenderer(QUIET_MESSAGE, renderSubagentQuiet);
   pi.registerEntryRenderer(ANSWER_ENTRY, renderSupervisorAnswer);
   publishToolPresentation(pi.events, "subagent", {
     icon: "\u{f06a9}",
@@ -75,7 +82,9 @@ export default function subagents(pi: ExtensionAPI) {
     for (const problem of problems) report(`settings.json ${problem}`);
     const loaded = loadDefinitions(piAgentDir, ctx.isProjectTrusted() ? projectRoot(ctx.cwd) : undefined);
     definitions = loaded.definitions;
-    for (const error of loaded.errors) report(error);
+    const backends = loadBackends(piAgentDir);
+    for (const error of [...loaded.errors, ...backends.errors]) report(error);
+    const launchSettings = { ...settings, backendModels: backends.choices(settings.blockedModels), claimsBackend: backends.claims };
     const instance: SubagentRuntime<ExtensionContext> = createSubagentRuntime({
       settings,
       definitions,
@@ -99,8 +108,16 @@ export default function subagents(pi: ExtensionAPI) {
           case "complete":
             pi.sendMessage(
               { customType: "subagents-complete", content: notice.content, display: true, details: notice.details },
-              { triggerTurn: true, deliverAs: "followUp" },
+              { triggerTurn: true, deliverAs: "steer" },
             );
+            break;
+          case "quiet":
+            if (notice.background) {
+              pi.sendMessage(
+                { customType: QUIET_MESSAGE, content: notice.content, display: true, details: notice.details },
+                { triggerTurn: true, deliverAs: "followUp" },
+              );
+            } else ctx.ui.notify(notice.content, "warning");
             break;
         }
       },
@@ -110,23 +127,27 @@ export default function subagents(pi: ExtensionAPI) {
           {
             piAgentDir,
             transcripts: settings.transcripts,
+            allowedModels: settings.allowedModels,
             blockedModels: settings.blockedModels,
+            backends,
             controls:
               (deny): ExtensionFactory =>
               childPi => {
+                registerPolicy(childPi, { read: cwd => readUserPolicy(cwd, piAgentDir), allowManualInput: false });
                 registerSubagentTools(childPi, {
                   runtime: () => instance,
                   definitions: () => loaded.definitions,
                   parentId: request.run.id,
                   deny,
                   canLaunch: request.run.depth < settings.maxDepth,
-                  maxLiveRuns: settings.maxLiveRuns,
+                  settings: launchSettings,
                   ask: request.ask,
                 });
               },
           },
         ),
     });
+    const stopTracking = publishSubagentTracking(pi.events, instance);
     const source = { ...instance.registry, definitions, quiet };
     const activity = mountActivity(ctx, instance.registry, settings.activityWidget);
     const dock = publishDockProvider(pi.events, {
@@ -155,11 +176,13 @@ export default function subagents(pi: ExtensionAPI) {
     current = {
       runtime: instance,
       async dispose() {
+        stopTracking();
         dock();
         activity();
         await instance.shutdown();
       },
     };
+    registerLaunch(launchSettings);
   });
   pi.on("session_shutdown", async () => {
     const active = current;

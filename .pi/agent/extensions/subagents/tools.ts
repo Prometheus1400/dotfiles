@@ -1,6 +1,8 @@
 import { resolve } from "node:path";
 import { Type } from "typebox";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { takeToolApproval } from "../manual-skill-tool-policy/api.ts";
+import { findBlockedModel, type SubagentSettings } from "./config.ts";
 import { isThinking, THINKING, type Definition, type Denials } from "./definitions.ts";
 import type { SubagentRuntime, ToolResponse } from "./run.ts";
 import { singleLine } from "./text.ts";
@@ -18,6 +20,11 @@ const statusOutput = Type.Union([
   Type.Object({ ...runState.properties, text: Type.String() }),
 ]);
 const id = Type.String({ minLength: 1, description: "Opaque run ID returned by subagent" });
+type LaunchSettings = Pick<SubagentSettings, "allowedModels" | "blockedModels" | "maxLiveRuns"> & {
+  backendModels?: readonly string[];
+  claimsBackend?(model: string): boolean;
+};
+
 export const registerSubagentTools = (
   pi: ExtensionAPI,
   scope: {
@@ -26,18 +33,31 @@ export const registerSubagentTools = (
     parentId?: string;
     deny?: Denials;
     canLaunch: boolean;
-    maxLiveRuns: number;
+    settings: LaunchSettings;
     ask?: (question: string, context?: string, signal?: AbortSignal) => Promise<string>;
   },
 ) => {
   const allowed = (name: string) => !scope.deny?.tools.includes(name);
-  if (scope.canLaunch && allowed("subagent")) {
+  const canLaunch = scope.canLaunch && allowed("subagent");
+  const registerLaunch = ({ allowedModels, blockedModels, maxLiveRuns, backendModels = [], claimsBackend }: LaunchSettings) => {
+    if (!canLaunch) return;
+    const choices = [
+      ...allowedModels.filter(model => !claimsBackend?.(model) && !findBlockedModel(model, blockedModels)),
+      ...backendModels,
+    ];
+    const guidance = "Optional. Leave unset unless the task has a clear reason to use a different model.";
+    const external = backendModels.length ? ` Enabled external models: ${backendModels.join(", ")}.` : "";
+    const model = !allowedModels.length
+      ? Type.String({ description: `${guidance} Use provider/model or a unique model ID.${external}` })
+      : choices.length
+        ? Type.String({ enum: choices, description: guidance })
+        : undefined;
     pi.registerTool({
       name: "subagent",
       label: "Subagent",
       description:
         "Assign a task to a subagent. Work directly on routine tasks. Delegate when independent work can run in parallel, a review benefits from a second perspective, or the user asks for it. Prefer one subagent; use more only for distinct assignments. Reuse an existing subagent for follow-ups with subagent_message. The root defaults to background; nested runs are foreground only." +
-        ` At most ${scope.maxLiveRuns} runs can be live at once across the session, including nested runs; a launch past that fails.`,
+        ` At most ${maxLiveRuns} runs can be live at once across the session, including nested runs; a launch past that fails.`,
       outputSchema: launched,
       parameters: Type.Object({
         task: Type.String({
@@ -46,29 +66,36 @@ export const registerSubagentTools = (
         }),
         label: Type.String({ minLength: 1, description: "Short display label, not sent to the child" }),
         definition: Type.Optional(Type.String({ description: "Subagent definition name; defaults to delegate" })),
-        model: Type.Optional(Type.String({ description: "Model override: provider/model or unique model ID" })),
+        ...(model ? { model: Type.Optional(model) } : {}),
         thinking: Type.Optional(Type.Union(THINKING.map(level => Type.Literal(level)))),
         cwd: Type.Optional(Type.String({ description: "Working directory relative to this session or absolute" })),
         background: Type.Optional(Type.Boolean()),
       }),
-      async execute(_call, params, signal, _update, ctx) {
-        const thinking = params.thinking;
+      async execute(call, params, signal, _update, ctx) {
+        const approved = scope.parentId === undefined && takeToolApproval(pi.events, "subagent", call, params);
+        const { model, thinking } = params;
+        if (model !== undefined && typeof model !== "string") throw new Error("Invalid model override");
         if (thinking !== undefined && !isThinking(thinking)) throw new Error("Unknown thinking level");
         return asResult(
           await scope
             .runtime()
             .launch(
-              { ...params, thinking, cwd: resolve(ctx.cwd, params.cwd ?? ".") },
-              { context: ctx, parentId: scope.parentId, deny: scope.deny },
+              { ...params, model, thinking, cwd: resolve(ctx.cwd, params.cwd ?? ".") },
+              { context: ctx, parentId: scope.parentId, deny: scope.deny, approved },
               signal,
             ),
         );
       },
     });
+  };
+  if (canLaunch) {
+    registerLaunch(scope.settings);
     pi.on("before_agent_start", event => {
-      const definitions = [...scope.definitions().values()];
+      const definitions = [...scope.definitions().values()].filter(def => !def.hidden);
       if (definitions.length) {
         event.systemPromptOptions.sections.subagent_definitions = `Available subagents:\n${definitions.map(def => `- ${def.name}: ${singleLine(def.description)}`).join("\n")}`;
+      } else {
+        delete event.systemPromptOptions.sections.subagent_definitions;
       }
     });
   }
@@ -89,7 +116,7 @@ export const registerSubagentTools = (
       name: "subagent_status",
       label: "Subagent status",
       description:
-        "Inspect one of your subagent runs without interrupting it. Shows the current state, active tools and their elapsed time, and how recently activity was observed. Omit id to list your live runs (run ID, label, state). Check on demand when a run takes longer than expected; do not repeatedly poll.",
+        "Inspect one of your subagent runs without interrupting it. Shows the current state, active tools and their elapsed time, and the last observed progress. Omit id to list your live runs (run ID, label, state). Check on demand when a run takes longer than expected; do not repeatedly poll.",
       outputSchema: statusOutput,
       parameters: Type.Object({
         id: Type.Optional(Type.String({ minLength: 1, description: "Opaque run ID returned by subagent; omit to list your live runs" })),
@@ -144,4 +171,5 @@ export const registerSubagentTools = (
       },
     });
   }
+  return registerLaunch;
 };

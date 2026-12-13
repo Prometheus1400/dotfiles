@@ -21,6 +21,7 @@ Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load 
 | [toast](#toast)                             | Transcript        | Transient bottom-right notices; `/toast`                                 |
 | [composer](#composer)                       | Composer          | Panel, prompt recall, stash, message queue, `jj` escape, `/clear`        |
 | [composer-layout](#composer-layout)         | Composer          | Lays out widgets above the composer; docks the working line              |
+| [btw](#btw)                                 | Composer          | `/btw` side questions in a streaming popup                                 |
 | [links](#links)                             | Composer          | Underlined URLs; chips for Docs, Slack, Jenkins, and GitHub PR links     |
 | [footer](#footer)                           | Footer & status   | Footer: model, context %, statuses, cwd, branch, MCP health              |
 | [dashboard](#dashboard)                     | Footer & status   | Boxed startup header                                                     |
@@ -28,7 +29,8 @@ Local extensions for Pi. Stow links `.pi/agent` to `~/.pi/agent`, so these load 
 | [stock](#stock)                             | Footer & status   | `/stock` intraday chart widget                                           |
 | [work-dock](#work-dock)                     | Dock & subagents  | Shared roster of live subagents and processes below the composer         |
 | [subagents](#subagents)                     | Dock & subagents  | Delegate to subagents; `/subagents` browser; activity widget             |
-| [review](#review)                           | Review & files    | Local web dashboard: context usage, code and Markdown review             |
+| [goal](#goal)                               | Review & files    | Opt-in goals, idle reminders, and optional judge verification              |
+| [review](#review)                           | Review & files    | Local web dashboard: context, review, HTML previews                      |
 | [session-files](#session-files)             | Review & files    | `/changed` opens the current worktree in Neovim Diffview                 |
 | [session-prs](#session-prs)                 | Review & files    | `pr` tool, PR status widget, `/prs`                                      |
 | [environment-context](#environment-context) | Context injection | Injects the local date and timezone, and whether it runs in a Rex pane   |
@@ -215,9 +217,24 @@ With an inline level, open Collapsed blocks show the script and nested calls. Su
 
 Several of these attach through the shared decorator host in `composer/api.ts`; see [COMPOSITION.md](COMPOSITION.md#composer-decorate-the-active-editor). Decorator order: composer panel (`dim-composer`) 10, composer recall (`prompt-recall`) 20, links (`composer-links`) 25, image-chips 30.
 
+### btw
+
+`btw/` handles side questions in a streaming popup. `/btw <question>` starts a fresh thread with a bounded text snapshot of the current main conversation. `/btw` reopens the current thread (or opens an empty one); `Alt+/` does the same without touching the main draft. Follow-ups use the original snapshot. The side thread lives in memory and does not add messages to the main conversation or run tools.
+
+`Ctrl+C` returns to the main composer without stopping the answer. `Esc` stops only the side response and leaves the popup open. `PgUp` / `PgDn` scroll, and `Alt+C` copies the latest completed answer.
+
+<!-- settings:btw -->
+
+| Key         | Default | Set here | What it does                                                                                               |
+| ----------- | ------- | -------- | ---------------------------------------------------------------------------------------------------------- |
+| `model`     | unset   | –        | Side-thread model (`provider/model` or a unique model ID); inherits the active model when unset            |
+| `reasoning` | unset   | –        | Side-thread reasoning effort; inherits the active effort when unset and is adjusted for the selected model |
+
+<!-- /settings -->
+
 ### composer-layout
 
-`composer-layout.ts` + `composer-layout/` (`roles.ts`, `dock-spacing.ts`, `header-fill.ts`). Lays out widgets above the composer in shared slots (`dockActivity`, `dockTurnSummary`, `dockQueue`) and moves Pi's live working line into that dock. A `HEADER_FILL` row (the dashboard header ends with one) expands to the screen's spare rows, so a short conversation keeps the composer at the bottom. TUI only. Patches sibling render functions; a zero-row widget under the editor is how it finds them. Used by subagents, work-dock processes, turn-summary, and the composer queue.
+`composer-layout.ts` + `composer-layout/` (`roles.ts`, `dock-spacing.ts`, `header-fill.ts`). Lays out widgets above the composer in shared slots (`dockGoal`, `dockActivity`, `dockTurnSummary`, `dockWorking`, `dockQueue`) and moves Pi's live working line into that dock. Goal comes before TODOs and other reference widgets, followed by background activity, then the turn summary, working line, and queued input. A `HEADER_FILL` row (the dashboard header ends with one) expands to the screen's spare rows, so a short conversation keeps the composer at the bottom. TUI only. Patches sibling render functions; a zero-row widget under the editor is how it finds them. Used by subagents, work-dock processes, turn-summary, and the composer queue.
 
 - Disable: delete `composer-layout.ts` (widgets then stack in Pi's default order). Delete `composer-layout/` only if you also remove everything that imports `roles.ts`.
 
@@ -380,7 +397,7 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 `work-dock/index.ts` (+ `config.ts`, `api.ts`, `inspector.ts`, processes adapter in `processes.ts`, `process-events.ts`, `process-inspector.ts`, `process-activity.ts`, `process-notice.ts`). Collects rows from published providers and shows counts like `2 subagents · 1 process` below the composer. RPC clients get the collapsed counts only.
 
-- With the composer empty, **↓** or **←** opens the roster. Use **↑**/**↓** to select, **Enter** to inspect, and **x** to stop the selected item. You’ll see a toast if the item doesn’t support stopping. **Esc**, `Ctrl+C`, and `Ctrl+D` close the roster.
+- With the composer empty, **↓** or **←** opens the roster. Use **↑**/**↓** to select, **Enter** to inspect, and **x** to stop the selected item. You’ll see a toast if the item doesn’t support stopping. Pressing **↑** on the first row closes the roster and returns focus to the composer. **Esc**, `Ctrl+C`, and `Ctrl+D` also close the roster.
 - Inspector keys: `Tab` (or `←`/`→`) switches Output / Details, `↑`/`↓`, `PageUp`/`PageDown`, `Ctrl+U`/`Ctrl+D`, `Home`/`End` scroll (scrolling up pauses following; `End` resumes), the tools-expand key (`app.tools.expand`, `Ctrl+O` by default) toggles the provider's view when offered, `Esc` goes back.
 - **Processes**: publishes live background processes from the `@aliou/pi-processes` package (in `settings.json` `packages`) to the dock, and draws a one-line-per-process activity widget (last output line) in the composer dock, on the same rail as the subagents widget (`lib/rail.ts`). Talks to pi-processes over `processes:*` events, decoded in `process-events.ts`, and inspects output through the Work Dock inspector. Renders `ad-process:notification` messages as quiet notice headings (also with the adapter off, so old sessions replay). Needs `npm:@aliou/pi-processes` installed.
 - `subagents` imports `work-dock/api.ts`; deleting the directory removes its dock rows too.
@@ -399,34 +416,55 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 - `processes.json` (next to the extensions) is pi-processes' settings file, edited by that package's `/ps:settings`: here `widget.showStatusWidget: false` and `widget.dockDefaultState: "closed"`. Its location and format are that package's; not verified here.
 
+### manual-skill-tool-policy
+
+`manual-skill-tool-policy/index.ts`. A rule makes matching tool calls manual-only. Submit an allowed `/skill:<name>` while Pi is idle to grant up to `maxCalls` matching attempts in that request. Pasted skill text and extension messages do not grant calls, and child sessions cannot acquire grants. Codemode calls count toward the same budget as direct calls.
+
+Set rules in user `settings.json`, not project settings. Use an exact tool name and, optionally, exact values for the argument fields you want to match. Unlisted fields can vary. Omit `args` to match every call to that tool. Overlapping or invalid rules block tool calls until the settings are fixed and Pi is reloaded.
+
+The checked-in rule grants `/skill:review` one `subagent` call with `definition: "scope-reviewer"`. Calls to `delegate` are unaffected. Keep `disable-model-invocation: true` in a skill's front matter if it should also stay out of the model's skill list.
+
+<!-- settings:manualSkillToolPolicy -->
+
+| Key     | Default | Set here                                                                                                                | What it does                                                                |
+| ------- | ------- | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `rules` | `[]`    | `[{"match":{"tool":"subagent","args":{"definition":"scope-reviewer"}},"allowFrom":{"skills":["review"],"maxCalls":1}}]` | Explicit skill grants for matching tool calls; read from user settings only |
+
+<!-- /settings -->
+
 ### subagents
 
-`subagents/index.ts` + modules (`tools.ts`, `run.ts`, `session.ts`, `registry.ts`, `status.ts`, `saved.ts`, `activity-widget.ts`, `browser.ts`, `definitions.ts`, `config.ts`, `completion-notice.ts`, `supervisor-notice.ts`, `transcript-view.ts`, `prompt.md`, tests in `test/`). Delegates work to child subagent sessions and shows them in a live widget above the composer and in the Work Dock.
+`subagents/index.ts` + modules (`tools.ts`, `run.ts`, `session.ts`, `registry.ts`, `status.ts`, `quiet.ts`, `saved.ts`, `activity-widget.ts`, `browser.ts`, `definitions.ts`, `config.ts`, `completion-notice.ts`, `supervisor-notice.ts`, `transcript-view.ts`, `prompt.md`, tests in `test/`). Delegates work to child subagent sessions and shows them in a live widget above the composer and in the Work Dock.
 
 - Tools registered: `subagent`, `subagent_message`, `subagent_status`, `subagent_stop`, `subagent_reply`, `contact_supervisor`. Children get a subset (`contact_supervisor` for asking the parent; `subagent` only while below `maxDepth`). Children have built-in `bash` but do not load or share `pi-processes`.
 - Commands: `/subagents` browses runs and definitions (`←`/`→`/`Tab` switch tab, `↑`/`↓` select, `Enter` opens a run, `Esc` closes). Below the retained runs it lists transcripts saved by this session's earlier runs, which open read-only.
-- Definitions: Markdown files with front matter (`name`, `description`, optional `model`, `thinking`, `deny`) in `~/.pi/agent/subagents/` and, in trusted projects, `<repo>/.pi/subagents/`. A built-in `delegate` subagent always exists. Duplicate names within one scope are dropped with a warning.
+- Definitions: Markdown files with front matter (`name`, `description`, optional `model`, `thinking`, `deny`, `hidden`, `guarded`, `resumable`) in `~/.pi/agent/subagents/` and, in trusted projects, `<repo>/.pi/subagents/`. A built-in `delegate` subagent always exists. Duplicate names within one scope are dropped with a warning.
+- `hidden: true` omits the definition from the model's subagent list. `guarded: true` requires manual policy approval for the launch's final arguments, even if the policy extension is unavailable. `resumable: false` prevents restarting a finished run by ID; it can still be inspected and, while live, stopped or steered.
+- No-progress watchdog: reports a run once per quiet stretch. Nonempty assistant text, reasoning, and tool-argument deltas; tool starts, completions, new partial output, or changed progress values; and real phase transitions reset the timer. Repeated heartbeats, polling, and queued steers do not. Supervisor waits and scheduled retry backoff are not alerted. Background runs wake the supervisor; foreground runs surface a warning. A stalled nested child is reported once through its owning root run. The watchdog never auto-stops a run.
 - Settings: `settings.json` → `subagents`:
 
 <!-- settings:subagents -->
 
-| Key                                  | Default     | Set here | What it does                                                                                                                                     |
-| ------------------------------------ | ----------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `defaultModel`                       | unset       | –        | Model for subagents whose request and definition name none (`provider/model` or a unique model ID); the parent's model when unset                |
-| `blockedModels`                      | `[]`        | –        | Models subagents may not run on; a launch naming one, or inheriting one from the parent, fails with the entry's message                          |
-| `maxDepth`                           | `2`         | –        | Deepest nesting of subagents; the main session is depth 0                                                                                        |
-| `maxLiveRuns`                        | `4`         | –        | Live runs across the session, including waiting and nested runs                                                                                  |
-| `maxRetainedRuns`                    | `20`        | –        | Finished runs kept for inspection and follow-up messages; older ones are dropped                                                                 |
-| `transcripts`                        | `"persist"` | –        | Where child sessions live: persisted beside the parent session's file, or in memory only (always in memory when the parent session is not saved) |
-| `activityWidget.maxRuns`             | `3`         | –        | Most runs listed in the activity widget                                                                                                          |
-| `activityWidget.outputLayout`        | `"off"`     | –        | Where live output from running subagents appears in the widget: stacked previews under each run, one inline line, or off                         |
-| `activityWidget.stackedPreviewLines` | `3`         | –        | Preview rows per run in the stacked layout                                                                                                       |
-| `activityWidget.contextThreshold`    | `70`        | –        | Context use, in percent, at which a run's row shows it                                                                                           |
+| Key                                  | Default     | Set here | What it does                                                                                                                                                                 |
+| ------------------------------------ | ----------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `defaultModel`                       | unset       | –        | Model for subagents whose request and definition name none (`provider/model` or a unique model ID); the parent's model when unset                                            |
+| `allowedModels`                      | `[]`        | –        | Allowed subagent models as exact `provider/model` IDs. A non-empty list limits all launches and supplies the tool's model choices; empty means unrestricted by this setting. |
+| `blockedModels`                      | `[]`        | –        | Models subagents may not run on; a launch naming one, or inheriting one from the parent, fails with the entry's message                                                      |
+| `maxDepth`                           | `2`         | –        | Deepest nesting of subagents; the main session is depth 0                                                                                                                    |
+| `quietAfterSeconds`                  | `300`       | –        | Integer seconds without observable progress before reporting a run as quiet; 0 disables; maximum 2,147,483                                                                   |
+| `maxLiveRuns`                        | `4`         | –        | Live child sessions across the session, including waiting and nested runs                                                                                                    |
+| `maxRetainedRuns`                    | `20`        | –        | Finished runs kept for inspection and follow-up messages; older ones are dropped                                                                                             |
+| `transcripts`                        | `"persist"` | –        | Where child sessions live: persisted beside the parent session's file, or in memory only (always in memory when the parent session is not saved)                             |
+| `activityWidget.maxRuns`             | `3`         | –        | Most runs listed in the activity widget                                                                                                                                      |
+| `activityWidget.outputLayout`        | `"off"`     | –        | Where live output from running subagents appears in the widget: stacked previews under each run, one inline line, or off                                                     |
+| `activityWidget.stackedPreviewLines` | `3`         | –        | Preview rows per run in the stacked layout                                                                                                                                   |
+| `activityWidget.contextThreshold`    | `70`        | –        | Context use, in percent, at which a run's row shows it                                                                                                                       |
 
 <!-- /settings -->
 
 - Transcript: completion (`subagents-complete`) and supervisor question/answer rows are custom messages/entries rendered as quiet notices by `completion-notice.ts` and `supervisor-notice.ts`. Child transcripts are separate and inspected with `/subagents` or the dock.
-- Settings are read when a session starts, so after editing `subagents` in `settings.json` (for example `defaultModel`), run `/reload` before launching subagents.
+- Model selection: an explicit override takes precedence over the definition, then `defaultModel`, then the parent model. A non-empty `allowedModels` list limits the resolved model for every launch and supplies the optional `model` choices in the tool. `blockedModels` wins, even for models on the list. Omit `allowedModels` or set it to `[]` to keep the free-form model field.
+- The choices are built at session startup, not refreshed from the model catalog between turns. After editing `subagents` in `settings.json`, run `/reload`.
 - Child transcripts: with `transcripts: "persist"`, each child session is saved as `<parent session file without .jsonl>.subagents/<timestamp>_<run id>.jsonl`, named after the run's label and pointing back at the parent. `/resume` does not list them. They hold every message with its usage, stop reason, and errors, so a slow or failed run can be examined after it ends. A parent started without a session file keeps its children in memory.
 - Activity widget rows: subagent, model, label, output tokens, context use once it reaches `activityWidget.contextThreshold`, elapsed time, and status. Narrow rows drop effort, model, tokens, context, and the subagent name in that order; elapsed time goes last because it is what shows a run is stuck. Waiting runs keep ticking each second.
 - Usage: each run tracks turns, context use (`getContextUsage`), compactions, and provider retries. The inspector status line and `subagent_status` show them as `ctx 41% of 256K · compacted 1× · 2 retries`.
@@ -441,25 +479,53 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 ## Review & files
 
+### goal
+
+`goal/index.ts`. Start with `/goal <prompt>`. Pi saves the prompt verbatim, and the worker records an objective and ordered verification criteria through the `goal` tool. The tool stays declared throughout the session but rejects calls without an open goal. Goals follow the current session branch and survive compaction and resume without starting a turn.
+
+At turn end, an open goal can trigger one automatic reminder and continuation, and only when no subagent or process is running. The reminder contains the saved goal, criteria, and open TODOs. If the goal is still open when the continuation ends, Pi settles with the goal open. Background notifications handle their own wake-ups. Goal mode does not poll or inject requirements into every model request. Aborted or failed turns are left stopped.
+
+A completion proposal must cover every criterion exactly once; missing evidence can be stated honestly. Open TODOs block the proposal before preparing a judge request or spending review budget. Resolving the checklist is a prerequisite, not proof of completion. Regular user messages during an open goal are preserved as corrections; composer-queued messages count when released. Changes to an existing definition require confirmation. A standalone completion tool returns `terminate: true`, avoiding a wrap-up request.
+
+**Optional judge.** Set `goal.judge.enabled` and `goal.judge.model` in settings. `goal.judge.reasoning` sets the reasoning effort (default `low`); supported levels depend on the model. There is no default model or fallback. The judge receives the saved request and corrections, the criteria, the proposal, and bounded excerpts of cited evidence. It can request excerpts of exact citations with `read_evidence` or finish with `submit_goal_verdict`. It cannot browse files or run shell commands.
+
+Active goals sit above TODOs. Each judge review leaves its own line in the main transcript, such as **Goal · unverified · 1/2 · criterion 4**, even when tool output is collapsed. Use `Ctrl+O` (the default expand key) to see the full reason, model, usage, and submitted evidence. A failed or unverified review can send the worker back for one revision. The retry gets its own line, so the first verdict stays visible whether or not the retry passes. Spent review budget follows the goal across the session tree.
+
+The judge appears as **Goal judge** in the normal Subagents widget and Work Dock, with its resolved model and live activity. Inspect its streamed transcript or stop it through the usual keyboard controls. The display does not start a child agent loop or add a model request. Results retain the verdict, usage/cost, packet size, and omitted evidence. User corrections invalidate an in-flight review.
+
+Evidence references are `path:1-20` (also `path:L1-L20`), `diff:path` for tracked workspace changes against HEAD, `tool:<toolCallId>`, or `entry:<sessionEntryId>` for captured tool results on the current branch. To cite a file outside the workspace, use an absolute path, such as `/tmp/goal-tests.log:1-15`. The judge can request that excerpt or a narrower range; the initial review packet does not include the external file's contents. Cite only material suitable to send to the judge model. References are read as data, never run as commands. If the requirements and claims alone exceed the packet limit, completion is unverified without sending a judge request.
+
+<!-- settings:goal -->
+
+| Key                    | Default | Set here | What it does                                                                       |
+| ---------------------- | ------- | -------- | ---------------------------------------------------------------------------------- |
+| `judge.enabled`        | `false` | –        | Review valid completion proposals with the bundled goal judge (opt-in)             |
+| `judge.model`          | `""`    | –        | Judge model: provider/model or a unique model ID; required when judging is enabled |
+| `judge.reasoning`      | `"low"` | –        | Judge reasoning effort; support depends on the configured model                    |
+| `judge.maxPacketChars` | `24000` | –        | Maximum judge packet characters, including requirements, claims and evidence       |
+
+<!-- /settings -->
+
 ### review
 
-`review/index.ts` + modules (server, web UI, tests). Starts a loopback web dashboard for the current session: context-window usage and composition, and code (unstaged, commit ref, GitHub PR) and Markdown review with draft comments sent back to Pi. In code diffs, hovering an identifier previews its definition and `⌘`/`Ctrl`+click jumps to it (search-based, at the reviewed revision). Footer status `dashboard · <state> · Open ↗` links to Markdown (`review.page` = `context`, `code` or `markdown` picks the page). Full usage in [review/README.md](review/README.md).
+`review/index.ts` + modules (server, web UI, tests). Starts a loopback web dashboard for the current session: context usage, code and Markdown review with draft comments sent back to Pi, and previews of self-contained HTML visualizations. In code diffs, hovering an identifier previews its definition and `⌘`/`Ctrl`+click jumps to it (search-based, at the reviewed revision). Footer status `dashboard · <state> · Open ↗` links to Markdown (`review.page` = `context`, `code` or `markdown` picks the page). Full usage in [review/README.md](review/README.md).
 
 - Commands: `/dashboard` starts (or shows) the server; `url` prints the full URL (keep it private; it grants access); `stop` closes it.
 - Settings: `settings.json` → `review`. Diff and text choices made in the browser win over these defaults:
 
 <!-- settings:review -->
 
-| Key                | Default      | Set here | What it does                                                                               |
-| ------------------ | ------------ | -------- | ------------------------------------------------------------------------------------------ |
-| `page`             | `"markdown"` | –        | Page the status link opens: `context`, `code`, or `markdown`                               |
-| `theme`            | `"mocha"`    | –        | Interface theme: `mocha`, `graphite`, `paper`, or `system`                                 |
-| `markdownTheme`    | `"cursor"`   | –        | Markdown preview theme: `cursor`, `inherit`, `graphite`, `mocha`, or `paper`               |
-| `diffMode`         | `"unified"`  | –        | Diff layout when the browser has no choice saved: `unified` or `split`                     |
-| `wrapLines`        | `true`       | –        | Wrap long lines in diffs and Markdown when the browser has no choice saved                 |
-| `textSize`         | `"normal"`   | –        | Diff and Markdown text size when the browser has no choice saved                           |
-| `pollMs`           | `3000`       | –        | How often a visible review checks the worktree, and how often the page polls Pi while idle |
-| `requestTimeoutMs` | `15000`      | –        | Deadline for one dashboard request before it surfaces as an error                          |
+| Key                       | Default      | Set here | What it does                                                                                                           |
+| ------------------------- | ------------ | -------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `page`                    | `"markdown"` | –        | Page the status link opens: `context`, `code`, or `markdown`                                                           |
+| `visualizationsDirectory` | `""`         | –        | Visualization folder (absolute or relative to Pi’s working directory); empty uses the default `visualizations/` folder |
+| `theme`                   | `"mocha"`    | –        | Interface theme: `mocha`, `graphite`, `paper`, or `system`                                                             |
+| `markdownTheme`           | `"cursor"`   | –        | Markdown preview theme: `cursor`, `inherit`, `graphite`, `mocha`, or `paper`                                           |
+| `diffMode`                | `"unified"`  | –        | Diff layout when the browser has no choice saved: `unified` or `split`                                                 |
+| `wrapLines`               | `true`       | –        | Wrap long lines in diffs and Markdown when the browser has no choice saved                                             |
+| `textSize`                | `"normal"`   | –        | Diff and Markdown text size when the browser has no choice saved                                                       |
+| `pollMs`                  | `3000`       | –        | How often a visible review checks the worktree, and how often the page polls Pi while idle                             |
+| `requestTimeoutMs`        | `15000`      | –        | Deadline for one dashboard request before it surfaces as an error                                                      |
 
 <!-- /settings -->
 
@@ -504,11 +570,9 @@ Work Dock has two states: a collapsed one-line count below the composer, and an 
 
 ## Context injection
 
-Both add a `<environment_context>` custom message before an agent run (and after compaction) only when its content differs from the last one in the visible history. Each shows as a one-row notice in the same style as agent, process, and PR notices; expanding it shows the injected text. They change what the model sees, not tool behavior.
-
 ### environment-context
 
-`environment-context/` (`reminder.ts` plus one provider per fact). Each provider injects a visible custom message on `before_agent_start`, and again after compaction, whenever its content differs from the last one visible in the session.
+`environment-context/` (`reminder.ts` plus one provider per fact). Each provider injects a `<environment_context>` custom message before an agent run and after compaction, whenever its content differs from the last reminder of that type in the model’s context. When display is enabled, the transcript shows a one-row notice that expands to the injected text. Set `environmentContext.display` to `false` to hide new notices without changing what the model receives.
 
 - Date (`date.ts`): the local date and timezone, and tells the model to run `date` in bash for the time. Shown as a `▸ date · <date> · <tz>` notice.
 - Rex (`rex.ts`): whether `$REX_BLOCK` identifies a verified Rex pane, an unverified one, or none. Verification runs `rex whoami --json`. Nothing is injected when there is no `REX_BLOCK` and nothing was injected earlier. Shown as a `▸ rex · pane verified|pane unverified|no pane` notice.
@@ -518,6 +582,7 @@ Both add a `<environment_context>` custom message before an agent run (and after
 
 | Key             | Default | Set here | What it does                                          |
 | --------------- | ------- | -------- | ----------------------------------------------------- |
+| `display`       | `true`  | `false`  | Show date and Rex reminders in the transcript         |
 | `date.enabled`  | `true`  | –        | Inject the local date and timezone                    |
 | `rex.enabled`   | `true`  | –        | Tell the model whether it runs in a verified Rex pane |
 | `rex.timeoutMs` | `1000`  | –        | Timeout for `rex whoami --json`                       |
